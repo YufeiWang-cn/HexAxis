@@ -16,11 +16,18 @@ function transpose(cells, size) {
 
 function checkVariation(cells, size, side, result) {
   assert.equal(result.pv[0], result.index);
-  assert.deepEqual(result.candidates[0], { index: result.index, score: result.score });
+  assert.deepEqual(result.candidates[0], { index: result.index, score: result.score, pv: result.pv });
   assert.ok(result.candidates.length <= 5);
   const seen = new Set();
   let last = Infinity;
-  for (const { index, score } of result.candidates) {
+  for (const { index, score, pv } of result.candidates) {
+    assert.equal(pv[0], index);
+    const position = cells.slice();
+    for (const [k, move] of pv.entries()) {
+      assert.equal(position[move], 0);
+      assert.equal(rules.winningPath(position, size, k % 2 ? side : rules.other(side)).length, 0);
+      position[move] = k % 2 ? rules.other(side) : side;
+    }
     assert.equal(cells[index], 0);
     assert.ok(!seen.has(index));
     seen.add(index);
@@ -169,6 +176,41 @@ test('intersects threats to find the only defense before the deadline', () => {
   assert.ok(loss.score < -500000);
   loss.pv.forEach((move, i) => { cells[move] = i % 2 ? 1 : 2; });
   assert.ok(rules.winningPath(cells, 5, 1).length);
+});
+
+test('a forced loss blocks every fork if possible and scores the surviving attack', () => {
+  const delayed = Uint8Array.from('1000222002000220000011111', Number);
+  const immediateFork = new Uint8Array(25);
+  for (const i of [3, 12, 21]) immediateFork[i] = 1;
+  for (const i of [13, 15]) immediateFork[i] = 2;
+  const options = { level: 'hard', timeMs: 0 };
+  for (const [cells, side, length] of [[delayed, 1, 6], [immediateFork, 2, 4]]) {
+    const original = cells.slice();
+    const play = chooseMove(cells, 5, side, options);
+    const analysis = chooseMove(cells, 5, side, { ...options, analysis: true });
+    if (length === 6) assert.equal(play.index, 7); // 3 allows blue 7, threatening both 8 and 12.
+    assert.equal(play.index, analysis.index);
+    assert.equal(play.score, -1000000 + length);
+    assert.equal(analysis.score, play.score);
+    assert.equal(analysis.pv.length, length);
+    checkVariation(cells, 5, side, analysis);
+    assert.deepEqual(cells, original);
+    analysis.pv.forEach((move, i) => { original[move] = i % 2 ? rules.other(side) : side; });
+    assert.ok(rules.winningPath(original, 5, rules.other(side)).length);
+  }
+});
+
+test('uniform easy-mode noise shifts scores without changing the best move', t => {
+  const cells = Uint8Array.from('0000000002200011001000210', Number);
+  const options = { level: 'easy', timeMs: 1500 };
+  t.mock.method(Math, 'random', () => 0.99999); // Every non-decisive score gets +60.
+  const reference = chooseMove(cells, 5, 2, { ...options, analysis: true });
+  const noisy = chooseMove(cells, 5, 2, options);
+  assert.equal(reference.depth, 1);
+  assert.equal(noisy.depth, reference.depth);
+  assert.equal(noisy.index, reference.index);
+  assert.equal(noisy.score, reference.score + 60);
+  assert.deepEqual(noisy.pv, reference.pv);
 });
 
 test('analysis returns ranked legal choices and a replayable principal variation', () => {

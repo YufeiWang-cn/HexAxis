@@ -98,39 +98,36 @@
     return (row - 1) * size + col - 1;
   }
 
+  function applyMove(state, size, pieRule, turn, move) {
+    if (state.winner) throw new Error('The game is already over.');
+    if (move === 'swap') {
+      // Seats exchange colors. The first stone stays and blue is still to move.
+      if (!state.canSwap) throw new Error('Swapping is unavailable on this turn.');
+      state.swapped = true;
+      state.canSwap = false;
+      return;
+    }
+    const { cells, side } = state;
+    checkIndex(move, size);
+    if (cells[move]) throw new Error('Cell ' + coord(move, size) + ' is already occupied.');
+    cells[move] = side;
+    state.last = move;
+    if (turn + 1 >= 2 * size - 1) {
+      state.path = winningPath(cells, size, side);
+      if (state.path.length) state.winner = side;
+    }
+    state.side = other(side);
+    state.canSwap = pieRule && turn === 0 && !state.winner;
+  }
+
   function replay(size, moves, pieRule = true) {
     checkSize(size);
     if (!Array.isArray(moves)) throw new TypeError('Expected an array of moves.');
     if (typeof pieRule !== 'boolean') throw new TypeError('Invalid pie rule setting.');
-    const cells = new Uint8Array(size * size);
-    let side = 1;
-    let winner = 0;
-    let path = [];
-    let swapped = false;
-    let canSwap = false;
-    let last = -1;
-    for (let turn = 0; turn < moves.length; turn++) {
-      if (winner) throw new Error('The game is already over.');
-      const move = moves[turn];
-      if (move === 'swap') {
-        // Seats exchange colors. The first stone stays and blue is still to move.
-        if (!canSwap) throw new Error('Swapping is unavailable on this turn.');
-        swapped = true;
-        canSwap = false;
-        continue;
-      }
-      checkIndex(move, size);
-      if (cells[move]) throw new Error('Cell ' + coord(move, size) + ' is already occupied.');
-      cells[move] = side;
-      last = move;
-      if (turn + 1 >= 2 * size - 1) {
-        path = winningPath(cells, size, side);
-        if (path.length) winner = side;
-      }
-      side = other(side);
-      canSwap = pieRule && turn === 0 && !winner;
-    }
-    return { cells, side, winner, path, swapped, canSwap, last };
+    const state = { cells: new Uint8Array(size * size), side: 1, winner: 0,
+      path: [], swapped: false, canSwap: false, last: -1 };
+    for (let turn = 0; turn < moves.length; turn++) applyMove(state, size, pieRule, turn, moves[turn]);
+    return state;
   }
 
   function checkRecord(size, moves, pieRule) {
@@ -139,6 +136,33 @@
     if (!Array.isArray(moves) || moves.length > size * size + Number(pieRule)) {
       throw new TypeError('Invalid move list.');
     }
+  }
+
+  // Keep snapshots only for an active match. Imports and exports still use
+  // replay's single board, and callers never receive a cached array by reference.
+  function replayCache(size, moves, pieRule = true) {
+    checkRecord(size, moves, pieRule);
+    const frames = [replay(size, [], pieRule)];
+    function checkTurn(turn) {
+      if (!Number.isInteger(turn) || turn < 0 || turn >= frames.length) throw new RangeError('Invalid turn');
+    }
+    function at(turn) {
+      checkTurn(turn);
+      const state = frames[turn];
+      return { ...state, cells: state.cells.slice(), path: state.path.slice() };
+    }
+    function append(move) {
+      const turn = frames.length - 1;
+      const next = at(turn);
+      applyMove(next, size, pieRule, turn, move);
+      frames.push(next);
+    }
+    function truncate(turn) {
+      checkTurn(turn);
+      frames.length = turn + 1;
+    }
+    for (const move of moves) append(move);
+    return { at, append, truncate };
   }
 
   function encodeRecord(size, moves, pieRule = true) {
@@ -160,7 +184,7 @@
   }
 
   const api = Object.freeze({
-    neighbors, winningPath, other, coord, parseCoord, replay, encodeRecord, decodeRecord
+    neighbors, winningPath, other, coord, parseCoord, replay, replayCache, encodeRecord, decodeRecord
   });
   globalThis.HexRules = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

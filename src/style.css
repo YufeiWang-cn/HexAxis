@@ -298,6 +298,12 @@ legend, .pie b { font-size: 14px; font-weight: 650 }
 #layers button[aria-pressed=true] { background: var(--card); color: var(--side,var(--ink)); box-shadow: 0 1px 5px #0001 }
 #layerNote { font-size: 12px; display: block; padding: 9px 0 3px }
 .overlay { pointer-events: none }
+.current-dot { fill: var(--side); opacity: .85 }
+#zoom, #searchInfo:empty { display: none }
+#searchInfo { font-size: 12px; color: var(--sub); margin: 4px 0 8px; line-height: 1.5 }
+#searchInfo.solved { color: var(--ink); font-weight: 600 }
+#layers button { min-width: 0; padding: 0 3px }
+:lang(en) #layers button { font-size: 11px }
 .rank use { fill: var(--side) }
 .highlighted use { stroke: var(--ink); stroke-width: 2.4 }
 .rank text { font-size: 17px }
@@ -319,6 +325,13 @@ legend, .pie b { font-size: 14px; font-weight: 650 }
 }
 @media (max-width: 600px) {
   .tools #study { width: 33px; height: 33px; padding: 0 }
+  #zoom { display: inline-flex }
+  #viewport.zoomed {
+    min-width: 0; width: 100%; max-width: 100%; height: min(52svh,440px);
+    overflow: auto; display: block; border-radius: 14px; padding: 0;
+    background: var(--soft); border: 1px solid var(--stroke);
+  }
+  #viewport.zoomed #board { width: var(--board-width); height: auto; max-height: none }
   .tools #study span { display: none }
   .tools { gap: 0 }
   .message { row-gap: 4px }

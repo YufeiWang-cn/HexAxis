@@ -21,7 +21,15 @@
   let match = session.match;
   let numbers = false, hint = null, playback = 0, delay, token = 0;
   let toastTimer, pending = '', failure = '', studying = false, insight = null;
-  let warned = false, reading = 0, sharedPosition = null;
+  let warned = false, reading = 0, sharedPosition = null, copyVersion = 0;
+  // Only keep completed analyses in this tab. The swap right is part of the position.
+  const recentAnalysis = new Map();
+  const narrow = matchMedia('(max-width: 600px)');
+  let zoomed = false, picked = null;
+  function analysisKey() {
+    const { cells, side, canSwap } = match.state;
+    return [match.options.size, +match.options.pieRule, side, +canSwap, cells.join('')].join('/');
+  }
   const interactive = () => match.running && !match.computer && !modal() && !studying;
 
   function notice(result) {
@@ -53,7 +61,7 @@
     }
   }
   function pause() {
-    cancel();
+    cancel(true);
     session.runClock(false);
     session.checkpoint();
     try {
@@ -89,6 +97,8 @@
       detail = t('name' + winner) + ' · ' + t('goal' + winner);
     } else if (pending === 'hint') {
       detail = t('searching');
+    } else if (zoomed && !match.computer && hint === null) {
+      detail = picked === null ? t('pan') : coord(picked, match.options.size);
     } else if (hint !== null) {
       detail = hint === 'swap' ? t('adviceSwap') : t('advice') + ' ' + coord(hint, match.options.size);
     }
@@ -112,25 +122,43 @@
     }
   }
 
+  let historyKey, lastCursor;
   function history() {
     const { moves, cursor, options } = match;
     const list = id('list');
-    const focused = list.contains(document.activeElement);
     id('count').textContent = moves.length ? cursor + ' / ' + moves.length : '';
     id('empty').hidden = moves.length > 0;
-    let color = 1;
-    list.innerHTML = moves.map((move, i) => {
-      const value = move === 'swap' ? t('swap') : coord(move, options.size);
-      const state = cursor === i + 1 ? ' selected' : cursor < i + 1 ? ' later' : '';
-      const selected = cursor === i + 1 ? ' aria-current="step"' : '';
-      const description = (i + 1) + ' ' + t('name' + color) + ' ' + value;
-      const button = '<button aria-label="' + description + '"' + selected + ' class="entry s' + color + state + '" data-step="' + (i + 1)
-        + '"><small>' + (i + 1) + '</small><i></i>' + value + '</button>';
-      if (move !== 'swap') color = HexRules.other(color);
-      return button;
-    }).join('');
-    if (focused) list.querySelector('.selected')?.focus({ preventScroll: true });
-    scrollToCurrent();
+    if (!studying) {
+      const key = [document.documentElement.lang, options.size, ...moves].join('.');
+      const rebuild = key !== historyKey;
+      const focused = list.contains(document.activeElement);
+      if (rebuild) {
+        historyKey = key;
+        let color = 1;
+        list.innerHTML = moves.map((move, i) => {
+          const value = move === 'swap' ? t('swap') : coord(move, options.size);
+          const description = (i + 1) + ' ' + t('name' + color) + ' ' + value;
+          const button = '<button aria-label="' + description + '" class="entry s' + color +
+            '" data-step="' + (i + 1) + '"><small>' + (i + 1) + '</small><i></i>' + value + '</button>';
+          if (move !== 'swap') color = HexRules.other(color);
+          return button;
+        }).join('');
+      }
+      if (rebuild || lastCursor !== cursor) {
+        const first = rebuild ? 1 : Math.max(1, Math.min(lastCursor, cursor));
+        const end = rebuild ? moves.length : Math.max(lastCursor, cursor);
+        for (let i = first; i <= end; i++) {
+          const entry = list.children[i - 1];
+          entry.classList.toggle('selected', i === cursor);
+          entry.classList.toggle('later', i > cursor);
+          if (i === cursor) entry.setAttribute('aria-current', 'step');
+          else entry.removeAttribute('aria-current');
+        }
+        lastCursor = cursor;
+        if (focused) list.children[cursor - 1]?.focus({ preventScroll: true });
+        scrollToCurrent();
+      }
+    }
     id('prev').disabled = id('first').disabled = cursor === 0;
     id('next').disabled = id('last').disabled = match.live;
     id('play').disabled = id('export').disabled = id('download').disabled = !moves.length;
@@ -166,7 +194,7 @@
     }
     const overlay = studying ? studio.render(match, insight, { pending, failure, playback }) : null;
     draw(match.state, match.options.size, {
-      moves: match.moves.slice(0, match.cursor), hint, numbers, fresh, overlay,
+      moves: match.moves.slice(0, match.cursor), hint: picked ?? hint, numbers, fresh, overlay,
       playable: match.running && !match.computer && !studying,
       describe: (i, stone) => coord(i, match.options.size) + ' ' + t(stone ? 'name' + stone : 'vacant')
     });
@@ -180,25 +208,31 @@
     id('branch').hidden = !review;
     id('live').hidden = !review || studying;
     id('again').hidden = !match.state.winner || studying ||
-      session.kind === 'shared' && match.moves.length === sharedPosition.moves.length;
+      session.kind === 'shared' && match.moves.length === sharedPosition.moves.length &&
+        match.moves.every((move, i) => move === sharedPosition.moves[i]);
     id('again').querySelector('span').textContent = t(session.kind ? 'retry' : 'again');
     id('exitDemo').hidden = !session.kind || review || studying;
     id('exitDemo').querySelector('span').textContent = t(session.kind === 'shared' ? 'exitShare' : 'exitDemo');
+    id('place').hidden = id('cancelPlace').hidden = picked === null;
+    if (picked !== null) {
+      id('place').textContent = t('place') + ' ' + coord(picked, match.options.size);
+      for (const key of ['undo', 'hint', 'swap', 'exitDemo', 'retryAI']) id(key).hidden = true;
+    }
     history();
     syncClock();
   }
 
-  function cancel() {
+  function cancel(keepPosition = false) {
     token++;
     clearTimeout(delay);
     engine.cancel();
     clearInterval(playback);
     playback = 0;
     pending = '';
-    hint = insight = null;
+    if (!keepPosition) picked = hint = insight = null;
   }
 
-  function search(kind) {
+  function search(kind, fresh = false) {
     if (pending || modal() || document.hidden || match.state.winner) return;
     const generation = ++token;
     const { cells, side, canSwap } = match.state;
@@ -206,7 +240,7 @@
     const analysis = kind === 'analysis';
     pending = kind;
     failure = '';
-    render();
+    render(fresh);
     delay = setTimeout(async () => {
       if (generation !== token) return;
       try {
@@ -216,7 +250,11 @@
         const result = swap && !analysis ? { index: 'swap' } : await engine.run(cells, size, side, options);
         if (!result || generation !== token) return;
         pending = '';
-        if (analysis) insight = { ...result, swap };
+        if (analysis) {
+          insight = { ...result, swap };
+          if (recentAnalysis.size >= 32) recentAnalysis.delete(recentAnalysis.keys().next().value);
+          recentAnalysis.set(analysisKey(), insight);
+        }
         else if (kind === 'hint') hint = result.index;
         else {
           id('announcement').textContent = result.index === 'swap' ? t('swapped') :
@@ -235,10 +273,13 @@
   }
 
   function resume(fresh = false) {
+    const ready = !pending && !failure && !modal() && !document.hidden && !playback && !match.state.winner;
+    if (ready && studying && !insight) {
+      insight = recentAnalysis.get(analysisKey());
+      if (!insight) return search('analysis');
+    }
+    if (ready && !studying && match.running && match.computer) return search('move', fresh);
     render(fresh);
-    if (pending || failure || modal() || document.hidden || playback || match.state.winner) return;
-    if (studying && !insight) search('analysis');
-    else if (!studying && match.running && match.computer) search('move');
   }
 
   function commit(move) {
@@ -249,8 +290,30 @@
     if (move === 'swap') toast(t('swapped'));
   }
   function playMove(i) {
-    if (interactive() && !match.state.cells[i]) commit(i);
+    if (!interactive() || match.state.cells[i]) return;
+    if (!zoomed) return commit(i);
+    cancel();
+    picked = i;
+    render();
   }
+  id('place').onclick = () => {
+    if (interactive() && picked !== null && !match.state.cells[picked]) commit(picked);
+  };
+  id('cancelPlace').onclick = () => { picked = null; render(); };
+  const viewport = id('viewport');
+  function setZoom(on) {
+    picked = null;
+    zoomed = on;
+    viewport.classList.toggle('zoomed', on);
+    id('zoom').setAttribute('aria-pressed', String(on));
+    if (on) {
+      viewport.style.setProperty('--board-width', (1.5 * (match.options.size - 1) + 3.32) * 44 + 'px');
+      viewport.scrollLeft = (viewport.scrollWidth - viewport.clientWidth) / 2;
+      viewport.scrollTop = (viewport.scrollHeight - viewport.clientHeight) / 2;
+    }
+  }
+  id('zoom').onclick = () => { setZoom(!zoomed); render(); };
+  narrow.addEventListener('change', () => { if (zoomed) { setZoom(false); render(); } });
   function seek(n, playing = false) {
     if (!playing || n === match.moves.length) cancel();
     failure = '';
@@ -265,13 +328,14 @@
     if (!studying) url.searchParams.delete('analysis');
     try { window.history.replaceState(null, '', url.href); } catch { /* local file */ }
   }
-  function change(action, hash = '') {
+  function change(action, hash = '', analyze = false) {
+    if (action() === false) return;
     cancel();
+    setZoom(false);
     failure = '';
-    studying = false;
-    const changed = action() !== false;
+    studying = analyze;
     match = session.match;
-    if (changed) updateUrl(session.kind, hash);
+    updateUrl(session.kind, hash);
     resume();
   }
   function visit(config, kind, hash) {
@@ -279,7 +343,7 @@
     change(() => session.visit(config, kind), hash);
   }
   function openDialog(name) {
-    cancel();
+    cancel(true);
     id(name).showModal();
     render();
   }
@@ -310,7 +374,9 @@
   }
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape' || modal()) return;
-    if (document.body.classList.contains('focus')) focusMode(false);
+    if (picked !== null) id('cancelPlace').click();
+    else if (zoomed) { setZoom(false); render(); }
+    else if (document.body.classList.contains('focus')) focusMode(false);
     else if (studying) toggleStudy();
   });
   id('study').onclick = id('back').onclick = toggleStudy;
@@ -394,16 +460,16 @@
   };
   id('exitDemo').onclick = () => change(() => session.leave());
 
-  function openGame(key) {
+  function openGame(key, parent = false) {
     if (!key) return;
     if (id('filesDialog').open) id('filesDialog').close();
     change(() => {
-      if (session.open(key)) return true;
-      toast(t('missing'));
+      if (parent ? session.openParent() : session.open(key)) return true;
+      toast(t(parent ? 'parentMissing' : 'missing'));
       return false;
     });
   }
-  id('parent').onclick = () => openGame(library.current?.parentId);
+  id('parent').onclick = () => openGame(library.current?.parentId, true);
 
   function showLibrary() {
     const entries = library.list();
@@ -433,6 +499,7 @@
   id('library').onclick = event => openGame(event.target.closest('button')?.dataset.game);
 
   id('share').onclick = id('sharePosition').onclick = () => {
+    copyVersion++;
     const base = location.protocol === 'file:' ? 'https://yufeiwang-cn.github.io/HexAxis/' :
       location.origin + location.pathname;
     id('positionLink').value = base + HexReview.share(match);
@@ -441,11 +508,14 @@
     openDialog('shareDialog');
   };
   id('copy').onclick = async () => {
+    const request = ++copyVersion;
     const input = id('positionLink');
     try {
       await navigator.clipboard.writeText(input.value);
+      if (request !== copyVersion || !id('shareDialog').open) return;
       id('copy').textContent = t('copied');
     } catch {
+      if (request !== copyVersion || !id('shareDialog').open) return;
       input.select();
       id('copy').textContent = t('select');
     }
@@ -502,14 +572,12 @@
     }
     const params = new URLSearchParams(location.search);
     if (params.has('puzzle')) {
+      const demo = puzzle(), step = params.get('analysis');
+      const analyze = /^\d{1,2}$/.test(step) && Number(step) <= demo.moves.length;
       change(() => {
-        session.visit(puzzle(), 'demo');
-        const step = params.get('analysis');
-        if (/^\d{1,2}$/.test(step) && Number(step) <= session.match.moves.length) {
-          session.match.seek(Number(step));
-          studying = true;
-        }
-      });
+        session.visit(demo, 'demo');
+        if (analyze) session.match.seek(Number(step));
+      }, '', analyze);
     } else if (session.kind) change(() => session.leave());
     else resume();
   }

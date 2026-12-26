@@ -41,16 +41,23 @@
         cursor: m.cursor, turnMs: this.elapsed() };
     }
 
-    persist() {
+    persist(keepId = null) {
       if (this.kind) return;
-      this.notify(this.library.save(this.snapshot()));
+      const saved = this.library.save(this.snapshot(), { keepId });
+      if (!saved.skipped && saved.snapshot.turnMs > this.elapsed()) {
+        this.turnMs = saved.snapshot.turnMs;
+        if (this.start !== null) this.start = this.now();
+      }
+      this.notify(saved);
     }
 
-    checkpoint() {
-      if (this.kind || !this.match.moves.length && !this.library.current) return;
+    checkpoint(keepId = null) {
+      if (this.kind) return;
       const previous = this.library.current?.snapshot;
-      if (previous?.cursor !== this.match.cursor || previous?.turnMs !== this.elapsed()) {
-        this.persist();
+      const elapsed = this.elapsed();
+      if (!previous && !this.match.moves.length && !elapsed) return;
+      if (previous?.cursor !== this.match.cursor || previous?.turnMs !== elapsed) {
+        this.persist(keepId);
       }
     }
 
@@ -101,12 +108,27 @@
     }
 
     open(id) {
-      this.checkpoint();
+      this.checkpoint(id);
       const current = this.library.current;
       const entry = this.library.open(id);
       if (!entry) return false;
       if (!this.kind && current?.revision === entry.revision) return true;
       this.restore(entry.snapshot);
+      return true;
+    }
+
+    openParent() {
+      const source = this.library.current;
+      if (this.kind || !source?.parentId) return false;
+      const { parentId, branchAt } = source;
+      this.checkpoint(parentId);
+      const { moves, options } = this.match;
+      const parent = this.library.open(parentId, data =>
+        data.size === options.size && data.pieRule === options.pieRule &&
+        moves.length >= branchAt && data.moves.length >= branchAt &&
+        moves.slice(0, branchAt).every((move, i) => move === data.moves[i]));
+      if (!parent) return false;
+      this.restore({ ...parent.snapshot, cursor: branchAt });
       return true;
     }
 

@@ -10,11 +10,13 @@
   }
 
   class Match {
+    #positions;
+
     constructor(config = {}) {
       const { mode, human, level, size, pieRule, moves = [], times = [] } = { ...defaults, ...config };
       if (!['local', 'ai'].includes(mode) || ![1, 2].includes(human) ||
           !['easy', 'normal', 'hard'].includes(level)) throw new Error('Invalid match options');
-      rules.encodeRecord(size, moves, pieRule);
+      this.#positions = rules.replayCache(size, moves, pieRule);
       this.options = { mode, human, level, size, pieRule };
       this.moves = moves.slice();
       this.times = moves.map((_, i) => Number.isFinite(times[i]) && times[i] >= 0 ? times[i] : 0);
@@ -32,20 +34,18 @@
         !(this.cursor === 1 && this.options.mode === 'ai' && this.options.human === 2);
     }
     seek(n) {
-      if (!Number.isInteger(n) || n < 0 || n > this.moves.length) throw new RangeError('Invalid turn');
+      this.state = this.#positions.at(n);
       this.cursor = n;
-      this.state = rules.replay(this.options.size, this.moves.slice(0, n), this.options.pieRule);
     }
     commit(move, ms = 0) {
       if (!this.running) throw new Error('Inactive position');
-      const next = [...this.moves, move];
-      const position = rules.replay(this.options.size, next, this.options.pieRule);
-      this.moves = next;
+      this.#positions.append(move);
+      this.moves = [...this.moves, move];
       this.times.push(ms);
-      this.cursor++;
-      this.state = position;
+      this.seek(this.cursor + 1);
     }
     truncate() {
+      this.#positions.truncate(this.cursor);
       this.moves.length = this.cursor;
       this.times.length = this.cursor;
     }

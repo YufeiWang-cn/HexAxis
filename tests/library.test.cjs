@@ -78,6 +78,34 @@ test('a stale tab forks once, then updates its own game', () => {
   assert.deepEqual(a.list().map(item => item.snapshot.moves), [[0, 2, 3], [0, 1]]);
 });
 
+test('clock and cursor changes keep a single record and the longer elapsed time', () => {
+  const store = new Storage();
+  const a = new Library(store);
+  const original = a.save(snapshot([0, 1], 2, 500));
+  const b = new Library(store);
+  a.save(snapshot([0, 1], 2, 2000));
+  const reviewed = b.save(snapshot([0, 1], 0, 700));
+  assert.equal(reviewed.conflict, false);
+  assert.equal(reviewed.id, original.id);
+  assert.equal(reviewed.snapshot.cursor, 0);
+  assert.equal(reviewed.snapshot.turnMs, 2000);
+  assert.equal(a.save(snapshot([0, 1, 2])).conflict, false);
+  assert.equal(store.length, 1);
+});
+
+test('a passive stale view cannot roll back a continuation or absorb a later divergence', () => {
+  const store = new Storage();
+  const a = new Library(store);
+  a.save(snapshot([0]));
+  const b = new Library(store);
+  a.save(snapshot([0, 1]));
+  assert.equal(b.save(snapshot([0], 0, 700)).conflict, false);
+  assert.equal(store.length, 1);
+  assert.deepEqual(new Library(store).current.snapshot.moves, [0, 1]);
+  assert.equal(b.save(snapshot([0, 2])).conflict, true);
+  assert.deepEqual(a.list().map(item => item.snapshot.moves), [[0, 2], [0, 1]]);
+});
+
 test('simultaneous writes from the same revision retain both continuations', () => {
   const storage = new Storage();
   const a = new Library(storage);

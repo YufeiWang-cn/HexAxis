@@ -27,7 +27,9 @@ test('classic engine and worker scripts agree on the message format', async () =
       this.port = { postMessage: data => this.onmessage({ data }) };
       runInNewContext(readFileSync(require.resolve('../' + url), 'utf8'), {
         self: this.port, HexAI,
-        importScripts(...sources) { assert.deepEqual(sources, ['rules.js', 'ai.js']); }
+        importScripts(...sources) {
+          assert.deepEqual(sources, ['rules.js', 'search.js', 'resistance.js', 'virtual.js', 'ai.js']);
+        }
       });
     }
     postMessage(data) { this.port.onmessage({ data }); }
@@ -155,6 +157,24 @@ test('malformed rankings and variations reject before display and allow a retry'
   const pending = engine.run(cells, 5, 2, { analysis: true });
   workers.at(-1).reply(analysis);
   assert.deepEqual((await pending).pv, analysis.pv);
+});
+
+test('each candidate variation must start at its own cell and contain distinct legal moves', async () => {
+  const { engine, workers } = setup();
+  const cells = board();
+  cells[3] = 1;
+  const [best, other] = analysis.candidates;
+  function request(pv) {
+    const pending = engine.run(cells, 5, 2, { analysis: true });
+    const candidates = [{ ...best, pv: analysis.pv }, { ...other, pv }];
+    workers.at(-1).reply({ ...analysis, candidates });
+    return pending;
+  }
+  for (const pv of [null, '14', [], [12], [14, 14], [14, 3], [14, 25], [14, 1.5], [14, 'swap']]) {
+    await assert.rejects(request(pv), /Invalid search analysis/);
+  }
+  const result = await request([14, 12]);
+  assert.deepEqual(result.candidates.map(c => c.pv), [[12, 14], [14, 12]]);
 });
 
 test('a local depth-zero analysis with an occupied cell remains valid', async () => {

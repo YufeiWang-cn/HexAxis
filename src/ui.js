@@ -2,6 +2,7 @@
   'use strict';
   // Paths share a 24 × 24 view box.
   const paths = {
+    zoom: 'M20 20L16 16M18 10.5A7.5 7.5 0 1 1 3 10.5A7.5 7.5 0 1 1 18 10.5M7 10.5H14M10.5 7V14',
     chart: 'M3 3V21H22M6 15L11 9L15 12L21 5M17 5H21V9',
     share: 'M8 11L16 6M8 13L16 18M8 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0M22 5a3 3 0 1 1-6 0a3 3 0 1 1 6 0M22 19a3 3 0 1 1-6 0a3 3 0 1 1 6 0',
     alert: 'M12 3L22 21H2ZM12 10V14M12 17V17.1',
@@ -37,6 +38,9 @@
     rules: ['玩法', 'Rules'], files: ['棋谱', 'Records'], lang: ['Switch to English', '切换到中文'],
     theme: ['切换明暗主题', 'Toggle theme'], numbers: ['显示手数', 'Move numbers'],
     focus: ['专注模式', 'Focus mode'], close: ['关闭', 'Close'], board: ['海克斯棋盘', 'Hex board'],
+    zoom: ['放大棋盘，选点后确认', 'Zoom and confirm moves'],
+    place: ['确认落子', 'Place'], cancel: ['取消', 'Cancel'],
+    pan: ['拖动棋盘选点', 'Pan and select'],
     moves: ['落子记录', 'Move history'], empty: ['落子后，棋谱将在这里显示', 'Your moves will appear here'],
     goal1: ['连接上下', 'Top–bottom'], goal2: ['连接左右', 'Left–right'],
     undo: ['悔棋', 'Undo'], hint: ['提示', 'Hint'], swap: ['交换颜色', 'Swap'], swapped: ['已交换执子颜色', 'Players swapped colors'],
@@ -71,6 +75,7 @@
     unsaved: ['仅本页', 'Unsaved'], damaged: ['已跳过损坏的存档', 'Skipped damaged records'],
     conflict: ['另一窗口已更新此局，两种走法已分别保存。', 'A different tab updated this game. Both lines were saved.'],
     missing: ['该记录已不在最近对局中', 'Game no longer in recent history'],
+    parentMissing: ['原谱已移除或走法已改变，已保留当前分支。', 'The parent game changed or was removed. This branch is still open.'],
     origin: ['返回原谱', 'Parent game'], variation: ['分支', 'Branch'], current: ['当前', 'Current'],
     share: ['分享当前局面', 'Share position'], copy: ['复制链接', 'Copy link'], copied: ['链接已复制', 'Copied'],
     sharing: ['链接包含棋盘大小、换色规则和截至当前手的走法。持有链接的人可以打开局面继续下棋。', 'Anyone with the link can play from this position. It includes the board size, swap rule and moves up to the selected turn.'],
@@ -83,6 +88,10 @@
     choices: ['候选落点', 'Candidates'], played: ['实战', 'Played'], best: ['推荐', 'Best'],
     forced: ['直接取胜', 'Win now'], block: ['必须封堵', 'Forced block'], terminal: ['本局已结束，回退一手查看建议。', 'Game over. Step back for a suggestion.'],
     depth: ['深度', 'Depth'], nodes: ['节点', 'Nodes'], speed: ['节点/秒', 'Nodes/s'], ms: ['用时', 'Time'],
+    flow: ['电流', 'Flow'], flowInfo: ['红蓝圆点越大，填入该格对相应一方的连通越重要。', 'Larger dots mark cells carrying more current for that color.'],
+    exact: ['残局已解', 'Solved'], cacheHits: ['置换表命中', 'Table hits'], scout: ['窄窗搜索', 'Scout searches'],
+    tactical: ['强制变化', 'Forced line'], staticOrder: ['初始排序', 'Initial order'],
+    optimal: ['此后最优应对', 'After this move'],
     searchLine: ['预测变化', 'Line'], layers: ['棋盘标记', 'Board overlays'],
     heat: ['热力图', 'Heatmap'], pv: ['变化', 'Line'], route1: ['红路', 'Red'], route2: ['蓝路', 'Blue'],
     heatInfo: ['数字为候选排名，颜色越深，排名越高。', 'Darker cells rank higher. Numbers mark the shortlist.'],

@@ -9,7 +9,7 @@
     const y = i => (54 - points[i].score * .46).toFixed(2);
     const line = points.map((_, i) => x(i) + ',' + y(i)).join(' ');
     const dots = points.map((point, i) => point.flag ?
-      '<circle class="marker" cx="' + x(i) + '" cy="' + y(i) + '" r="3"/>' : '').join('');
+      '<circle class="marker" data-move="' + i + '" cx="' + x(i) + '" cy="' + y(i) + '" r="3"/>' : '').join('');
     const plot = id('trend');
     plot.setAttribute('aria-valuemax', n);
     plot.setAttribute('aria-valuenow', cursor);
@@ -22,14 +22,34 @@
       '<polygon points="5,54 ' + line + ' ' + x(n) + ',54" fill="url(#split)" opacity=".19"/>' +
       '<polyline points="' + line + '" stroke="url(#split)" fill="none" stroke-width="2.2" stroke-linejoin="round"/>' +
       '<path d="M' + x(cursor) + ' 4V104" stroke="var(--ink)" opacity=".55" stroke-dasharray="3 3"/>' +
-      dots + '<circle cx="' + x(cursor) + '" cy="' + y(cursor) + '" r="4.3" stroke="var(--card)" stroke-width="2" fill="var(--ink)"/></svg>';
+      '<circle cx="' + x(cursor) + '" cy="' + y(cursor) + '" r="4.3" stroke="var(--card)" stroke-width="2" fill="var(--ink)"/>' +
+      dots + '</svg>';
   }
 
   function create(seek, redraw) {
     const timeline = HexReview.timeline();
+    const flowCache = new WeakMap();
+    function currentMap(cells, size) {
+      if (flowCache.has(cells)) return flowCache.get(cells);
+      const dots = [];
+      for (const side of [1, 2]) {
+        const { priority } = HexResistance.analyze(cells, size, side);
+        for (let index = 0; index < priority.length; index++) {
+          if (priority[index] >= .035) {
+            dots.push({ index, side, radius: (8.5 * Math.sqrt(priority[index])).toFixed(2) });
+          }
+        }
+      }
+      flowCache.set(cells, dots);
+      return dots;
+    }
     let layer = 'heat', selected = 0, lastInsight, max = 0, step = 0;
     const plot = id('trend');
+    // Both event controls show the position just before the flagged move.
+    const reviewMove = move => seek(move - 1);
     plot.onclick = e => {
+      const marker = e.target.closest('.marker');
+      if (marker) return reviewMove(Number(marker.dataset.move));
       const box = plot.getBoundingClientRect();
       const f = ((e.clientX - box.left) * 310 / box.width - 5) / 300;
       seek(Math.min(max, Math.max(0, Math.round(f * max))));
@@ -49,7 +69,6 @@
       const item = e.target.closest('[data-rank]');
       if (!item) return;
       selected = Number(item.dataset.rank);
-      layer = 'heat';
       redraw();
       id('choices').querySelector('[aria-pressed=true]')?.focus({ preventScroll: true });
     };
@@ -75,7 +94,7 @@
       jump.hidden = !events.length;
       if (events.length) {
         jump.innerHTML = icon('flag') + '#' + next + ' · ' + t(points[next].flag) + icon('next');
-        jump.onclick = () => seek(next - 1);
+        jump.onclick = () => reviewMove(next);
       }
 
       const name = i => i === 'swap' ? t('swap') : coord(i, size);
@@ -84,10 +103,12 @@
       id('comparison').textContent = played === undefined ? '' :
         t('played') + ' ' + name(played) + (event ? ' · ' + t(event) : '');
       const candidates = result?.candidates?.slice(0, 5) || [];
-      const pv = result?.pv || [];
+      const choice = candidates[selected];
+      // Older workers supply a continuation only for their first choice.
+      const pv = choice ? choice.pv ?? (selected === 0 ? result.pv : [choice.index]) : [];
       const rank = candidates.map(({ index }, i) => {
         const matchMark = played === index ? ' ✓' : '';
-        return '<button data-rank="' + i + '" aria-pressed="' + (selected === i && layer === 'heat') +
+        return '<button data-rank="' + i + '" aria-pressed="' + (selected === i) +
           '" class="s' + state.side + '"><small>' + (i + 1) + '</small>' + name(index) + matchMark + '</button>';
       });
       const choices = id('choices');
@@ -96,22 +117,42 @@
 
       const info = id('prediction');
       const stats = id('statistics');
+      const detail = id('searchInfo');
+      detail.textContent = '';
+      detail.classList.toggle('solved', !!result?.solved);
       stats.innerHTML = '';
       info.textContent = '';
       if (result) {
         const own = HexReview.route(state.cells, size, state.side);
         const threat = HexReview.route(state.cells, size, 3 - state.side);
-        const why = own.wins.length ? 'forced' : threat.wins.length === 1 ? 'block' : 'searchLine';
-        info.textContent = result.swap ? t('swapChoice') : t(why) + '  ' + pv.slice(0, 5).map(name).join(' → ');
+        const why = own.wins.includes(choice.index) ? 'forced' :
+          threat.wins.length === 1 && threat.wins[0] === choice.index ? 'block' : 'searchLine';
+        const prediction = t(why) + '  ' + pv.slice(0, 5).map(name).join(' → ');
+        info.textContent = result.swap ? t('swapChoice') + '\n' + prediction : prediction;
         const values = {depth: result.depth, nodes: result.nodes,
           speed: result.ms ? Math.round(1000 * result.nodes / result.ms) : '–', ms: result.ms + ' ms'};
         stats.innerHTML = Object.entries(values).map(([key, n]) =>
           '<div><small>' + t(key) + '</small><b>' + n.toLocaleString() + '</b></div>').join('');
+        if (result.solved) {
+          const winner = choice.score > 0 ? state.side : 3 - state.side;
+          detail.textContent = t('exact') + ' · ' + t('optimal') + ' · ' + t('win' + winner);
+        } else if (result.depth === 0) {
+          detail.textContent = t(cursor ? 'staticOrder' : 'opening');
+        } else if (result.stats?.scouts || result.stats?.hits) {
+          detail.textContent = t('cacheHits') + ' ' + result.stats.hits.toLocaleString() +
+            '  ·  ' + t('scout') + ' ' + result.stats.scouts.toLocaleString();
+        } else if (Math.abs(choice.score) > 500000) {
+          detail.textContent = t('tactical');
+        }
       }
       for (const button of id('layers').children) {
         button.setAttribute('aria-pressed', String(layer === button.dataset.layer));
       }
       const note = id('layerNote');
+      if (layer === 'flow') {
+        note.textContent = state.winner ? t('terminal') : t('flowInfo');
+        return { layer, dots: state.winner ? [] : currentMap(points[cursor].cells, size) };
+      }
       if (layer === 'red' || layer === 'blue') {
         const side = layer === 'red' ? 1 : 2;
         const { path, missing } = HexReview.route(state.cells, size, side);

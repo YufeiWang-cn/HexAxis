@@ -3,25 +3,30 @@
   'use strict';
   const ai = typeof module === 'object' ? require('./ai.js') : globalThis.HexAI;
 
+  function validLine(pv, index, cells) {
+    if (!Array.isArray(pv) || pv[0] !== index || pv.length > cells.length) return false;
+    const seen = new Set();
+    for (const i of pv) {
+      if (!Number.isInteger(i) || cells[i] !== 0 || seen.has(i)) return false;
+      seen.add(i);
+    }
+    return true;
+  }
+
   function validAnalysis({ index, score, candidates, pv }, cells) {
     if (!Array.isArray(candidates) || candidates.length > 5 ||
         candidates[0]?.index !== index || candidates[0].score !== score ||
-        !Array.isArray(pv) || pv[0] !== index || pv.length > cells.length) return false;
+        !validLine(pv, index, cells)) return false;
 
-    // The variation and the ranking share the first move, but neither may
-    // repeat a cell within its own list.
+    // Alternative lines may share moves, but each starts at its own candidate.
     const seen = new Set();
     const free = i => Number.isInteger(i) && cells[i] === 0 && !seen.has(i);
     let previous = score;
     for (const choice of candidates) {
       if (!free(choice?.index) || !Number.isFinite(choice.score) || choice.score > previous) return false;
+      if (choice.pv !== undefined && !validLine(choice.pv, choice.index, cells)) return false;
       previous = choice.score;
       seen.add(choice.index);
-    }
-    seen.clear();
-    for (const i of pv) {
-      if (!free(i)) return false;
-      seen.add(i);
     }
     return true;
   }
@@ -29,7 +34,7 @@
   function create({
     Worker = globalThis.Worker,
     protocol = globalThis.location?.protocol,
-    chooseMove = ai.chooseMove
+    chooseMove = ai.createSearch()
   } = {}) {
     let worker = null, pending = null, serial = 0;
 

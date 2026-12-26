@@ -16,6 +16,14 @@
     return i;
   }
 
+  // Review position and the unfinished turn are separate from played history.
+  function isPrefix(a, b) {
+    return a.size === b.size && a.mode === b.mode && a.human === b.human &&
+      a.level === b.level && a.pieRule === b.pieRule && a.moves.length <= b.moves.length &&
+      a.moves.every((move, i) => move === b.moves[i] && a.times[i] === b.times[i]);
+  }
+  const sameRecord = (a, b) => a.moves.length === b.moves.length && isPrefix(a, b);
+
   function snapshotOf(data) {
     const { moves, times, cursor = moves?.length, turnMs = 0 } = data;
     if (!Array.isArray(moves) || !Array.isArray(times) || times.length !== moves.length ||
@@ -122,8 +130,9 @@
       return this.entries.slice(0, LIMIT);
     }
 
-    open(id) {
+    open(id, accept) {
       const found = this.list().find(entry => entry.id === id);
+      if (found && accept && !accept(found.snapshot)) return null;
       if (found) this.current = found;
       return found || null;
     }
@@ -136,8 +145,8 @@
       return this.write(snapshot, true, branchAt, keepId);
     }
 
-    save(snapshot) {
-      return this.write(snapshot, !this.current, null);
+    save(snapshot, { keepId = null } = {}) {
+      return this.write(snapshot, !this.current, null, keepId);
     }
 
     remove(key) {
@@ -157,11 +166,23 @@
     }
 
     write(data, fresh, branchAt, keepId = null) {
-      const snapshot = snapshotOf(data);
-      const base = this.current;
+      let snapshot = snapshotOf(data);
+      let base = this.current;
       this.refresh();
       const revision = this.writer + '-' + (++this.sequence);
       const head = !fresh && this.entries.find(item => item.id === base.id);
+      if (head && head.revision !== base.revision) {
+        if (sameRecord(head.snapshot, base.snapshot) || sameRecord(head.snapshot, snapshot)) {
+          base = head;
+          if (sameRecord(head.snapshot, snapshot) && head.snapshot.turnMs > snapshot.turnMs) {
+            snapshot = Object.freeze({ ...snapshot, turnMs: head.snapshot.turnMs });
+          }
+        } else if (sameRecord(snapshot, base.snapshot) && isPrefix(snapshot, head.snapshot)) {
+          // A different tab has moved on. A passive checkpoint cannot rewind it.
+          // Keep the old base so a later move from this tab will still fork.
+          return { ...base, ok: this.available, conflict: false, skipped: true };
+        }
+      }
       let conflict = !fresh && head?.revision !== base.revision;
       const replacing = !fresh && !conflict;
       if (conflict) branchAt = commonPrefix(snapshot.moves, (head || base).snapshot.moves);

@@ -56,7 +56,12 @@
       if (spots[focusIndex]) spots[focusIndex].tabIndex = -1;
       focusIndex = i;
       spots[i].tabIndex = 0;
-      if (focus) spots[i].focus({ preventScroll: true });
+      if (focus) {
+        spots[i].focus({ preventScroll: true });
+        if (svg.parentElement.classList.contains('zoomed')) {
+          spots[i].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        }
+      }
     }
 
     svg.addEventListener('focusin', e => {
@@ -139,7 +144,11 @@
       layer.replaceChildren();
       if (!overlay || path.length) return;
       const at = i => ' transform="translate(' + center(i, n) + ')"';
-      if (overlay.layer === 'route') {
+      if (overlay.layer === 'flow') {
+        layer.innerHTML = overlay.dots.map(({ index, side, radius }) =>
+          '<circle class="current-dot s' + side + '"' + at(index) + ' cx="' +
+          (side === 1 ? -9 : 9) + '" r="' + radius + '"/>').join('');
+      } else if (overlay.layer === 'route') {
         layer.innerHTML = '<g class="s' + overlay.side + '"><polyline class="road" points="' +
           overlay.path.map(i => center(i, n)).join(' ') + '"/>' + overlay.path.filter(i => !cells[i])
           .map(i => '<circle class="gap"' + at(i) + ' r="11"/>').join('') + '</g>';

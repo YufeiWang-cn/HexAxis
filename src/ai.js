@@ -1,11 +1,12 @@
 // Classic script for the page and worker, or a CommonJS module for the tests.
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./rules.js'));
-  else root.HexAI = factory(root.HexRules);
-})(globalThis, function (rules) {
+  if (typeof module === 'object' && module.exports) module.exports =
+    factory(require('./rules.js'), require('./search.js'), require('./resistance.js'), require('./virtual.js'));
+  else root.HexAI = factory(root.HexRules, root.HexSearch, root.HexResistance, root.HexVirtual);
+})(globalThis, function (rules, searchTools, resistance, virtual) {
   'use strict';
 
-  const WIN = 1000000;
+  const { WIN, Table, keyOf, solve } = searchTools;
   const FAR = 255;
   const expired = {};
   const now = () => performance.now();
@@ -93,7 +94,7 @@
       this.safeRoute = new Uint16Array(n);
       this.priority = new Float32Array(n);
       this.tactical = new Uint8Array(n);
-      this.mustPlay = new Uint8Array(n);
+      this.threatAfter = new Uint8Array(n);
       this.proof = new Uint8Array(n);
       for (let i = 0; i < n; i++) if (cells[i] === side) this.extend(i);
       this.cursor = 0;
@@ -250,8 +251,8 @@
     // links includes paths through stones. No connector may serve both arms.
     // Answer an intrusion in a pair by taking its mate, otherwise complete
     // either arm. A three-cell fork and a five-cell bridge chain both follow.
-    threats() {
-      const { cells, route, touch, degree, links, priority, mustPlay, proof } = this;
+    threats(variations) {
+      const { cells, route, touch, degree, links, priority, threatAfter, proof } = this;
       this.line = null;
       proof.fill(0);
       for (let i = 0; i < cells.length; i++) {
@@ -276,20 +277,24 @@
         // A defense must intersect EVERY winning carrier. With three or
         // more alternatives, taking only one connector never stops that arm.
         const pairA = needA && a === 2, pairB = needB && b === 2;
-        if (!this.line) mustPlay.fill(1);
+        // Record the shortest attack left after each possible block.
+        // A zero marks a defense that hits all threats found so far.
+        if (!this.line) threatAfter.fill(0);
         for (let j = 0; j < cells.length; j++) {
-          if (j === i || pairA && (j === x || j === y) || pairB && (j === u || j === v)) continue;
-          mustPlay[j] = 0;
+          if (cells[j] || j === i || pairA && (j === x || j === y) || pairB && (j === u || j === v)) continue;
+          if (!threatAfter[j] || span < threatAfter[j]) threatAfter[j] = span;
         }
-        if (!this.line || span < this.line.length) {
-          this.line = [i];
-          if (needA) this.line.push(x, y);
-          if (needB) this.line.push(u, v);
+        if (variations || !this.line || span < this.line.length) {
+          const pv = [i];
+          if (needA) pv.push(x, y);
+          if (needB) pv.push(u, v);
+          if (variations) variations[i] = pv;
+          if (!this.line || span < this.line.length) this.line = pv;
         }
       }
     }
 
-    analyze(findThreats = true) {
+    analyze(findThreats = true, variations) {
       const { cells, fromA, fromB, twoA, twoB, route, safeRoute, priority } = this;
       const influence = this.connect();
       this.wave(fromA, 1, 1);
@@ -316,7 +321,7 @@
         priority[i] = 49 * w + 35 * s;
       }
       this.line = null;
-      if (findThreats && (shortest === 2 || shortest === 3)) this.threats();
+      if (findThreats && (shortest === 2 || shortest === 3)) this.threats(variations);
       const bridges = this.shapes();
       this.value = -105 * shortest - 58 * Math.min(shortest + 3, robust)
         + 38 * Math.log1p(width / shortest) + 22 * Math.log1p(resilientWidth / shortest)
@@ -338,7 +343,13 @@
     return value && diff < 0 ? -value : value;
   }
 
-  function chooseMove(input, size, side, options = {}) {
+  function createSearch(capacity = 16384) {
+    const table = new Table(capacity);
+    return (input, size, side, options) => chooseMove(input, size, side, options, table);
+  }
+
+  function chooseMove(input, size, side, options = {}, table = new Table()) {
+    table.start();
     const config = settings[options.level] || settings.normal;
     const deadline = now() + budgetMs(options);
     const board = layout(size);
@@ -364,7 +375,7 @@
         if (side === 2) index *= size;
         if (Math.random() < 0.5) index = board.n - 1 - index;
       }
-      const candidates = [{ index, score: 0 }];
+      const candidates = [{ index, score: 0, pv: [index] }];
       if (analysis) {
         // Rank alternatives by distance to the policy opening or its rotation.
         const partner = board.n - 1 - index;
@@ -375,7 +386,7 @@
             return Math.max(Math.abs(dr), Math.abs(dc), Math.abs(dr + dc));
           };
           const d = Math.min(distance(index), distance(partner));
-          candidates.push({ index: i, score: d ? -d : 0 });
+          candidates.push({ index: i, score: d ? -d : 0, pv: [i] });
         }
         candidates.sort((a, b) => b.score - a.score);
         candidates.length = Math.min(maxChoices, candidates.length);
@@ -384,12 +395,51 @@
     }
 
     const views = [null, new Connection(board, cells, 1), new Connection(board, cells, 2)];
+    const enhanced = config !== settings.easy;
+    const diagnostics = { scouts: 0, researches: 0, retries: 0, network: false, virtual: false };
+    function complete(answer) {
+      return { ...answer, nodes, stats: { ...diagnostics, hits: table.hits,
+        reused: table.reused, entries: table.entries.size } };
+    }
+    if (enhanced && remaining <= 8 && now() < deadline) {
+      try {
+        return complete(solve(cells, side, views, table, remaining, () => {
+          if (now() >= deadline) throw expired;
+          nodes++;
+        }, analysis));
+      } catch (error) {
+        if (error !== expired) throw error;
+        // The exact solver restored every speculative stone. Rank a legal
+        // fallback below even if there is no time for another child.
+      }
+    }
     const moves = Array.from({ length: remaining }, () => new Uint8Array(board.n));
     const lines = Array.from({ length: remaining + 1 }, () => []);
     const killers = new Int16Array(remaining).fill(-1);
+    const history = [null, new Uint16Array(board.n), new Uint16Array(board.n)];
     const weights = new Float32Array(board.n);
-    const table = new Map();
     let result, candidates;
+
+    // Both expensive models run once per root. Current through a vacant
+    // cell estimates the cost of losing it, even beyond the shortest path.
+    let strategy;
+    function plan() {
+      const bonus = new Float32Array(board.n);
+      if (!enhanced || now() >= deadline) return bonus;
+      const ours = resistance.analyze(cells, size, side);
+      const theirs = resistance.analyze(cells, size, foe);
+      diagnostics.network = true;
+      for (let i = 0; i < board.n; i++) {
+        bonus[i] = 38 * ours.priority[i] + 35 * theirs.priority[i];
+      }
+      if (config === settings.hard && now() < deadline) {
+        const attack = virtual.analyze(cells, size, side);
+        const defense = virtual.analyze(cells, size, foe);
+        diagnostics.virtual = true;
+        for (let i = 0; i < board.n; i++) bonus[i] += attack.priority[i] + .9 * defense.priority[i];
+      }
+      return bonus;
+    }
 
     // Widen for open positions and narrow as the board fills. Exact tactical
     // defenses and bridge repairs survive both filters, including at depth.
@@ -397,11 +447,13 @@
       const list = moves[ply], left = remaining - ply;
       const width = ply === 0 ? config.root : ply === 1 ? config.reply : config.later;
       const limit = left <= 10 ? left : Math.ceil(width * (0.65 + 0.35 * left / board.n));
+      if (!ply && !strategy) strategy = plan();
       let count = 0, protectedCount = 0;
       for (let i = 0; i < board.n; i++) {
-        if (cells[i] || them.line && !them.mustPlay[i]) continue;
+        if (cells[i] || them.line && them.threatAfter[i]) continue;
         const keep = them.line || us.tactical[i] || them.tactical[i] || i === preferred;
         const weight = weights[i] = us.priority[i] * 1.05 + them.priority[i] + 9 * board.center[i]
+          + (ply ? Math.min(28, history[us.side][i] / 3) : strategy[i])
           + (i === preferred ? 10000 : i === killers[ply] ? 40 : 0);
         // Keep all tactical moves plus the best ordinary moves. Remove the
         // weakest ordinary choice if a better one arrives at a full list.
@@ -422,18 +474,23 @@
       return count;
     }
 
-    // Only the side and ply associated with this root can reach a given
-    // board. Never interpret a transposition bound as an exact variation.
+    // Across roots, selective entries only order moves. Solved distances
+    // are relative to the stored position and must be adjusted for ply.
     function search(depth, ply, player, alpha, beta) {
       if (ply && now() >= deadline) throw expired;
       ++nodes;
       const line = lines[ply];
       line.length = 0;
-      const key = depth > 0 ? String.fromCharCode.apply(null, cells) : null;
+      const key = depth > 0 ? keyOf(cells, player) : null;
       const hit = key && table.get(key);
-      if (hit && hit.depth >= depth) {
+      if (ply && hit?.solved) {
+        line.push(...hit.pv);
+        return hit.score - Math.sign(hit.score) * ply;
+      }
+      if (ply && hit && hit.generation === table.generation && hit.depth >= depth) {
         if (!hit.bound || hit.bound > 0 && hit.score >= beta || hit.bound < 0 && hit.score <= alpha) {
-          line.push(hit.move);
+          if (hit.pv) line.push(...hit.pv);
+          else line.push(hit.move);
           return hit.score;
         }
       }
@@ -446,7 +503,7 @@
         if (us.touch[i] === 3) {
           if (!line.length) line.push(i);
           if (ply || !analysis) return WIN - ply - 1;
-          if (candidates.length < maxChoices) candidates.push({ index: i, score: WIN - 1 });
+          if (candidates.length < maxChoices) candidates.push({ index: i, score: WIN - 1, pv: [i] });
         }
         if (them.touch[i] === 3) {
           if (first < 0) first = i;
@@ -464,26 +521,40 @@
         list[0] = first;
         count = 1;
       } else {
-        us.analyze();
+        const variations = !ply && analysis ? [] : null;
+        us.analyze(true, variations);
         if (us.line) {
           line.push(...us.line);
           if (!ply && analysis) {
             for (const length of [3, 5]) {
               for (let i = 0; i < board.n && candidates.length < maxChoices; i++) {
-                if (us.proof[i] === length) candidates.push({ index: i, score: WIN - length });
+                if (us.proof[i] === length) candidates.push({ index: i, score: WIN - length, pv: variations[i] });
               }
             }
           }
           return WIN - ply - line.length;
         }
         them.analyze();
-        if (!depth && !them.line) return Math.round(us.value - them.value);
+        if (!depth && !them.line) {
+          let score = us.value - them.value;
+          // Use full conductance on the shallow pass only. Deeper leaves
+          // use the cheaper connection evaluator to preserve depth.
+          if (enhanced && ply === 1) {
+            const a = resistance.analyze(cells, size, player).conductance;
+            const b = resistance.analyze(cells, size, opponent).conductance;
+            score += 135 * (a - b) / (a + b + 1e-6);
+          }
+          return Math.round(score);
+        }
         count = order(us, them, ply, hit ? hit.move : -1);
         if (!count) {
-          // No move intersects all opposing threats. At least one survives.
-          const block = them.line[0];
+          // All moves lose. Stop every three-ply fork if we can leave
+          // only a five-ply bridge attack. Count the block itself too.
+          const delay = them.threatAfter.indexOf(5);
+          const block = delay >= 0 ? delay : them.line[0];
+          const lossPly = ply + 1 + them.threatAfter[block];
           line.push(block);
-          if (!ply && analysis) {
+          if (analysis) {
             // Show one surviving reply. Occupying an empty cell cannot
             // change which existing enemy stones reach the edges.
             cells[block] = player;
@@ -491,7 +562,7 @@
             cells[block] = 0;
             if (them.line) line.push(...them.line);
           }
-          return -WIN + ply + 6;
+          return -WIN + lossPly;
         }
         selective = !them.line && count < left;
       }
@@ -502,27 +573,42 @@
         const baseline = first >= 0 ? 0 : us.value - them.value - weights[list[0]];
         for (let k = 0; k < Math.min(maxChoices, count); k++) {
           const index = list[k];
-          fallback.push({ index, score: first >= 0 ? 0 : Math.round(baseline + weights[index]) });
+          fallback.push({ index, score: first >= 0 ? 0 : Math.round(baseline + weights[index]), pv: [index] });
         }
         result = { ...fallback[0], depth: 0, pv: [list[0]], candidates: fallback };
       }
 
       const initialAlpha = alpha;
       let best = -Infinity, move = list[0];
-      // Full windows at the analysis root give each displayed option a
-      // comparable score. Normal play retains alpha-beta pruning here too.
+      // Ranking and randomization both need comparable scores. A bound
+      // from a pruned reply could otherwise win after the noise is added.
       const compare = !ply && analysis;
+      const noisy = !ply && !analysis && config === settings.easy;
+      const fullWindow = compare || noisy;
       for (let k = 0; k < count; k++) {
         const i = list[k];
         cells[i] = player;
         const checkpoint = us.extend(i);
-        let score = -search(Math.max(0, depth - 1), ply + 1, opponent, -beta, compare ? Infinity : -alpha);
+        const childDepth = Math.max(0, depth - 1);
+        let score;
+        if (k && !fullWindow && alpha + 1 < beta && Number.isFinite(alpha)) {
+          // Principal variation search: only pay for the full window
+          // when a challenger improves the bound without cutting off.
+          diagnostics.scouts++;
+          score = -search(childDepth, ply + 1, opponent, -alpha - 1, -alpha);
+          if (score > alpha && score < beta) {
+            diagnostics.researches++;
+            score = -search(childDepth, ply + 1, opponent, -beta, -alpha);
+          }
+        } else {
+          score = -search(childDepth, ply + 1, opponent, -beta, fullWindow ? Infinity : -alpha);
+        }
         us.restore(checkpoint);
         cells[i] = 0;
-        if (!ply && config === settings.easy && !analysis && Math.abs(score) < WIN / 2) {
+        if (noisy && Math.abs(score) < WIN / 2) {
           score += Math.floor(Math.random() * 121) - 60;
         }
-        if (compare) candidates.push({ index: i, score });
+        if (compare) candidates.push({ index: i, score, pv: [i, ...lines[ply + 1]] });
         if (score > best) {
           best = score;
           move = i;
@@ -532,6 +618,8 @@
         alpha = Math.max(alpha, best);
         if (alpha >= beta) {
           killers[ply] = i;
+          const row = history[player];
+          row[i] = Math.min(1024, row[i] + depth * depth);
           break;
         }
       }
@@ -540,7 +628,7 @@
       if (selective && best < -WIN / 2) best = -WIN / 4;
       if (key) {
         const bound = best <= initialAlpha ? -1 : best >= beta ? 1 : 0;
-        table.set(key, { depth, score: best, move, bound });
+        table.put(key, { depth, score: best, move, bound, pv: bound ? null : line.slice() });
       }
       return best;
     }
@@ -549,9 +637,19 @@
     for (let depth = 1; depth <= Math.min(config.maxDepth, remaining); depth++) {
       try {
         candidates = [];
-        const score = search(depth, 0, side, -Infinity, Infinity);
+        let score;
+        if (!analysis && depth > 1 && Math.abs(result.score) < WIN / 4) {
+          const lower = result.score - 96, upper = result.score + 96;
+          score = search(depth, 0, side, lower, upper);
+          if (score <= lower || score >= upper) {
+            diagnostics.retries++;
+            score = search(depth, 0, side, -Infinity, Infinity);
+          }
+        } else {
+          score = search(depth, 0, side, -Infinity, Infinity);
+        }
         const pv = lines[0].slice(), index = pv[0];
-        if (!candidates.length) candidates.push({ index, score });
+        if (!candidates.length) candidates.push({ index, score, pv });
         candidates.sort((a, b) => b.score - a.score);
         candidates.length = Math.min(maxChoices, candidates.length);
         if (score === -WIN / 4) {
@@ -564,7 +662,7 @@
         break;
       }
     }
-    return { ...result, nodes };
+    return complete(result);
   }
 
   function shouldSwap(cells, size) {
@@ -576,5 +674,5 @@
     return r > 0 && c > 0 && r < size - 1 && c < size - 1 && layout(size).center[i] > 0.22;
   }
 
-  return Object.freeze({ chooseMove, shouldSwap, budgetMs, evaluate });
+  return Object.freeze({ chooseMove, createSearch, shouldSwap, budgetMs, evaluate });
 });

@@ -11,6 +11,9 @@
   <script defer src="src/match.js"></script>
   <script defer src="src/library.js"></script>
   <script defer src="src/session.js"></script>
+  <script defer src="src/search.js"></script>
+  <script defer src="src/resistance.js"></script>
+  <script defer src="src/virtual.js"></script>
   <script defer src="src/ai.js"></script>
   <script defer src="src/engine.js"></script>
   <script defer src="src/review.js"></script>
@@ -45,14 +48,17 @@
         </div>
         <div class="tools">
           <button id="study" class="quiet" data-icon="chart" aria-pressed="false" data-label="study"><span data-t="study"></span></button>
+          <button id="zoom" class="square" data-icon="zoom" aria-pressed="false" data-label="zoom"></button>
           <button id="numbers" class="square" data-label="numbers" data-icon="hash" aria-pressed="false"></button>
           <button id="focus" class="square" data-label="focus" data-icon="expand" aria-pressed="false"></button>
         </div>
       </div>
-      <div class="board-container">
+      <div class="board-container" id="viewport">
         <svg id="board" role="group" data-label="board" xmlns="http://www.w3.org/2000/svg"></svg>
       </div>
       <div class="actions">
+        <button id="place" class="primary" hidden></button>
+        <button id="cancelPlace" data-t="cancel" hidden></button>
         <button id="retryAI" class="primary" data-icon="undo" hidden><span data-t="retry"></span></button>
         <button id="manual" data-icon="human" hidden><span data-t="manual"></span></button>
         <button id="undo" data-icon="undo"><span data-t="undo"></span></button>
@@ -107,10 +113,12 @@
           <div id="choices" aria-live="polite"></div>
           <div class="line" id="prediction"></div>
           <div id="statistics"></div>
+          <div id="searchInfo"></div>
           <div class="layer-title" data-t="layers"></div>
           <div id="layers">
             <button data-layer="heat" data-t="heat" aria-pressed="true"></button>
             <button data-layer="pv" data-t="pv"></button>
+            <button data-layer="flow" data-t="flow"></button>
             <button data-layer="red" class="s1" data-t="route1"></button>
             <button data-layer="blue" class="s2" data-t="route2"></button>
           </div>

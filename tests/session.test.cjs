@@ -133,3 +133,81 @@ test('a temporary branch at capacity preserves the original, its new parent and 
   assert.deepEqual(restored.match.moves, [0, 1]);
   assert.equal(restored.match.cursor, 1);
 });
+
+test('the first running clock survives refresh but a direct demo visit creates no empty game', () => {
+  const store = storage();
+  let now = 0;
+  const s = new Session(new Library(store), () => now);
+  s.visit({ mode: 'local', moves: [2, 1] }, 'demo');
+  s.checkpoint();
+  assert.equal(store.length, 0);
+  s.leave();
+  s.runClock(true);
+  now += 45000;
+  s.runClock(false);
+  s.checkpoint();
+  assert.equal(new Session(new Library(store)).elapsed(), 45000);
+  assert.equal(store.length, 1);
+});
+
+test('each branch opens at its own origin while normal open keeps the saved cursor', () => {
+  const s = new Session(new Library(storage()));
+  s.create({ mode: 'local', moves: [0, 'swap', 1], pieRule: true });
+  const root = s.library.current.id;
+  s.match.seek(2);
+  s.branch();
+  const first = s.library.current.id;
+  s.open(root);
+  s.match.seek(0);
+  s.branch();
+  const second = s.library.current.id;
+  assert.ok(s.open(root));
+  assert.equal(s.match.cursor, 0);
+  assert.ok(s.open(first));
+  assert.ok(s.openParent());
+  assert.equal(s.match.cursor, 2);
+  assert.equal(s.match.state.swapped, true);
+  assert.ok(s.open(second));
+  assert.ok(s.openParent());
+  assert.equal(s.match.cursor, 0);
+  assert.equal(s.openParent(), false);
+});
+
+test('a replaced or shortened parent cannot switch the current game to a different position', () => {
+  for (const moves of [[0, 3, 2], [0]]) {
+    const store = storage();
+    const s = new Session(new Library(store));
+    s.create({ mode: 'local', moves: [0, 1, 2] });
+    s.match.seek(2);
+    s.branch();
+    const branch = s.library.current;
+    const other = new Library(store);
+    other.open(branch.parentId);
+    other.save({ mode: 'local', moves, times: moves.map(() => 0) });
+    assert.equal(s.openParent(), false);
+    assert.equal(s.library.current.id, branch.id);
+    assert.deepEqual(s.match.moves, [0, 1]);
+  }
+});
+
+test('a conflict at capacity cannot retire the parent being opened', () => {
+  for (const openParent of [false, true]) {
+    const store = storage();
+    const db = new Library(store);
+    const parent = db.create({ mode: 'local', moves: [0, 1], times: [1, 2] });
+    const line = db.create({ mode: 'local', moves: [0, 3], times: [1, 2] }, { branchAt: 1 });
+    for (let i = 2; i < LIMIT; i++) db.create({ moves: [], times: [] });
+    db.open(line.id);
+    const s = new Session(db);
+    const other = new Library(store);
+    other.open(line.id);
+    other.save({ ...line.snapshot, moves: [0, 4] });
+    s.match.seek(1);
+    assert.ok(openParent ? s.openParent() : s.open(parent.id));
+    assert.equal(db.current.id, parent.id);
+    assert.equal(s.match.cursor, openParent ? 1 : 2);
+    const saved = new Library(store).list();
+    assert.equal(saved.length, LIMIT);
+    for (const last of [1, 3, 4]) assert.ok(saved.some(item => item.snapshot.moves[1] === last));
+  }
+});
