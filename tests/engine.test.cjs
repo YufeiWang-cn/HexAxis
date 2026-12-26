@@ -84,7 +84,40 @@ test('file URLs bypass workers and cancellation skips queued local computation',
   assert.equal(await pending, null);
   const result = await engine.run(board(), 5, 1, { timeMs: 0 });
   assert.equal(result.index, 12);
+  assert.equal(result.budgetMs, 0);
+  assert.equal(result.budgetReason, 'fixed');
   assert.equal(workers.length, 0);
+});
+
+test('local automatic search remains adaptive below the 650 ms ceiling', async t => {
+  let time = 0;
+  t.mock.method(performance, 'now', () => time += 1000);
+  const engine = create({ protocol: 'file:' });
+  const cells = board();
+  const opening = await engine.run(cells, 5, 1, { level: 'hard' });
+  assert.equal(opening.budgetMs, 400);
+  assert.equal(opening.budgetReason, 'opening');
+  cells[3] = cells[21] = 1;
+  const defense = await engine.run(cells, 5, 2, { level: 'hard' });
+  assert.equal(defense.budgetMs, 650);
+  assert.equal(defense.budgetReason, 'contested');
+});
+
+test('the watchdog waits for the full adaptive ceiling plus startup allowance', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { engine, workers } = setup({ chooseMove(cells, size, side, options) {
+    assert.equal(options.maxTimeMs, 650);
+    assert.equal(options.timeMs, undefined);
+    return move;
+  } });
+  const request = engine.run(board(), 5, 2, { level: 'hard' });
+  assert.deepEqual(workers[0].request.options, { level: 'hard' });
+  t.mock.timers.tick(1550 + 1499);
+  assert.ok(!workers[0].stopped);
+  t.mock.timers.tick(1);
+  assert.ok(workers[0].stopped);
+  t.mock.timers.tick(1);
+  assert.equal((await request).index, 12);
 });
 
 test('worker construction and posting failures use bounded local search', async () => {

@@ -12,14 +12,73 @@
   const now = () => performance.now();
   const geometry = new Map();
   const settings = {
-    easy:   { ms: 65,   root: 10, reply: 6,  later: 5, maxDepth: 1 },
-    normal: { ms: 340,  root: 16, reply: 10, later: 7, maxDepth: 8 },
-    hard:   { ms: 1170, root: 22, reply: 14, later: 9, maxDepth: 13 }
+    easy:   { ms: 65,   min: 25,  max: 90,   root: 10, reply: 6,  later: 5, maxDepth: 1 },
+    normal: { ms: 340,  min: 120, max: 480,  root: 16, reply: 10, later: 7, maxDepth: 8 },
+    hard:   { ms: 1170, min: 400, max: 1550, root: 22, reply: 14, later: 9, maxDepth: 13 }
   };
+
+  // The worker watchdog only needs this upper bound, never a board scan.
+  function maxBudgetMs(options = {}) {
+    if (Number.isFinite(options.timeMs)) return Math.max(0, options.timeMs);
+    const config = settings[options.level] || settings.normal;
+    return Number.isFinite(options.maxTimeMs) ? Math.min(config.max, Math.max(0, options.maxTimeMs)) : config.max;
+  }
 
   function budgetMs(options = {}) {
     const config = settings[options.level] || settings.normal;
-    return Number.isFinite(options.timeMs) ? Math.max(0, options.timeMs) : config.ms;
+    const cap = maxBudgetMs(options);
+    return Number.isFinite(options.timeMs) ? cap : Math.min(config.ms, cap);
+  }
+
+  class SearchBudget {
+    constructor(start, options, config, total, remaining) {
+      this.start = this.last = start;
+      this.config = config;
+      this.cap = maxBudgetMs(options);
+      this.fixed = Number.isFinite(options.timeMs);
+      this.ms = budgetMs(options);
+      this.deadline = start + this.ms;
+      this.reason = this.fixed ? 'fixed' : 'regular';
+      if (remaining === total) this.set(config.min, 'opening');
+      else if (remaining <= Math.max(8, total / 4)) this.set(config.ms * 1.1, 'endgame');
+      else if (total - remaining <= Math.sqrt(total)) this.set(config.ms * .7, 'opening');
+    }
+
+    set(ms, reason) {
+      if (this.fixed) return;
+      this.ms = Math.min(this.cap, Math.max(this.config.min, Math.round(ms)));
+      this.deadline = this.start + this.ms;
+      this.reason = reason;
+    }
+
+    root(count, contested) {
+      if (count === 1) this.set(this.config.min, 'forced');
+      else if (contested) this.set(this.config.ms * 1.2, 'contested');
+      else if (count <= 5) this.set(this.config.ms * .75, 'narrow');
+    }
+
+    // Decide only after saving a complete iteration. An explicit timeMs
+    // keeps the original fixed deadline, including for analysis requests.
+    another(index, end) {
+      if (end >= this.deadline) return false;
+      if (this.fixed) return true;
+      if (this.reason === 'forced') return false;
+      const elapsed = end - this.start, cost = end - this.last;
+      const previous = this.cost;
+      this.last = end;
+      this.cost = cost;
+      this.streak = index === this.index ? this.streak + 1 : 1;
+      this.index = index;
+      if (previous === undefined) return true;
+      if (this.streak === 1) this.set(this.cap, 'unstable');
+      if (this.streak === 3) {
+        this.set(Math.max(Math.ceil(elapsed), this.ms * .75), 'stable');
+      }
+      // The next depth usually costs more. Bound the observed growth
+      // factor so that one unusually cheap iteration cannot dominate.
+      const growth = Math.min(3, Math.max(1.1, cost / Math.max(1, previous)));
+      return elapsed < this.ms * .35 || end + cost * growth < this.deadline;
+    }
   }
 
   // A bridge has two anchors and two distinct cells that could connect them.
@@ -331,16 +390,42 @@
 
   // Scale a static comparison for the review chart. Only a physical
   // connection reaches an endpoint. This is not a win probability.
+  function staticScore(us, them) {
+    us.analyze(false);
+    them.analyze(false);
+    const diff = us.value - them.value;
+    const value = Math.round(95 * Math.tanh(Math.abs(diff) / 440));
+    return value && diff < 0 ? -value : value;
+  }
+
   function evaluate(input, size) {
     if (rules.winningPath(input, size, 1).length) return 100;
     if (rules.winningPath(input, size, 2).length) return -100;
     const board = layout(size);
-    const red = new Connection(board, input, 1), blue = new Connection(board, input, 2);
-    red.analyze(false);
-    blue.analyze(false);
-    const diff = red.value - blue.value;
-    const value = Math.round(95 * Math.tanh(Math.abs(diff) / 440));
-    return value && diff < 0 ? -value : value;
+    return staticScore(new Connection(board, input, 1), new Connection(board, input, 2));
+  }
+
+  // One-ply review from the mover's perspective. Reuse both graph buffers
+  // and undo only the new frontier bits before testing the next cell.
+  function scoreMoves(input, size, side) {
+    const cells = Uint8Array.from(input), foe = rules.other(side);
+    const finished = rules.winningPath(cells, size, side).length ? 100
+      : rules.winningPath(cells, size, foe).length ? -100 : 0;
+    const board = layout(size), scores = new Int8Array(board.n);
+    const us = new Connection(board, cells, side), them = new Connection(board, cells, foe);
+    for (let i = 0; i < board.n; i++) {
+      if (cells[i]) continue;
+      if (finished || us.touch[i] === 3) {
+        scores[i] = finished || 100;
+        continue;
+      }
+      cells[i] = side;
+      const mark = us.extend(i);
+      scores[i] = staticScore(us, them);
+      us.restore(mark);
+      cells[i] = 0;
+    }
+    return scores;
   }
 
   function createSearch(capacity = 16384) {
@@ -351,7 +436,7 @@
   function chooseMove(input, size, side, options = {}, table = new Table()) {
     table.start();
     const config = settings[options.level] || settings.normal;
-    const deadline = now() + budgetMs(options);
+    const start = now();
     const board = layout(size);
     const cells = Uint8Array.from(input);
     const foe = rules.other(side);
@@ -359,10 +444,17 @@
     const maxChoices = analysis ? 5 : 1;
     let remaining = 0, nodes = 0;
     for (const cell of cells) if (!cell) remaining++;
+    const budget = new SearchBudget(start, options, config, board.n, remaining);
+    const diagnostics = { scouts: 0, researches: 0, retries: 0, network: false, virtual: false };
+    function complete(answer) {
+      return { ...answer, nodes, budgetMs: budget.ms, budgetReason: budget.reason,
+        stats: { ...diagnostics, hits: table.hits, reused: table.reused, entries: table.entries.size } };
+    }
     const finished = rules.winningPath(cells, size, side).length ? WIN
       : rules.winningPath(cells, size, foe).length ? -WIN : 0;
     if (finished || !remaining) {
-      return { index: -1, depth: 0, nodes, score: finished, pv: [], candidates: [] };
+      budget.set(config.min, 'terminal');
+      return complete({ index: -1, depth: 0, score: finished, pv: [], candidates: [] });
     }
 
     if (remaining === board.n) {
@@ -391,49 +483,43 @@
         candidates.sort((a, b) => b.score - a.score);
         candidates.length = Math.min(maxChoices, candidates.length);
       }
-      return { index, depth: 0, nodes, score: 0, pv: [index], candidates };
+      return complete({ index, depth: 0, score: 0, pv: [index], candidates });
     }
 
     const views = [null, new Connection(board, cells, 1), new Connection(board, cells, 2)];
     const enhanced = config !== settings.easy;
-    const diagnostics = { scouts: 0, researches: 0, retries: 0, network: false, virtual: false };
-    function complete(answer) {
-      return { ...answer, nodes, stats: { ...diagnostics, hits: table.hits,
-        reused: table.reused, entries: table.entries.size } };
-    }
-    if (enhanced && remaining <= 8 && now() < deadline) {
-      try {
-        return complete(solve(cells, side, views, table, remaining, () => {
-          if (now() >= deadline) throw expired;
-          nodes++;
-        }, analysis));
-      } catch (error) {
-        if (error !== expired) throw error;
-        // The exact solver restored every speculative stone. Rank a legal
-        // fallback below even if there is no time for another child.
-      }
+    if (remaining <= 8) {
+      // A solved root is available even when no new nodes can be searched.
+      const exact = solve(cells, side, views, table, remaining, () => {
+        if (!enhanced || now() >= budget.deadline) return false;
+        nodes++;
+        return true;
+      }, analysis);
+      if (exact) return complete(exact);
     }
     const moves = Array.from({ length: remaining }, () => new Uint8Array(board.n));
     const lines = Array.from({ length: remaining + 1 }, () => []);
     const killers = new Int16Array(remaining).fill(-1);
     const history = [null, new Uint16Array(board.n), new Uint16Array(board.n)];
     const weights = new Float32Array(board.n);
-    let result, candidates;
+    let result, candidates, solvedBlock = false;
 
     // Both expensive models run once per root. Current through a vacant
     // cell estimates the cost of losing it, even beyond the shortest path.
     let strategy;
     function plan() {
       const bonus = new Float32Array(board.n);
-      if (!enhanced || now() >= deadline) return bonus;
+      if (!enhanced || now() >= budget.deadline) return bonus;
       const ours = resistance.analyze(cells, size, side);
+      if (now() >= budget.deadline) return bonus;
       const theirs = resistance.analyze(cells, size, foe);
       diagnostics.network = true;
       for (let i = 0; i < board.n; i++) {
         bonus[i] = 38 * ours.priority[i] + 35 * theirs.priority[i];
       }
-      if (config === settings.hard && now() < deadline) {
+      if (config === settings.hard && now() < budget.deadline) {
         const attack = virtual.analyze(cells, size, side);
+        if (now() >= budget.deadline) return bonus;
         const defense = virtual.analyze(cells, size, foe);
         diagnostics.virtual = true;
         for (let i = 0; i < board.n; i++) bonus[i] += attack.priority[i] + .9 * defense.priority[i];
@@ -448,13 +534,14 @@
       const width = ply === 0 ? config.root : ply === 1 ? config.reply : config.later;
       const limit = left <= 10 ? left : Math.ceil(width * (0.65 + 0.35 * left / board.n));
       if (!ply && !strategy) strategy = plan();
+      const staticRoot = !ply && !result;
       let count = 0, protectedCount = 0;
       for (let i = 0; i < board.n; i++) {
         if (cells[i] || them.line && them.threatAfter[i]) continue;
         const keep = them.line || us.tactical[i] || them.tactical[i] || i === preferred;
         const weight = weights[i] = us.priority[i] * 1.05 + them.priority[i] + 9 * board.center[i]
           + (ply ? Math.min(28, history[us.side][i] / 3) : strategy[i])
-          + (i === preferred ? 10000 : i === killers[ply] ? 40 : 0);
+          + (staticRoot ? 0 : i === preferred ? 10000 : i === killers[ply] ? 40 : 0);
         // Keep all tactical moves plus the best ordinary moves. Remove the
         // weakest ordinary choice if a better one arrives at a full list.
         let end = count;
@@ -477,7 +564,7 @@
     // Across roots, selective entries only order moves. Solved distances
     // are relative to the stored position and must be adjusted for ply.
     function search(depth, ply, player, alpha, beta) {
-      if (ply && now() >= deadline) throw expired;
+      if (ply && now() >= budget.deadline) throw expired;
       ++nodes;
       const line = lines[ply];
       line.length = 0;
@@ -518,6 +605,20 @@
 
       let count, selective = false;
       if (first >= 0) {
+        // We cannot win now and every other move loses on their next turn.
+        // Only this immediate block can inherit the exact child result.
+        // Probe before descending: depth one and zero time skip child keys.
+        if (!ply && left <= 9) {
+          cells[first] = player;
+          const reply = table.get(keyOf(cells, opponent));
+          cells[first] = 0;
+          if (reply?.solved && reply.bound === 0 && reply.depth === left - 1 &&
+              reply.pv.length === WIN - Math.abs(reply.score)) {
+            solvedBlock = true;
+            line.push(first, ...reply.pv);
+            return -reply.score + Math.sign(reply.score);
+          }
+        }
         list[0] = first;
         count = 1;
       } else {
@@ -541,6 +642,7 @@
           // use the cheaper connection evaluator to preserve depth.
           if (enhanced && ply === 1) {
             const a = resistance.analyze(cells, size, player).conductance;
+            if (now() >= budget.deadline) throw expired;
             const b = resistance.analyze(cells, size, opponent).conductance;
             score += 135 * (a - b) / (a + b + 1e-6);
           }
@@ -567,6 +669,10 @@
         selective = !them.line && count < left;
       }
       if (!ply && !result) {
+        // The root already has threat proofs and ordered candidates.
+        // A broad, closely matched field merits time beyond the baseline.
+        const close = count >= 10 && budget.reason !== 'opening' && weights[list[0]] - weights[list[2]] <= 12;
+        budget.root(count, first < 0 && (them.line || close));
         // Anchor a depth-zero ranking to the static position estimate.
         // A high priority can mean an urgent defense, not a winning move.
         const fallback = [];
@@ -576,6 +682,15 @@
           fallback.push({ index, score: first >= 0 ? 0 : Math.round(baseline + weights[index]), pv: [index] });
         }
         result = { ...fallback[0], depth: 0, pv: [list[0]], candidates: fallback };
+        // Only promote the cached move after saving the static ranking.
+        // Search order bonuses must never appear in the displayed scores.
+        if (hit) {
+          const pos = list.indexOf(hit.move);
+          if (pos > 0 && pos < count) {
+            list.copyWithin(1, 0, pos);
+            list[0] = hit.move;
+          }
+        }
       }
 
       const initialAlpha = alpha;
@@ -649,6 +764,11 @@
           score = search(depth, 0, side, -Infinity, Infinity);
         }
         const pv = lines[0].slice(), index = pv[0];
+        if (solvedBlock) {
+          budget.set(config.min, 'forced');
+          return complete({ index, depth: pv.length, score, pv, solved: true,
+            candidates: [{ index, score, pv: pv.slice() }] });
+        }
         if (!candidates.length) candidates.push({ index, score, pv });
         candidates.sort((a, b) => b.score - a.score);
         candidates.length = Math.min(maxChoices, candidates.length);
@@ -656,7 +776,11 @@
           for (const choice of candidates) choice.score = Math.max(score, choice.score);
         }
         result = { index, depth, score, pv, candidates };
-        if (Math.abs(score) > WIN / 2 || now() >= deadline) break;
+        if (Math.abs(score) > WIN / 2) {
+          if (nodes === 1) budget.set(config.min, 'forced');
+          break;
+        }
+        if (!budget.another(index, now())) break;
       } catch (error) {
         if (error !== expired) throw error;
         break;
@@ -674,5 +798,5 @@
     return r > 0 && c > 0 && r < size - 1 && c < size - 1 && layout(size).center[i] > 0.22;
   }
 
-  return Object.freeze({ chooseMove, createSearch, shouldSwap, budgetMs, evaluate });
+  return Object.freeze({ chooseMove, createSearch, shouldSwap, budgetMs, maxBudgetMs, evaluate, scoreMoves });
 });

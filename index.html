@@ -7,6 +7,7 @@
   <title>HexAxis · 纵横 | 海克斯棋</title>
   <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="src/style.css">
+  <link rel="stylesheet" href="src/desk.css">
   <script defer src="src/rules.js"></script>
   <script defer src="src/match.js"></script>
   <script defer src="src/library.js"></script>
@@ -17,9 +18,15 @@
   <script defer src="src/ai.js"></script>
   <script defer src="src/engine.js"></script>
   <script defer src="src/review.js"></script>
+  <script defer src="src/viewport.js"></script>
   <script defer src="src/board.js"></script>
   <script defer src="src/ui.js"></script>
   <script defer src="src/studio.js"></script>
+  <script defer src="src/report.js"></script>
+  <script defer src="src/lines.js"></script>
+  <script defer src="src/notes.js"></script>
+  <script defer src="src/dashboard.js"></script>
+  <script defer src="src/desk.js"></script>
   <script defer src="src/app.js"></script>
 </head>
 <body>
@@ -102,6 +109,11 @@
           <h2 id="analysisTitle" data-t="analysis"></h2>
           <button class="square" id="sharePosition" data-icon="share" data-label="share"></button>
         </div>
+        <div class="study-tools">
+          <button id="reportOpen" data-icon="chart"><span data-t="report"></span></button>
+          <button id="treeOpen" data-icon="branch"><span data-t="tree"></span></button>
+          <button id="recheck" data-t="deeper"></button>
+        </div>
         <div class="analysis-body">
           <div class="panel-top">
             <strong id="assessment"></strong><small id="scoreStep"></small>
@@ -135,6 +147,18 @@
       <button id="new" data-icon="plus" class="primary"><span data-t="new"></span></button>
     </aside>
   </main>
+  <dialog id="deskDialog" aria-labelledby="deskTitle">
+    <div class="heading">
+      <div><h2 id="deskTitle" data-t="review"></h2><small id="deskMeta"></small> <small id="noteStatus" role="status"></small></div>
+      <div class="switcher">
+        <button id="reportTab" data-t="report"></button>
+        <button id="treeTab" data-t="tree"></button>
+      </div>
+      <button class="square close" data-icon="x" data-label="close"></button>
+    </div>
+    <section id="reportView" aria-labelledby="reportTab"></section>
+    <section id="treeView" aria-labelledby="treeTab" hidden></section>
+  </dialog>
   <dialog id="newDialog" aria-labelledby="newTitle">
     <div class="heading"><h2 id="newTitle" data-t="new"></h2><button class="square close" data-icon="x" data-label="close"></button></div>
     <form id="settings">

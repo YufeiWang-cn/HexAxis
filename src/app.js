@@ -7,25 +7,42 @@
   const numberButton = id('numbers');
   const form = id('settings');
   const library = new HexLibrary.Library();
-  // A read-only visit to an older line shouldn't rewrite it just to make
-  // refresh restore the correct game in this particular tab.
-  const activeKey = 'hexaxis.active';
-  try {
-    const active = sessionStorage.getItem(activeKey);
-    if (active && active !== library.current?.id) library.open(active);
-  } catch { /* Tab storage is optional. */ }
   const session = new HexSession.Session(library, () => performance.now(), notice);
+  session.restoreTab();
+  const boardView = HexViewport.create(id('viewport'), id('board'));
   const engine = HexEngine.create();
   const studio = HexStudio.create(n => seek(n), () => render());
   const modal = () => document.querySelector('dialog[open]');
   let match = session.match;
   let numbers = false, hint = null, playback = 0, delay, token = 0;
   let toastTimer, pending = '', failure = '', studying = false, insight = null;
+  let deepScan = false;
   let warned = false, reading = 0, sharedPosition = null, copyVersion = 0;
   // Only keep completed analyses in this tab. The swap right is part of the position.
   const recentAnalysis = new Map();
   const narrow = matchMedia('(max-width: 600px)');
   let zoomed = false, picked = null;
+  const desk = HexDesk.create({ session, library, openDialog, insight: () => insight,
+    requestAnalysis() {
+      if (!insight && !pending && !failure && studying) search('analysis');
+    },
+    navigate(line, step) {
+      if (!line || line.current) return seek(step);
+      change(() => {
+        const valid = data => data.size === match.options.size && data.pieRule === match.options.pieRule &&
+          data.moves.length >= step && line.moves.slice(0, step).every((m, i) => data.moves[i] === m);
+        if (!session.open(line.id, valid)) { toast(t('parentMissing')); return false; }
+        session.match.seek(step);
+      }, '', true);
+    },
+    tryMove(move) {
+      if (match.state.winner || match.state.cells[move] !== 0) return;
+      change(() => {
+        session.branch({ variation: true });
+        session.commit(move);
+      }, '', true);
+    }
+  });
   function analysisKey() {
     const { cells, side, canSwap } = match.state;
     return [match.options.size, +match.options.pieRule, side, +canSwap, cells.join('')].join('/');
@@ -64,9 +81,7 @@
     cancel(true);
     session.runClock(false);
     session.checkpoint();
-    try {
-      if (library.current) sessionStorage.setItem(activeKey, library.current.id);
-    } catch { /* Fall back to the most recent save. */ }
+    session.saveTab();
   }
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) pause();
@@ -185,6 +200,7 @@
     const source = library.current;
     id('temporary').hidden = library.available;
     id('analysis').hidden = !studying;
+    if (studying) desk.update({ pending, playback, failure, deepScan });
     id('panel').classList.toggle('studying', studying);
     id('study').setAttribute('aria-pressed', String(studying));
     id('back').hidden = !studying;
@@ -220,6 +236,7 @@
     }
     history();
     syncClock();
+    boardView.follow(match.state, picked ?? hint, overlay);
   }
 
   function cancel(keepPosition = false) {
@@ -232,12 +249,14 @@
     if (!keepPosition) picked = hint = insight = null;
   }
 
-  function search(kind, fresh = false) {
-    if (pending || modal() || document.hidden || match.state.winner) return;
+  function search(kind, fresh = false, analysisMs = 800) {
+    const activeTree = kind === 'analysis' && id('deskDialog').open && !id('treeView').hidden;
+    if (pending || (modal() && !activeTree) || document.hidden || match.state.winner) return;
     const generation = ++token;
     const { cells, side, canSwap } = match.state;
     const { size, level, pieRule } = match.options;
     const analysis = kind === 'analysis';
+    deepScan = analysis && analysisMs > 800;
     pending = kind;
     failure = '';
     render(fresh);
@@ -246,12 +265,12 @@
       try {
         const swap = canSwap && HexAI.shouldSwap(cells, size);
         const options = { pieRule, level: analysis ? 'hard' : kind === 'hint' ? 'normal' : level,
-          analysis, timeMs: analysis ? 800 : undefined };
+          analysis, timeMs: analysis ? analysisMs : undefined };
         const result = swap && !analysis ? { index: 'swap' } : await engine.run(cells, size, side, options);
         if (!result || generation !== token) return;
         pending = '';
         if (analysis) {
-          insight = { ...result, swap };
+          insight = { ...result, swap, deep: deepScan };
           if (recentAnalysis.size >= 32) recentAnalysis.delete(recentAnalysis.keys().next().value);
           recentAnalysis.set(analysisKey(), insight);
         }
@@ -300,17 +319,11 @@
     if (interactive() && picked !== null && !match.state.cells[picked]) commit(picked);
   };
   id('cancelPlace').onclick = () => { picked = null; render(); };
-  const viewport = id('viewport');
   function setZoom(on) {
     picked = null;
     zoomed = on;
-    viewport.classList.toggle('zoomed', on);
+    boardView.setZoom(on, match.options.size);
     id('zoom').setAttribute('aria-pressed', String(on));
-    if (on) {
-      viewport.style.setProperty('--board-width', (1.5 * (match.options.size - 1) + 3.32) * 44 + 'px');
-      viewport.scrollLeft = (viewport.scrollWidth - viewport.clientWidth) / 2;
-      viewport.scrollTop = (viewport.scrollHeight - viewport.clientHeight) / 2;
-    }
   }
   id('zoom').onclick = () => { setZoom(!zoomed); render(); };
   narrow.addEventListener('change', () => { if (zoomed) { setZoom(false); render(); } });
@@ -325,11 +338,13 @@
     url.hash = hash;
     if (kind === 'demo') url.searchParams.set('puzzle', '1');
     else url.searchParams.delete('puzzle');
-    if (!studying) url.searchParams.delete('analysis');
+    if (!studying || kind !== 'demo') url.searchParams.delete('analysis');
+    url.searchParams.delete('report');
     try { window.history.replaceState(null, '', url.href); } catch { /* local file */ }
   }
   function change(action, hash = '', analyze = false) {
     if (action() === false) return;
+    desk.dismiss();
     cancel();
     setZoom(false);
     failure = '';
@@ -343,7 +358,7 @@
     change(() => session.visit(config, kind), hash);
   }
   function openDialog(name) {
-    cancel(true);
+    if (name !== 'deskDialog' || pending !== 'analysis') cancel(true);
     id(name).showModal();
     render();
   }
@@ -380,6 +395,11 @@
     else if (studying) toggleStudy();
   });
   id('study').onclick = id('back').onclick = toggleStudy;
+  id('recheck').onclick = () => {
+    if (!studying || pending || playback || match.state.winner) return;
+    cancel();
+    search('analysis', false, 2000);
+  };
   id('retryAI').onclick = () => search(failure);
   id('manual').onclick = () => {
     match.options.mode = 'local';
@@ -578,6 +598,7 @@
         session.visit(demo, 'demo');
         if (analyze) session.match.seek(Number(step));
       }, '', analyze);
+      if (analyze && params.get('report') === '1') id('reportOpen').click();
     } else if (session.kind) change(() => session.leave());
     else resume();
   }

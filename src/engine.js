@@ -58,7 +58,7 @@
       return new Promise((resolve, reject) => {
         const start = performance.now(), id = ++serial;
         const cells = Uint8Array.from(input), options = { ...settings };
-        const budget = ai.budgetMs(options);
+        const ceiling = ai.maxBudgetMs(options);
         const job = pending = { resolve, timer: null };
 
         function finish(result) {
@@ -84,8 +84,11 @@
           job.timer = setTimeout(() => {
             if (pending !== job) return;
             try {
-              const timeMs = Math.min(budget, 650);
-              finish(chooseMove(cells, size, side, { ...options, timeMs }));
+              // Preserve automatic planning within the main-thread cap.
+              const cap = Math.min(ceiling, 650);
+              const localOptions = Number.isFinite(options.timeMs)
+                ? { ...options, timeMs: cap } : { ...options, maxTimeMs: cap };
+              finish(chooseMove(cells, size, side, localOptions));
             } catch (error) {
               pending = null;
               reject(error);
@@ -110,7 +113,7 @@
           };
           job.timer = setTimeout(() => {
             if (active()) local();
-          }, Math.min(budget + 1500, 30000));
+          }, Math.min(ceiling + 1500, 2147483647));
           worker.postMessage({ id, cells, size, side, options });
         } catch { local(); }
       });

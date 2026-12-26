@@ -79,6 +79,20 @@ test('shared positions contain only the visible prefix, board size and swap rule
   assert.deepEqual(parse(share(game)).moves, []);
 });
 
+test('solved outcomes override static scores and flag an unranked losing move', () => {
+  const { moves } = parse('#pos=5.0.A3.C3.C1.A2.E1.E2.A1.B3.E3.D1.E5.D5.B4.A5.C5.C4.D2');
+  const update = timeline(undefined, 500);
+  const loss = update(5, [...moves, 15]);
+  assert.equal(loss[17].winner, 2);
+  assert.equal(loss[17].score, -98);
+  assert.equal(loss[18].winner, 1);
+  assert.equal(loss[18].score, 98);
+  assert.equal(loss[18].flag, 'lostWin');
+  const win = update(5, [...moves, 13]);
+  assert.equal(win[18].winner, 2);
+  assert.notEqual(win[18].flag, 'lostWin');
+});
+
 test('bad links cannot bypass legality checks or append moves after a win', () => {
   for (const hash of ['#pos=5.1.A1.A1', '#pos=5.0.A1.s', '#pos=6.0', '#pos=7.2',
     '#pos=9.0.J1', '#pos=5.0.A1.B1.A2.B2.A3.B3.A4.B4.A5.B5', '#pos=5.1' + '.A1'.repeat(301)]) {

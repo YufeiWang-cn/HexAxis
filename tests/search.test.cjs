@@ -68,6 +68,70 @@ test('generated endgames match exhaustive scores, optimal moves and distances', 
   assert.equal(checked, 18);
 });
 
+test('ordering bonuses cannot change the static analysis of a timed-out root', () => {
+  const search = createSearch();
+  const cells = new Uint8Array(49);
+  cells[24] = 1;
+  const options = { level: 'easy', analysis: true, timeMs: 0 };
+  const cold = search(cells, 7, 2, options);
+  const completed = search(cells, 7, 2, { ...options, timeMs: 1500 });
+  assert.equal(completed.depth, 1);
+  const warm = search(cells, 7, 2, options);
+  assert.ok(warm.stats.reused);
+  assert.equal(warm.depth, 0);
+  assert.equal(warm.solved, undefined);
+  assert.deepEqual(warm.candidates, cold.candidates);
+});
+
+test('a solved position retains its exact score and line with no time left', () => {
+  const search = createSearch();
+  const cells = Uint8Array.from('0211202210012020110202111', Number);
+  const solved = search(cells, 5, 2, { level: 'hard', timeMs: 1500 });
+  assert.equal(solved.score, WIN - 3);
+  assert.deepEqual(solved.pv, [13, 0, 5]);
+  for (const analysis of [true, false]) {
+    const warm = search(cells, 5, 2, { level: 'normal', analysis, timeMs: 0 });
+    assert.ok(warm.solved);
+    assert.equal(warm.score, solved.score);
+    assert.deepEqual(warm.pv, solved.pv);
+    assert.equal(warm.candidates.length, 1);
+    assert.ok(warm.stats.reused);
+    assert.equal(warm.nodes, 0);
+  }
+});
+
+test('partial analysis preserves an exact main line until a full shortlist is available', t => {
+  const search = createSearch();
+  const cells = Uint8Array.from('1012120012122010120020121', Number);
+  const options = { level: 'hard', analysis: true, timeMs: 1500 };
+  const solved = search(cells, 5, 2, { ...options, analysis: false });
+  assert.ok(solved.solved);
+  let tick = 0;
+  const clock = t.mock.method(performance, 'now', () => tick++);
+  const partial = search(cells, 5, 2, { ...options, timeMs: 2 });
+  clock.mock.restore();
+  assert.ok(partial.solved);
+  assert.equal(partial.score, solved.score);
+  assert.deepEqual(partial.pv, solved.pv);
+  assert.equal(partial.candidates.length, 1);
+  const full = search(cells, 5, 2, options);
+  assert.ok(full.candidates.length > 1);
+  const expected = structuredClone(full.candidates);
+  // The result belongs to its caller, including every variation array.
+  full.pv[0] = -1;
+  full.candidates[0].pv[0] = -1;
+  full.candidates.pop();
+  for (const timeMs of [0, 1500]) {
+    const cached = search(cells, 5, 2, { ...options, timeMs });
+    assert.ok(cached.solved);
+    assert.ok(cached.stats.reused);
+    assert.equal(cached.nodes, 0);
+    assert.deepEqual(cached.pv, expected[0].pv);
+    assert.deepEqual(cached.candidates, expected);
+  }
+  assert.equal(search(cells, 5, 2, { timeMs: 0 }).candidates.length, 1);
+});
+
 test('position keys include the player, and table capacity bounds storage', () => {
   const table = new Table(4);
   const position = new Uint8Array(25);

@@ -57,6 +57,7 @@ main {
   height: clamp(660px, calc(100svh - clamp(68px, 9svh, 84px) - 1px), 980px)
 }
 .stage {
+  grid-template-columns: minmax(0, 1fr);
   display: grid; grid-template-rows: auto minmax(0, 1fr) auto; align-items: center;
   position: relative; isolation: isolate; min-width: 0; min-height: 0; padding: 8px 0 20px;
 }
@@ -327,11 +328,15 @@ legend, .pie b { font-size: 14px; font-weight: 650 }
   .tools #study { width: 33px; height: 33px; padding: 0 }
   #zoom { display: inline-flex }
   #viewport.zoomed {
+    place-items: start;
     min-width: 0; width: 100%; max-width: 100%; height: min(52svh,440px);
     overflow: auto; display: block; border-radius: 14px; padding: 0;
     background: var(--soft); border: 1px solid var(--stroke);
   }
-  #viewport.zoomed #board { width: var(--board-width); height: auto; max-height: none }
+  #viewport.zoomed #board {
+    display: block; width: var(--board-width); height: auto; max-width: none; max-height: none;
+    margin-inline: auto; margin-block: var(--board-inset, 0px)
+  }
   .tools #study span { display: none }
   .tools { gap: 0 }
   .message { row-gap: 4px }

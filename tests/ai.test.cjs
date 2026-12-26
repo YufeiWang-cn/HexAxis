@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const rules = require('../src/rules.js');
-const { chooseMove, shouldSwap, evaluate } = require('../src/ai.js');
+const { chooseMove, createSearch, shouldSwap, evaluate, scoreMoves, budgetMs, maxBudgetMs } = require('../src/ai.js');
 const sizes = [5, 7, 9, 11, 13];
 
 function transpose(cells, size) {
@@ -88,6 +88,46 @@ test('recognizes angled connections and a forced reply on the goal edge', () => 
   for (const i of [8, 12, 16, 20]) cells[i] = 1;
   cells[4] = 2;
   for (const turn of [1, 2]) assert.equal(chooseMove(cells, 5, turn, { timeMs: 0 }).index, 3);
+});
+
+test('a sole immediate block can inherit a solved reply before the first depth or deadline', () => {
+  for (const [position, block, expected] of [
+    ['1201212220010101221000021', 10, 999995],
+    ['1110002010102210202211022', 15, -999996]
+  ]) {
+    const cells = Uint8Array.from(position, Number), original = cells.slice();
+    const child = cells.slice();
+    child[block] = 1;
+    const search = createSearch();
+    const zero = { level: 'normal', analysis: true, timeMs: 0 };
+    const cold = search(cells, 5, 1, zero);
+    assert.equal(cold.solved, undefined);
+    assert.deepEqual(cold.pv, [block]);
+    // Same stones, wrong side. No proof can be transferred from this entry.
+    assert.ok(search(child, 5, 1, { timeMs: 1500 }).solved);
+    assert.equal(search(cells, 5, 1, zero).solved, undefined);
+    const exact = search(child, 5, 2, { timeMs: 1500 });
+    assert.ok(exact.solved);
+    for (const options of [zero, { level: 'hard' }]) {
+      const answer = search(cells, 5, 1, options);
+      assert.equal(answer.solved, true);
+      assert.equal(answer.index, block);
+      assert.equal(answer.score, expected);
+      assert.equal(answer.depth, exact.depth + 1);
+      assert.deepEqual(answer.pv, [block, ...exact.pv]);
+      assert.equal(answer.candidates.length, 1);
+      assert.ok(answer.stats.reused);
+      assert.equal(answer.nodes, 1);
+      assert.equal(answer.budgetReason, options.timeMs === 0 ? 'fixed' : 'forced');
+      checkVariation(cells, 5, 1, answer);
+      const final = cells.slice();
+      answer.pv.forEach((move, i) => { final[move] = i % 2 + 1; });
+      assert.ok(rules.winningPath(final, 5, expected > 0 ? 1 : 2).length);
+      answer.pv[1] = -1;
+      assert.deepEqual(cells, original);
+    }
+    assert.deepEqual(search(child, 5, 2, zero).pv, exact.pv);
+  }
 });
 
 test('finds a fork through the two interchangeable cells of a bridge', () => {
@@ -245,6 +285,92 @@ test('review evaluation is deterministic, signed and reserves ±100 for victorie
     cells[m * size + m] = 1;
     assert.equal(evaluate(cells, size), 100);
     assert.equal(evaluate(transpose(cells, size), size), -100);
+  }
+});
+
+test('one-ply scores match fresh static evaluations for either player', () => {
+  for (const size of sizes) {
+    const cells = new Uint8Array(size * size), m = (size - 1) / 2;
+    for (let i = 0; i < size; i++) {
+      if (i !== m) cells[i * size + m] = 1;
+      if (i !== m) cells[m * size + i] = 2;
+    }
+    const original = cells.slice();
+    for (const side of [1, 2]) {
+      const scores = scoreMoves(cells, size, side);
+      assert.equal(scores.length, cells.length);
+      assert.equal(scores[m * size + m], 100);
+      for (let i = 0; i < cells.length; i++) {
+        if (cells[i]) assert.equal(scores[i], 0);
+        else if (size === 5 || i % 11 === 0) {
+          const after = cells.slice();
+          after[i] = side;
+          assert.equal(scores[i], (side === 1 ? 1 : -1) * evaluate(after, size) || 0);
+        }
+      }
+      assert.deepEqual(cells, original);
+    }
+  }
+});
+
+test('automatic search budgets account for phase, forced replies and competing defenses', t => {
+  let tick;
+  t.mock.method(performance, 'now', () => tick++ * 10000);
+  const cells = new Uint8Array(25);
+  for (const [level, min, base, max] of [
+    ['easy', 25, 65, 90], ['normal', 120, 340, 480], ['hard', 400, 1170, 1550]
+  ]) {
+    assert.equal(budgetMs({ level }), base);
+    assert.equal(maxBudgetMs({ level }), max);
+    function check(expected, reason) {
+      tick = 0;
+      const answer = chooseMove(cells, 5, 2, { level });
+      assert.equal(answer.budgetReason, reason);
+      assert.equal(answer.budgetMs, expected);
+    }
+    cells.fill(0);
+    check(min, 'opening');
+    cells[3] = 1;
+    check(Math.round(base * .7), 'opening');
+    cells[21] = 1;
+    check(Math.round(base * 1.2), 'contested');
+    cells.fill(0);
+    for (const i of [2, 7, 17, 22]) cells[i] = 1;
+    check(min, 'forced');
+    cells[12] = 1;
+    check(min, 'terminal');
+  }
+});
+
+test('explicit search times override all dynamic adjustments including a zero budget', () => {
+  const cells = new Uint8Array(25);
+  for (const i of [2, 7, 17, 22]) cells[i] = 1;
+  for (const timeMs of [0, 17, 2500]) {
+    const options = { level: 'normal', timeMs, maxTimeMs: 1 };
+    assert.equal(maxBudgetMs(options), timeMs);
+    const result = chooseMove(cells, 5, 1, options);
+    assert.equal(result.budgetMs, timeMs);
+    assert.equal(result.budgetReason, 'fixed');
+    assert.equal(result.index, 12);
+  }
+});
+
+test('completed iterations revise the automatic budget before starting another pass', t => {
+  let time, step;
+  t.mock.method(performance, 'now', () => time += step);
+  const cells = new Uint8Array(49);
+  // With a synthetic per-node cost, the first position changes its
+  // recommendation, the second keeps the same one over three depths.
+  for (const [i, cost, reason, ms] of [[24, 1, 'unstable', 480], [11, .35, 'stable', 360]]) {
+    cells.fill(0);
+    cells[i] = 1;
+    time = 0;
+    step = cost;
+    const result = chooseMove(cells, 7, 2, { level: 'normal' });
+    assert.ok(result.depth >= 3);
+    assert.equal(result.budgetReason, reason);
+    assert.equal(result.budgetMs, ms);
+    assert.ok(time < ms); // The next depth would likely miss its deadline.
   }
 });
 

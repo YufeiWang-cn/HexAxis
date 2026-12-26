@@ -93,6 +93,43 @@ test('clock and cursor changes keep a single record and the longer elapsed time'
   assert.equal(store.length, 1);
 });
 
+test('the first appended turn keeps the larger of local and persisted clocks', () => {
+  for (const local of [2000, 62000]) {
+    const store = new Storage();
+    const a = new Library(store);
+    const base = a.create(snapshot([0]));
+    const b = new Library(store);
+    a.save(snapshot([0], 0, 45000));
+    const next = { ...snapshot([0, 'swap']), times: [1, local] };
+    const result = b.save(next);
+    assert.equal(result.conflict, false);
+    assert.equal(result.id, base.id);
+    assert.deepEqual(result.snapshot.times, [1, Math.max(45000, local)]);
+    assert.equal(result.snapshot.turnMs, 0);
+    assert.equal(next.times[1], local);
+    assert.deepEqual(new Library(store).current.snapshot, result.snapshot);
+    assert.equal(store.length, 1);
+  }
+});
+
+test('a concurrent clock checkpoint cannot shorten a turn or change another line', () => {
+  const store = new Storage();
+  const a = new Library(store);
+  a.create(snapshot([0]));
+  const b = new Library(store);
+  store.setItem = function(key, value) {
+    delete this.setItem;
+    b.save(snapshot([0], 1, 45000));
+    this.setItem(key, value);
+  };
+  const line = a.save(snapshot([0, 1]));
+  assert.equal(line.snapshot.times[1], 45000);
+  const other = b.save(snapshot([0, 2], 2, 60000));
+  assert.equal(other.snapshot.times[1], 45000);
+  const next = { ...snapshot([0, 1, 3]), times: [1, 45000, 3] };
+  assert.deepEqual(a.save(next).snapshot.times, [1, 45000, 3]);
+});
+
 test('a passive stale view cannot roll back a continuation or absorb a later divergence', () => {
   const store = new Storage();
   const a = new Library(store);

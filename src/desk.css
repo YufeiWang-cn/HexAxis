@@ -1,0 +1,115 @@
+.study-tools, .switcher, #lines { display: flex; gap: 5px }
+.study-tools { margin: 0 0 14px; flex: none }
+.study-tools button, #lines button, #pin { padding: 0 7px; height: 33px; gap: 4px; background: var(--soft); font-size: 12px; border-radius: 8px }
+.study-tools button { flex: 1 1 auto }
+.study-tools .icon, #trials .icon, .callout .icon { width: 16px; height: 16px }
+@media (min-width: 901px) and (max-height: 950px) {
+  #analysis > .panel-top { margin-bottom: 6px }
+  .study-tools { margin-bottom: 9px }
+  .picks, .layer-title { margin: 10px 0 7px; padding-top: 10px }
+  #statistics:not(:empty) { margin: 8px 0 }
+  #trend { height: clamp(80px,11svh,105px) }
+}
+#reportOpen, #lines [aria-pressed=true], #pin[aria-pressed=true] { background: var(--active); color: var(--on) }
+#deskDialog { width: min(990px, 96vw); padding: clamp(14px, 2.2vw, 30px); overscroll-behavior: contain; font-variant-numeric: tabular-nums }
+#deskDialog .heading { margin: 0 0 18px; gap: 10px }
+#deskDialog > .heading { padding-bottom: 18px; border-bottom: 1px solid var(--stroke) }
+#deskDialog > .heading .switcher { margin-left: auto }
+#deskDialog h2 { font-size: 23px; margin-bottom: 2px }
+#deskDialog small, #deskDialog p { font-size: 12px }
+#deskDialog p { margin: 9px 0 0; line-height: 1.65 }
+.switcher { align-items: center; padding: 3px; border-radius: 10px; background: var(--soft); gap: 0 }
+.switcher button { font-size: 13px; padding: 0 15px; height: 32px; border-radius: 8px; color: var(--sub) }
+.switcher [aria-pressed=true], .switcher [aria-pressed=true]:hover { color: var(--ink); background: var(--card); box-shadow: 0 1px 5px #1113 }
+#reportView, .tree-tools { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); gap: clamp(16px, 2vw, 30px) }
+.processing { min-height: 240px; display: grid; gap: 10px; place-content: center; text-align: center; grid-column: 1 / -1 }
+.overview h3 { margin: 18px 0 10px }
+.summary-pair { display: grid; gap: 10px; grid-template-columns: 1fr 1fr }
+.summary-card { border: 1px solid color-mix(in srgb, var(--side) 19%, var(--stroke)); border-radius: 15px; padding: 15px; background: color-mix(in srgb, var(--side) 4%, var(--card)) }
+.summary-name, .accuracy, .metrics, .grade-key { display: flex; align-items: center; justify-content: space-between }
+.summary-name b:before, .grade-key span:before, .rating b:before { content: ''; display: inline-block; border-radius: 50%; width: 10px; height: 10px; background: var(--side); margin-right: 6px }
+.accuracy { justify-content: start; align-items: baseline; gap: 8px; color: var(--sub); font-size: 12px; margin: 6px 0 }
+.accuracy strong { font-size: 33px; letter-spacing: -1px; color: var(--ink) }
+.distribution { display: flex; gap: 2px; height: 7px; background: var(--stroke); border-radius: 10px; overflow: hidden }
+.distribution span { background: var(--tone) }
+.metrics { font-size: 11px; color: var(--sub); gap: 4px; margin-top: 12px; flex-wrap: wrap }
+.metrics b { display: block; font-size: 14px; color: var(--ink) }
+.g0 { --tone: #138b76 }
+.g1 { --tone: #77aa46 }
+.g2 { --tone: #4899c8 }
+.g3 { --tone: #dea52a }
+.g4 { --tone: #e27b33 }
+.g5 { --tone: #df4859 }
+.gnull { --tone: var(--sub) }
+.grade-key { flex-wrap: wrap; font-size: 12px; gap: 4px; margin: 12px 0 16px }
+.grade-key span:before { background: var(--tone); margin-right: 4px; width: 8px; height: 8px }
+.callout { background: color-mix(in srgb,#eca82a 13%,var(--card)); color: var(--ink); width: 100%; justify-content: start; font-size: 13px; min-height: 44px; height: auto; padding: 8px 12px; white-space: normal; text-align: left }
+.callout b { margin-left: auto; font-size: 12px }
+.phase-table { display: grid; gap: 8px; font-size: 12px }
+.phase-table > div { display: grid; grid-template-columns: 48px 1fr 1fr; gap: 12px }
+.phase-table .s1,.phase-table .s2 { display: grid; grid-template-columns: minmax(0,1fr) 34px; align-items: center; gap: 6px }
+.phase-table b { text-align: right }
+.phase-table i { background: var(--side); border-radius: 3px; height: 6px }
+.time-bars { height: 52px; display: flex; gap: 1px; overflow-x: auto; scrollbar-width: thin }
+.time-bars button { flex: 1; min-width: 6px; padding: 0; height: 100%; align-items: flex-end; background: var(--soft); border-radius: 4px }
+.time-bars i { width: 100%; background: var(--side); border-radius: 3px }
+.overview details { border-top: 1px solid var(--stroke); margin-top: 16px; padding-top: 12px; font-size: 12px; color: var(--sub) }
+.overview summary { cursor: pointer }
+#deskDialog .move-grades .heading, #deskDialog .tree-tools .heading { margin-bottom: 6px }
+#deskDialog .heading h3 { margin-bottom: 0 }
+.move-grades .switcher button { font-size: 12px; height: 27px; padding: 0 11px }
+.move-grades { --star: 32px; --cols: .55fr 1fr 1fr 1.25fr 1.1fr; min-width: 0; display: flex; flex-direction: column }
+.row-head, .rating { display: grid; grid-template-columns: var(--cols); align-items: center; gap: 2px; text-align: center }
+.row-head { font-size: 12px; background: var(--soft); padding: 8px var(--star) 8px 0; border-radius: 8px; margin: 12px 0 2px }
+#ratedRows { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; height: clamp(260px, 47svh, 442px); font-size: 13px; text-align: center }
+.rated-row { display: flex; align-items: center; border-bottom: 1px solid var(--stroke) }
+.rating { padding: 0; flex: 1; font-size: 13px; min-height: 42px; height: auto; white-space: normal }
+.rating small { font-weight: 400 }
+.rating b:before { width: 8px; height: 8px }
+.rating span { font-weight: 500 }
+.grade { justify-self: center; font-size: 12px; background: color-mix(in srgb, var(--tone) 14%, var(--card)); color: color-mix(in srgb, var(--tone) 53%, var(--ink)); padding: 3px 8px; border-radius: 7px }
+.bookmark, .bookmark[aria-pressed] { font-size: 19px; color: var(--sub); padding: 0; width: var(--star); background: transparent }
+.bookmark[aria-pressed=true] { color: #d78d17 }
+#lineGraph { overflow: auto; scrollbar-width: thin; max-height: 30svh; border: 1px solid var(--stroke); margin: 10px 0; background: radial-gradient(circle, var(--dots) .85px, transparent 1px) var(--bg) center / 16px 16px; border-radius: 12px }
+#lineGraph > div { position: relative; margin-inline: auto }
+#lineGraph svg { display: block; fill: none; stroke: var(--outline); stroke-width: 2 }
+#lineGraph button { position: absolute; width: 44px; height: 34px; font-size: 13px; padding: 0; background: color-mix(in srgb, var(--side,var(--ink)) 11%,var(--card)); border: 1px solid color-mix(in srgb, var(--side,var(--ink)) 55%,var(--card)); border-radius: 10px }
+#lineGraph button:before { content: attr(data-ply); position: absolute; bottom: calc(100% + 3px); color: var(--sub); font-size: 11px }
+#lineGraph button[aria-current] { background: var(--side,var(--active)); color: var(--on); outline: 2px solid var(--ink); outline-offset: 2px }
+#lineGraph button:hover { border-color: var(--ink) }
+#lines { flex-wrap: wrap }
+.tree-tools { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--stroke) }
+#trials { display: grid; gap: 4px }
+#trials button { justify-content: start; border: 1px solid var(--stroke); padding: 0 10px; font-size: 13px; min-width: 0 }
+#trials span { color: var(--sub); font-weight: 400; overflow: hidden; text-overflow: ellipsis }
+#trials strong { margin-left: auto; font-size: 12px }
+#annotation { width: 100%; min-height: 116px; padding: 12px; border: 1px solid var(--stroke); background: var(--bg); color: var(--ink); border-radius: 10px; font: inherit; font-size: 14px; resize: vertical }
+#markedSteps { margin-top: 8px; display: grid; grid-template-columns: minmax(0,1fr); max-height: 144px; overflow: auto }
+#markedSteps button { display: block; overflow: hidden; text-overflow: ellipsis; text-align: left; padding: 0 6px; height: 34px; font-size: 13px }
+@media (max-width: 840px) {
+  #reportView, .tree-tools { grid-template-columns: minmax(0,1fr) }
+  #deskDialog { width: min(560px,96vw) }
+  .summary-card { padding: 10px }
+  .summary-pair { gap: 6px }
+  .metrics { gap: 6px; font-size: 10px }
+  .metrics b { font-size: 12px }
+  .accuracy strong { font-size: 28px }
+  .grade-key { display: grid; grid-template-columns: repeat(3,1fr) }
+  #deskDialog > .heading { flex-wrap: wrap; gap: 6px; padding-bottom: 10px; margin-bottom: 12px }
+  #deskDialog > .heading .switcher { order: 1; width: 100% }
+  #deskDialog > .heading .switcher button { flex: 1 }
+  #deskDialog h2 { font-size: 19px }
+  #deskDialog small, .grade { font-size: 11px }
+  .grade { padding: 3px }
+  .rating { font-size: 12px }
+  .move-grades .switcher button { padding: 0 7px }
+  #treeView .panel-top { display: block }
+  .study-tools button { height: 37px }
+}
+@media (max-width: 380px) {
+  .summary-card { padding: 8px }
+  .metrics { flex-wrap: wrap }
+  .rating b:before { display: none }
+  .study-tools button { font-size: 11px }
+  .study-tools .icon { display: none }
+}

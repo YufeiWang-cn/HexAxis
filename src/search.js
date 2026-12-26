@@ -46,12 +46,17 @@
   // A move that leaves an immediate win loses in two plies at best.
   function solve(cells, side, views, table, remaining, tick, analysis) {
     let count = 0;
+    const rootKey = keyOf(cells, side);
+    const prior = table.get(rootKey);
     function visit(player, left, root) {
-      tick();
+      // Only a completed root analysis has a ranked shortlist. A solved
+      // child or a prior play request may have only the exact main line.
+      if (root && prior?.solved && (!analysis || prior.candidates)) return prior;
+      if (tick() === false) return null;
       count++;
-      const key = keyOf(cells, player);
-      const cached = table.get(key);
-      if (cached?.solved && (!root || !analysis)) return cached;
+      const key = root ? rootKey : keyOf(cells, player);
+      const cached = !root && table.get(key);
+      if (cached?.solved) return cached;
       const us = views[player], them = views[3 - player];
       const choices = [], wins = [], blocks = [], free = [];
       for (let i = 0; i < cells.length; i++) {
@@ -80,23 +85,29 @@
             us.restore(mark);
             cells[i] = 0;
           }
+          if (!child) return null; // Never publish an unfinished node.
           const score = -child.score + Math.sign(child.score);
           consider(i, score, [i, ...child.pv]);
           if (score === WIN - 3 && !root) break;
         }
       }
       const entry = { ...best, move: best.index, solved: true, depth: left, bound: 0 };
-      table.put(key, entry);
       if (root && analysis) {
         choices.sort((a, b) => b.score - a.score);
-        return { ...entry, candidates: choices.slice(0, 5) };
+        entry.candidates = choices.slice(0, 5);
       }
+      table.put(key, entry);
       return entry;
     }
 
-    const { index, score, pv, candidates } = visit(side, remaining, true);
-    return { index, score, pv, nodes: count, depth: pv.length, solved: true,
-      candidates: candidates || [{ index, score, pv }] };
+    // Keep an exact line even when filling in its alternatives times out.
+    // Never expose mutable arrays owned by the transposition table.
+    const result = visit(side, remaining, true) || prior;
+    if (!result?.solved) return null;
+    const { index, score, pv } = result;
+    const choices = analysis && result.candidates || [result];
+    return { index, score, pv: pv.slice(), nodes: count, depth: pv.length, solved: true,
+      candidates: choices.map(({ index, score, pv }) => ({ index, score, pv: pv.slice() })) };
   }
 
   return { Table, keyOf, WIN, solve };

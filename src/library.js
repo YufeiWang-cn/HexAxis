@@ -24,6 +24,21 @@
   }
   const sameRecord = (a, b) => a.moves.length === b.moves.length && isPrefix(a, b);
 
+  function preserveClock(previous, snapshot) {
+    if (!previous.turnMs || !isPrefix(previous, snapshot)) return snapshot;
+    const turn = previous.moves.length;
+    if (snapshot.moves.length === turn && previous.turnMs > snapshot.turnMs) {
+      return Object.freeze({ ...snapshot, turnMs: previous.turnMs });
+    }
+    // Completing a turn transfers the clock to that move, never to the next turn.
+    if (snapshot.moves.length === turn + 1 && previous.turnMs > snapshot.times[turn]) {
+      const times = snapshot.times.slice();
+      times[turn] = previous.turnMs;
+      return Object.freeze({ ...snapshot, times: Object.freeze(times) });
+    }
+    return snapshot;
+  }
+
   function snapshotOf(data) {
     const { moves, times, cursor = moves?.length, turnMs = 0 } = data;
     if (!Array.isArray(moves) || !Array.isArray(times) || times.length !== moves.length ||
@@ -174,9 +189,6 @@
       if (head && head.revision !== base.revision) {
         if (sameRecord(head.snapshot, base.snapshot) || sameRecord(head.snapshot, snapshot)) {
           base = head;
-          if (sameRecord(head.snapshot, snapshot) && head.snapshot.turnMs > snapshot.turnMs) {
-            snapshot = Object.freeze({ ...snapshot, turnMs: head.snapshot.turnMs });
-          }
         } else if (sameRecord(snapshot, base.snapshot) && isPrefix(snapshot, head.snapshot)) {
           // A different tab has moved on. A passive checkpoint cannot rewind it.
           // Keep the old base so a later move from this tab will still fork.
@@ -185,6 +197,7 @@
       }
       let conflict = !fresh && head?.revision !== base.revision;
       const replacing = !fresh && !conflict;
+      if (replacing) snapshot = preserveClock(base.snapshot, snapshot);
       if (conflict) branchAt = commonPrefix(snapshot.moves, (head || base).snapshot.moves);
       const updatedAt = Math.max(Date.now(), (this.entries[0]?.updatedAt || 0) + 1);
       let entry = Object.freeze({ id: replacing ? base.id : revision, revision,
@@ -209,6 +222,7 @@
           // a permanent identity before either player continues from it.
           if (this.available && sibling) {
             conflict = true;
+            snapshot = preserveClock(sibling.snapshot, snapshot);
             const id = this.writer + '-' + (++this.sequence);
             const fork = Object.freeze({ id, revision: id, previous: null, snapshot,
               updatedAt: this.entries[0].updatedAt + 1, parentId: base.id,

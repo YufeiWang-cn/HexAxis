@@ -16,6 +16,38 @@ function storage() {
   };
 }
 
+test('a live AI trial creates a local variation and leaves the parent clocks and mode intact', () => {
+  const lib = new Library(storage());
+  const s = new Session(lib, () => 0);
+  s.create({ size: 5, mode: 'ai', human: 2, moves: [12], times: [630] });
+  const parent = lib.current.id;
+  s.branch({ variation: true });
+  s.commit(11);
+  assert.equal(s.match.options.mode, 'local');
+  assert.equal(lib.current.parentId, parent);
+  assert.equal(lib.current.branchAt, 1);
+  assert.deepEqual(s.match.times, [630, 0]);
+  assert.equal(s.openParent(), true);
+  assert.deepEqual(s.match.moves, [12]);
+  assert.deepEqual(s.match.times, [630]);
+  assert.equal(s.match.options.mode, 'ai');
+  assert.equal(s.match.options.human, 2);
+});
+
+test('rejecting a stale variation leaves the active match unchanged', () => {
+  const lib = new Library(storage());
+  const s = new Session(lib, () => 0);
+  s.create({ size: 5, mode: 'local', moves: [12, 8, 22] });
+  const parent = lib.current.id;
+  s.match.seek(1);
+  s.branch({ variation: true });
+  s.commit(10);
+  const child = lib.current.id;
+  assert.equal(s.open(parent, data => data.moves[1] === 11), false);
+  assert.equal(lib.current.id, child);
+  assert.deepEqual(s.match.moves, [12, 10]);
+});
+
 test('demo and retries restore the same game and current clock without storage', () => {
   let now = 0;
   const store = storage();
@@ -210,4 +242,107 @@ test('a conflict at capacity cannot retire the parent being opened', () => {
     assert.equal(saved.length, LIMIT);
     for (const last of [1, 3, 4]) assert.ok(saved.some(item => item.snapshot.moves[1] === last));
   }
+});
+
+test('a stale tab keeps the longer turn in the active match as well as storage', () => {
+  const store = storage();
+  const a = new Library(store);
+  const initial = a.create({ mode: 'local', moves: [0, 1], times: [100, 200] });
+  let now = 0;
+  const b = new Session(new Library(store), () => now);
+  b.runClock(true);
+  a.save({ ...initial.snapshot, turnMs: 45000 });
+  now = 2000;
+  b.commit(2);
+  assert.deepEqual(b.match.times, [100, 200, 45000]);
+  assert.deepEqual(b.match.elapsed(), [0, 45100, 200]);
+  assert.equal(b.elapsed(), 0);
+  assert.deepEqual(new Session(new Library(store)).match.times, b.match.times);
+  b.runClock(true);
+  now += 80;
+  b.checkpoint();
+  assert.equal(b.library.current.snapshot.turnMs, 80);
+  assert.equal(store.length, 1);
+});
+
+test('tab cursors survive clock-only updates without rolling back or rewriting the shared record', () => {
+  const store = storage(), tabA = storage(), tabB = storage();
+  const a = new Session(new Library(store));
+  a.create({ mode: 'local', moves: [0, 1] });
+  let now = 0;
+  const b = new Session(new Library(store), () => now);
+  a.match.seek(1);
+  a.checkpoint();
+  assert.ok(a.saveTab(tabA));
+  b.runClock(true);
+  now += 1000;
+  b.runClock(false);
+  b.checkpoint();
+  assert.ok(b.saveTab(tabB));
+  const revision = b.library.current.revision;
+  for (const [tab, cursor] of [[tabA, 1], [tabB, 2]]) {
+    const restored = new Session(new Library(store));
+    assert.ok(restored.restoreTab(tab));
+    assert.equal(restored.match.cursor, cursor);
+    assert.equal(restored.elapsed(), 1000);
+    restored.checkpoint();
+    assert.equal(restored.library.current.revision, revision);
+  }
+  assert.equal(store.length, 1);
+});
+
+test('restoring a review checks its prefix and never replaces new history or clocks', () => {
+  const tab = storage(), store = storage();
+  const s = new Session(new Library(store));
+  s.create({ mode: 'local', moves: [0, 1, 2] });
+  s.match.seek(2);
+  assert.ok(s.saveTab(tab));
+  for (const [moves, cursor] of [[[0, 1, 2, 3], 2], [[0, 4, 2], 3], [[0], 1]]) {
+    const db = new Library(store);
+    db.save({ mode: 'local', moves, times: moves.map(() => 10), turnMs: 200 });
+    const restored = new Session(new Library(store));
+    assert.ok(restored.restoreTab(tab));
+    assert.equal(restored.match.cursor, cursor);
+    assert.deepEqual(restored.match.moves, moves);
+    assert.equal(restored.elapsed(), 200);
+  }
+});
+
+test('temporary visits retain the underlying local view, including turn zero and old active IDs', () => {
+  const store = storage(), tab = storage();
+  const s = new Session(new Library(store));
+  s.create({ mode: 'local', moves: [0, 1] });
+  const id = s.library.current.id;
+  s.match.seek(0);
+  s.visit({ mode: 'local', moves: [7, 8, 9] }, 'shared');
+  s.visit({ mode: 'local', moves: [2, 3] }, 'demo');
+  assert.ok(s.saveTab(tab));
+  const db = new Library(store);
+  db.save({ ...db.current.snapshot, cursor: 2 });
+  db.create({ moves: [], times: [] });
+  const restored = new Session(new Library(store));
+  assert.ok(restored.restoreTab(tab));
+  assert.equal(restored.library.current.id, id);
+  assert.equal(restored.match.cursor, 0);
+  assert.deepEqual(restored.match.moves, [0, 1]);
+  tab.setItem('hexaxis.active', id);
+  assert.ok(restored.restoreTab(tab));
+  assert.equal(restored.match.cursor, 2);
+});
+
+test('missing, corrupt and unavailable tab storage do not disturb the current game', () => {
+  const s = new Session(new Library(null));
+  const tab = storage();
+  assert.equal(s.saveTab(tab), false);
+  s.create({ mode: 'local', moves: [4, 5] });
+  const current = s.library.current.id;
+  for (const invalid of ['{', 'null', 'missing', '[]']) {
+    tab.setItem('hexaxis.active', invalid);
+    assert.equal(s.restoreTab(tab), false);
+  }
+  tab.setItem = tab.getItem = () => { throw Error('unavailable'); };
+  assert.equal(s.saveTab(tab), false);
+  assert.equal(s.restoreTab(tab), false);
+  assert.equal(s.library.current.id, current);
+  assert.deepEqual(s.match.moves, [4, 5]);
 });

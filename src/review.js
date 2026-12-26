@@ -46,13 +46,31 @@
 
   // Cache only the common prefix. Seeking does no analysis, and a branch
   // invalidates everything after its first changed move.
-  function timeline(evaluate = ai.evaluate) {
+  function timeline(evaluate = ai.evaluate, solveMs = 40) {
     let n, sequence = [], points = [];
-    return function update(size, moves) {
+    const solve = ai.createSearch(4096);
+    function recordProof(i, result) {
+      if (!result?.solved) return;
+      const point = points[i];
+      point.winner = result.score > 0 ? point.side : rules.other(point.side);
+      // Reserve the endpoints for physical connections, and keep solved
+      // positions outside the static evaluation range of -95 to +95.
+      point.score = point.winner === 1 ? 98 : -98;
+      point.distance = result.pv.length;
+      point.best = result.index;
+      for (const k of [i, i + 1]) {
+        const before = points[k - 1], after = points[k];
+        if (!before || !after) continue;
+        if (before.winner === before.side && after.winner === rules.other(before.side)) {
+          after.flag = 'lostWin';
+        } else if (after.flag === 'swing') after.flag = null;
+      }
+    }
+    return function update(size, moves, cursor, analysis) {
       if (size !== n) {
         n = size;
         sequence = [];
-        points = [{ score: 0, side: 1, cells: new Uint8Array(n * n), flag: null }];
+        points = [{ score: 0, side: 1, cells: new Uint8Array(n * n), flag: null, empty: n * n }];
       }
       let start = 0;
       while (start < moves.length && moves[start] === sequence[start]) start++;
@@ -78,10 +96,17 @@
         const score = evaluate(cells, n);
         // A healthy opening often alternates between an advantage and zero.
         // Mark only substantial changes of leader, never the final win itself.
-        if (!flag && score * prev.score < 0 && Math.abs(score - prev.score) >= 30 &&
+        if (!flag && !prev.winner && score * prev.score < 0 && Math.abs(score - prev.score) >= 30 &&
             Math.abs(score) !== 100) flag = 'swing';
-        points.push({ cells, score, flag, side: rules.other(side) });
+        const next = { cells, score, flag, side: rules.other(side), empty: prev.empty - 1 };
+        points.push(next);
+        if (Math.abs(score) === 100) next.winner = side;
+        else if (next.empty <= 8) {
+          // Also check the played move when it fell outside the top five.
+          recordProof(k + 1, solve(cells, n, next.side, { level: 'hard', timeMs: solveMs }));
+        }
       }
+      if (analysis?.solved) recordProof(cursor, analysis);
       sequence = moves.slice();
       return points;
     };

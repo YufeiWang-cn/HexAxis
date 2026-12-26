@@ -78,15 +78,16 @@
       lastInsight = result;
       const { state, moves, cursor } = match;
       const { size } = match.options;
-      const points = timeline(size, moves);
-      const { score } = points[cursor];
+      const points = timeline(size, moves, cursor, result);
+      const { score, winner } = points[cursor];
       max = moves.length;
       step = cursor;
       chart(points, cursor);
       const tag = state.winner ? t('win' + state.winner) :
         score === 0 ? t('balance') : t(score > 0 ? 'redPlus' : 'bluePlus');
       id('assessment').className = score > 0 ? 's1' : score < 0 ? 's2' : '';
-      id('assessment').textContent = tag + '  ' + Math.abs(score);
+      id('assessment').textContent = winner && !state.winner ?
+        t('proven' + winner) : tag + '  ' + Math.abs(score);
       id('scoreStep').textContent = cursor + ' / ' + max;
       const events = points.flatMap((p, i) => p.flag ? [i] : []);
       const next = events.find(i => i - 1 > cursor) ?? events[0];
@@ -135,7 +136,7 @@
           '<div><small>' + t(key) + '</small><b>' + n.toLocaleString() + '</b></div>').join('');
         if (result.solved) {
           const winner = choice.score > 0 ? state.side : 3 - state.side;
-          detail.textContent = t('exact') + ' · ' + t('optimal') + ' · ' + t('win' + winner);
+          detail.textContent = t('exact') + ' · ' + name(choice.index) + ' · ' + t('win' + winner);
         } else if (result.depth === 0) {
           detail.textContent = t(cursor ? 'staticOrder' : 'opening');
         } else if (result.stats?.scouts || result.stats?.hits) {

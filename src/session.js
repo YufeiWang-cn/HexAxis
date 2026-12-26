@@ -5,6 +5,7 @@
 })(globalThis, (model) => {
   'use strict';
   const { Match } = model;
+  const activeKey = 'hexaxis.active';
   class Session {
     constructor(library, now = () => performance.now(), notify = () => {}) {
       this.library = library;
@@ -20,6 +21,47 @@
       this.start = null;
       this.kind = null;
       this.saved = null;
+      this.tabView = null;
+    }
+
+    // Tab storage selects a view. Only the library supplies playable history
+    // and clocks, even if another tab has since changed the saved game.
+    saveTab(storage) {
+      const id = this.library.current?.id;
+      if (!id) return false;
+      const m = this.saved?.match || this.match;
+      const { size, pieRule } = m.options;
+      const marker = JSON.stringify({ id, size, pieRule, cursor: m.cursor,
+        prefix: m.moves.slice(0, m.cursor), live: m.live });
+      try {
+        const tab = storage === undefined ? globalThis.sessionStorage : storage;
+        tab.setItem(activeKey, marker);
+        return tab.getItem(activeKey) === marker;
+      } catch { return false; }
+    }
+
+    restoreTab(storage) {
+      if (this.kind) return false;
+      let marker;
+      try {
+        const tab = storage === undefined ? globalThis.sessionStorage : storage;
+        const raw = tab.getItem(activeKey);
+        if (!raw || raw.length > 4096) return false;
+        // v1.4 stored only the active game ID.
+        marker = raw.startsWith('{') ? JSON.parse(raw) : { id: raw };
+      } catch { return false; }
+      const entry = this.library.open(marker.id);
+      if (!entry) return false;
+      const { snapshot } = entry;
+      this.restore(snapshot);
+      const { prefix, cursor } = marker;
+      if (marker.size === snapshot.size && marker.pieRule === snapshot.pieRule &&
+          Array.isArray(prefix) && prefix.length === cursor && cursor <= snapshot.moves.length &&
+          prefix.every((move, i) => move === snapshot.moves[i])) {
+        this.match.seek(marker.live === true ? snapshot.moves.length : cursor);
+        this.tabView = { snapshot, cursor: this.match.cursor };
+      }
+      return true;
     }
 
     elapsed() {
@@ -44,6 +86,8 @@
     persist(keepId = null) {
       if (this.kind) return;
       const saved = this.library.save(this.snapshot(), { keepId });
+      const last = this.match.times.length - 1;
+      if (!saved.skipped && last >= 0) this.match.times[last] = saved.snapshot.times[last];
       if (!saved.skipped && saved.snapshot.turnMs > this.elapsed()) {
         this.turnMs = saved.snapshot.turnMs;
         if (this.start !== null) this.start = this.now();
@@ -56,7 +100,8 @@
       const previous = this.library.current?.snapshot;
       const elapsed = this.elapsed();
       if (!previous && !this.match.moves.length && !elapsed) return;
-      if (previous?.cursor !== this.match.cursor || previous?.turnMs !== elapsed) {
+      const cursor = this.tabView && this.tabView.snapshot === previous ? this.tabView.cursor : previous?.cursor;
+      if (cursor !== this.match.cursor || previous?.turnMs !== elapsed) {
         this.persist(keepId);
       }
     }
@@ -107,10 +152,10 @@
       this.notify(this.library.create(this.snapshot()));
     }
 
-    open(id) {
+    open(id, accepts) {
       this.checkpoint(id);
       const current = this.library.current;
-      const entry = this.library.open(id);
+      const entry = this.library.open(id, accepts);
       if (!entry) return false;
       if (!this.kind && current?.revision === entry.revision) return true;
       this.restore(entry.snapshot);
@@ -132,9 +177,9 @@
       return true;
     }
 
-    branch() {
+    branch({ variation = false } = {}) {
       const branchAt = this.match.cursor;
-      if (this.match.live) return;
+      if (this.match.live && !variation) return;
       this.runClock(false);
       // A shared position may have no entry in the local library yet.
       const keepId = this.kind ? this.library.current?.id : null;
@@ -142,6 +187,7 @@
       else this.persist();
       this.kind = this.saved = null;
       this.match.truncate();
+      if (variation) this.match.options.mode = 'local';
       this.turnMs = 0;
       this.notify(this.library.create(this.snapshot(), { branchAt, keepId }));
     }

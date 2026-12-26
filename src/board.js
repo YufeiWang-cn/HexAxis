@@ -59,7 +59,7 @@
       if (focus) {
         spots[i].focus({ preventScroll: true });
         if (svg.parentElement.classList.contains('zoomed')) {
-          spots[i].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          HexViewport.reveal(svg.parentElement, spots[i]);
         }
       }
     }
