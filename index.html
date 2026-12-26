@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="HexAxis 纵横 · 一款可离线运行的海克斯棋。与 AI 或朋友对弈，回看每一步，找出关键的一手。">
+  <title>HexAxis · 纵横 | 海克斯棋</title>
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="src/style.css">
+  <script defer src="src/rules.js"></script>
+  <script defer src="src/match.js"></script>
+  <script defer src="src/ai.js"></script>
+  <script defer src="src/board.js"></script>
+  <script defer src="src/ui.js"></script>
+  <script defer src="src/app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="topbar wrap">
+      <div class="brand"><img src="assets/mark.svg" alt="" width="40" height="40">
+        <h1>HexAxis</h1><span>纵横</span>
+      </div>
+      <nav>
+        <button id="help" class="quiet" data-icon="book"><span data-t="rules"></span></button>
+        <button id="files" class="quiet" data-icon="folder"><span data-t="files"></span></button>
+        <i class="divider"></i>
+        <button id="theme" class="square" data-icon="moon" data-label="theme"></button>
+        <button id="lang" class="square" data-label="lang">EN</button>
+      </nav>
+    </div>
+  </header>
+  <main class="wrap">
+    <section class="stage">
+      <div class="stage-header">
+        <div class="message" aria-live="polite">
+          <i class="signal" id="signal"></i>
+          <strong id="status"></strong>
+          <span id="detail"></span>
+        </div>
+        <div class="tools">
+          <button id="numbers" class="square" data-label="numbers" data-icon="hash" aria-pressed="false"></button>
+          <button id="focus" class="square" data-label="focus" data-icon="expand" aria-pressed="false"></button>
+        </div>
+      </div>
+      <div class="board-container">
+        <svg id="board" role="group" data-label="board" xmlns="http://www.w3.org/2000/svg"></svg>
+      </div>
+      <div class="actions">
+        <button id="undo" data-icon="undo"><span data-t="undo"></span></button>
+        <button id="hint" data-icon="bulb"><span data-t="hint"></span></button>
+        <button id="swap" data-icon="swap" hidden><span data-t="swap"></span></button>
+        <button id="branch" data-icon="branch" hidden><span data-t="branch"></span></button>
+        <button id="live" class="primary" data-icon="last" hidden><span data-t="live"></span></button>
+        <button id="again" class="primary" data-icon="plus" hidden><span data-t="again"></span></button>
+        <button id="exitDemo" data-icon="x" hidden><span data-t="exitDemo"></span></button>
+      </div>
+    </section>
+    <aside id="panel">
+      <div class="game-info">
+        <div class="panel-top"><h2 id="mode"></h2><span id="dimensions"></span></div>
+        <div class="players">
+          <div class="player s1" id="player1">
+            <div class="avatar"></div>
+            <div class="who"><b></b><small data-t="goal1"></small></div>
+            <time>00:00</time>
+          </div>
+          <div class="player s2" id="player2">
+            <div class="avatar"></div>
+            <div class="who"><b></b><small data-t="goal2"></small></div>
+            <time>00:00</time>
+          </div>
+        </div>
+      </div>
+      <section class="history">
+        <div class="panel-top"><h3 data-t="moves"></h3><span id="count"></span>
+          <button id="export" class="square" data-icon="download" data-label="save"></button>
+        </div>
+        <div class="scroll">
+          <div id="list"></div>
+          <div id="empty"><i data-icon="grid"></i><span data-t="empty"></span></div>
+        </div>
+        <div class="playback">
+          <button class="square" id="first" data-icon="first" data-label="first"></button>
+          <button class="square" id="prev" data-icon="prev" data-label="prev"></button>
+          <button class="square" id="play" data-icon="play" data-label="play"></button>
+          <button class="square" id="next" data-icon="next" data-label="next"></button>
+          <button class="square" id="last" data-icon="last" data-label="last"></button>
+        </div>
+      </section>
+      <button id="new" data-icon="plus" class="primary"><span data-t="new"></span></button>
+    </aside>
+  </main>
+  <dialog id="newDialog" aria-labelledby="newTitle">
+    <div class="heading"><h2 id="newTitle" data-t="new"></h2><button class="square close" data-icon="x" data-label="close"></button></div>
+    <form id="settings">
+      <fieldset><legend data-t="mode"></legend>
+        <div class="choices">
+          <label><input type="radio" name="mode" value="ai"><span data-t="ai"></span></label>
+          <label><input type="radio" name="mode" value="local"><span data-t="local"></span></label>
+        </div>
+      </fieldset>
+      <fieldset><legend data-t="size"></legend><div class="choices sizes" id="sizes"></div></fieldset>
+      <fieldset class="single"><legend data-t="side"></legend>
+        <div class="choices">
+          <label><input type="radio" name="human" value="1"><span class="s1" data-t="red"></span></label>
+          <label><input type="radio" name="human" value="2"><span class="s2" data-t="blue"></span></label>
+        </div>
+      </fieldset>
+      <fieldset class="single"><legend data-t="level"></legend>
+        <div class="choices">
+          <label><input type="radio" name="level" value="easy"><span data-t="easy"></span></label>
+          <label><input type="radio" name="level" value="normal"><span data-t="normal"></span></label>
+          <label><input type="radio" name="level" value="hard"><span data-t="hard"></span></label>
+        </div>
+      </fieldset>
+      <label class="pie"><span><b data-t="pie"></b><small data-t="pieText"></small></span><input type="checkbox" name="pieRule"></label>
+      <p class="warning" data-t="replace"></p>
+      <button class="primary" data-t="start" type="submit"></button>
+    </form>
+  </dialog>
+  <dialog id="helpDialog" aria-labelledby="rulesTitle">
+    <div class="heading"><h2 id="rulesTitle" data-t="rules"></h2><button class="square close" data-icon="x" data-label="close"></button></div>
+    <div class="guide">
+      <div id="example" aria-hidden="true"></div>
+      <p data-t="how"></p>
+      <h3 data-t="pie"></h3><p data-t="pieText"></p>
+      <h3 data-t="controls"></h3><p data-t="keys"></p>
+    </div>
+    <button class="primary close" data-t="gotIt"></button>
+  </dialog>
+  <dialog id="filesDialog" aria-labelledby="filesTitle">
+    <div class="heading"><h2 id="filesTitle" data-t="files"></h2><button class="square close" data-icon="x" data-label="close"></button></div>
+    <div class="records">
+      <button id="download" data-icon="download"><span data-t="save"></span></button>
+      <button id="upload" data-icon="upload"><span data-t="load"></span></button>
+      <button id="demo" data-icon="grid"><span data-t="demo"></span></button>
+      <input id="import" type="file" accept=".json,application/json" hidden>
+      <small data-t="fileText"></small><small class="warning" data-t="replace"></small>
+    </div>
+  </dialog>
+  <dialog id="branchDialog" aria-labelledby="branchTitle">
+    <div class="heading"><h2 id="branchTitle" data-t="branch"></h2><button class="square close" data-icon="x" data-label="close"></button></div>
+    <p data-t="branchText"></p><button class="primary" id="confirmBranch" data-t="branch"></button>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+  <noscript>启用 JavaScript 后即可开始对弈。Please enable JavaScript to play.</noscript>
+</body>
+</html>

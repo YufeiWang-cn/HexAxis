@@ -1,0 +1,10 @@
+{
+  "name": "hexaxis",
+  "version": "1.0.0",
+  "private": true,
+  "description": "HexAxis 纵横 — a browser-based Hex board, search engine and replay studio.",
+  "scripts": {
+    "test": "node --test tests/*.test.cjs"
+  },
+  "engines": { "node": ">=22" }
+}
