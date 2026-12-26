@@ -93,6 +93,68 @@ test('solved outcomes override static scores and flag an unranked losing move', 
   assert.notEqual(win[18].flag, 'lostWin');
 });
 
+test('only explicit proof overrides the curve, without implying a solved distance', () => {
+  const update = timeline(() => 23);
+  const moves = [0, 1, 2];
+  const points = update(5, moves, 1, { index: 4, score: -999999, depth: 8, pv: [4] });
+  assert.equal(points[1].score, 23);
+  assert.equal(points[1].winner, undefined);
+  const proof = { index: 4, proven: 2, proofType: 'virtual', pv: [4], score: -1 };
+  update(5, moves, 1, proof);
+  assert.equal(points[1].winner, 2);
+  assert.equal(points[1].score, -98);
+  assert.equal(points[1].distance, undefined);
+  assert.equal(points[1].solved, false);
+  assert.equal(points[1].proofType, 'virtual');
+  proof.pv.length = 0;
+  assert.deepEqual(points[1].pv, [4]);
+  update(5, moves, 2, { proven: 1, index: 5, proofType: 'dfpn' });
+  assert.equal(points[2].flag, 'lostWin');
+  assert.equal(points[2].score, 98);
+  const changed = update(5, [0, 4]);
+  assert.equal(changed[1].score, -98);
+  assert.equal(changed[2].winner, undefined);
+  assert.equal(changed[2].score, 23);
+});
+
+test('a later certificate cannot replace a physical win or a stronger exact solution', () => {
+  const update = timeline(undefined, 500);
+  const moves = [0, 4, 5, 9, 10, 14, 1, 19, 2, 24, 6, 3, 7, 8, 11, 13, 15, 18, 20];
+  const points = update(5, moves);
+  assert.equal(points[18].solved, true);
+  assert.equal(points[18].distance, 1);
+  update(5, moves, 18, { proven: 1, proofType: 'virtual', index: 17 });
+  assert.equal(points[18].best, 20);
+  assert.equal(points[18].proofType, 'exact');
+  update(5, moves, 19, { proven: 1, proofType: 'terminal', index: -1 });
+  assert.equal(points[19].score, 100);
+  assert.equal(points[19].distance, 0);
+});
+
+test('one direct threat can be blocked, but two distinct threats or a winning cell prove a result', () => {
+  const update = timeline();
+  const single = [0, 24, 5, 23, 10, 22, 15];
+  const defense = update(5, single).at(-1);
+  assert.deepEqual(defense.blocks, [20]);
+  assert.equal(defense.winner, undefined);
+  const next = update(5, [...single, 12]).at(-1);
+  assert.equal(next.winner, 1);
+  assert.equal(next.score, 98);
+  assert.equal(next.best, 20);
+  assert.equal(next.proofType, 'tactic');
+  assert.equal(next.solved, false);
+  assert.equal(next.flag, 'missedBlock');
+  update(5, [...single, 12], 8, { solved: true, score: -999998, index: 4, pv: [4, 20] });
+  assert.equal(next.score, 98);
+  assert.equal(next.best, 20);
+  const fork = update(5, [1, 24, 6, 23, 11, 22, 16]).at(-1);
+  assert.deepEqual(fork.blocks, [20, 21]);
+  assert.equal(fork.winner, 1);
+  assert.equal(fork.score, 98);
+  assert.equal(fork.proofType, 'tactic');
+  assert.equal(fork.distance, undefined);
+});
+
 test('bad links cannot bypass legality checks or append moves after a win', () => {
   for (const hash of ['#pos=5.1.A1.A1', '#pos=5.0.A1.s', '#pos=6.0', '#pos=7.2',
     '#pos=9.0.J1', '#pos=5.0.A1.B1.A2.B2.A3.B3.A4.B4.A5.B5', '#pos=5.1' + '.A1'.repeat(301)]) {

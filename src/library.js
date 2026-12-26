@@ -16,6 +16,27 @@
     return i;
   }
 
+  // v1.5 records had parent links but no durable root. Follow only verified
+  // links that still exist. Once stored, a root outlives history pruning.
+  function withRoots(entries) {
+    if (entries.every(entry => entry.rootId)) return entries;
+    const records = new Map(entries.map(entry => [entry.id, entry]));
+    return entries.map(entry => {
+      if (entry.rootId) return entry;
+      const seen = new Set([entry.id]);
+      let head = entry;
+      while (!head.rootId && head.parentId) {
+        const parent = records.get(head.parentId);
+        if (!parent || seen.has(parent.id) || head.snapshot.size !== parent.snapshot.size ||
+            head.snapshot.pieRule !== parent.snapshot.pieRule ||
+            commonPrefix(head.snapshot.moves, parent.snapshot.moves) < head.branchAt) break;
+        seen.add(parent.id);
+        head = parent;
+      }
+      return Object.freeze({ ...entry, rootId: head.rootId || head.id });
+    });
+  }
+
   // Review position and the unfinished turn are separate from played history.
   function isPrefix(a, b) {
     return a.size === b.size && a.mode === b.mode && a.human === b.human &&
@@ -54,15 +75,16 @@
 
   function decode(raw, key) {
     if (!raw || raw.length > 16384) throw new Error('Invalid entry');
-    const { id, revision, previous, updatedAt, parentId, branchAt, snapshot } = JSON.parse(raw);
+    const { id, revision, previous, updatedAt, parentId, branchAt, rootId, snapshot } = JSON.parse(raw);
     if (!validId(id) || !validId(revision) || PREFIX + revision !== key ||
+        !(rootId === undefined || validId(rootId) && (parentId !== null || rootId === id)) ||
         !(previous === null || validId(previous) && previous !== revision) ||
         !Number.isSafeInteger(updatedAt) || updatedAt < 0 || updatedAt > 8640000000000000 ||
         !(parentId === null && branchAt === null || validId(parentId) && parentId !== id &&
           Number.isInteger(branchAt) && branchAt >= 0 && branchAt <= 170)) {
       throw new Error('Invalid entry metadata');
     }
-    return Object.freeze({ id, revision, previous, updatedAt, parentId, branchAt,
+    return Object.freeze({ id, revision, previous, updatedAt, parentId, branchAt, rootId,
       snapshot: snapshotOf(snapshot) });
   }
 
@@ -134,6 +156,7 @@
           ids.set(item.id, item.snapshot.moves);
           return item;
         }).reverse();
+        this.entries = withRoots(this.entries);
       } catch {
         // Keep the last complete view. Never prune on a partial storage read.
         this.available = false;
@@ -147,7 +170,7 @@
 
     open(id, accept) {
       const found = this.list().find(entry => entry.id === id);
-      if (found && accept && !accept(found.snapshot)) return null;
+      if (found && accept && !accept(found.snapshot, found)) return null;
       if (found) this.current = found;
       return found || null;
     }
@@ -183,6 +206,11 @@
     write(data, fresh, branchAt, keepId = null) {
       let snapshot = snapshotOf(data);
       let base = this.current;
+      if (fresh && branchAt !== null && (base.snapshot.size !== snapshot.size ||
+          base.snapshot.pieRule !== snapshot.pieRule ||
+          commonPrefix(base.snapshot.moves, snapshot.moves) < branchAt)) {
+        throw new RangeError('Invalid branch prefix');
+      }
       this.refresh();
       const revision = this.writer + '-' + (++this.sequence);
       const head = !fresh && this.entries.find(item => item.id === base.id);
@@ -201,6 +229,7 @@
       if (conflict) branchAt = commonPrefix(snapshot.moves, (head || base).snapshot.moves);
       const updatedAt = Math.max(Date.now(), (this.entries[0]?.updatedAt || 0) + 1);
       let entry = Object.freeze({ id: replacing ? base.id : revision, revision,
+        rootId: fresh && branchAt === null ? revision : base.rootId,
         previous: replacing ? base.revision : null, updatedAt, snapshot,
         parentId: replacing ? base.parentId : branchAt === null ? null : base.id,
         branchAt: replacing ? base.branchAt : branchAt });
@@ -224,7 +253,7 @@
             conflict = true;
             snapshot = preserveClock(sibling.snapshot, snapshot);
             const id = this.writer + '-' + (++this.sequence);
-            const fork = Object.freeze({ id, revision: id, previous: null, snapshot,
+            const fork = Object.freeze({ id, revision: id, rootId: base.rootId, previous: null, snapshot,
               updatedAt: this.entries[0].updatedAt + 1, parentId: base.id,
               branchAt: commonPrefix(snapshot.moves, sibling.snapshot.moves) });
             this.persist(fork, [entry]);

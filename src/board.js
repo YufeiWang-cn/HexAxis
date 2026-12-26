@@ -129,7 +129,7 @@
           continue;
         }
         let marker = '';
-        if (numbers) marker = '<text class="move-number" y="5">' + order.get(i) + '</text>';
+        if (numbers && order.has(i)) marker = '<text class="move-number" y="5">' + order.get(i) + '</text>';
         if (latest && !path.length) marker += numbers ? '<circle class="rim" r="17"/>'
           : '<circle class="rim" r="6"/>';
         contents.innerHTML = '<g class="piece s' + stone + (latest && fresh ? ' drop' : '') +

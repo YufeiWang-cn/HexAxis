@@ -34,6 +34,101 @@ test('a live AI trial creates a local variation and leaves the parent clocks and
   assert.equal(s.match.options.human, 2);
 });
 
+test('a first annotation creates a stable root without putting notes in snapshots or exports', () => {
+  const store = storage();
+  const s = new Session(new Library(store), () => 0);
+  const annotation = { text: 'first thought', star: true };
+  assert.equal(store.length, 0);
+  assert.deepEqual(s.notes.get(s.match, 0), { text: '', star: false });
+  assert.equal(store.length, 0);
+  assert.ok(s.notes.set(s.match, 0, annotation));
+  const root = s.library.current.id;
+  assert.equal(s.match.noteScope, root);
+  assert.ok(!Object.keys(s.match).includes('noteScope'));
+  assert.ok(!JSON.stringify(s.snapshot()).includes(root));
+  assert.ok(!s.match.serialize().includes(annotation.text));
+  const restored = new Session(new Library(store), () => 0);
+  assert.deepEqual(restored.notes.get(restored.match, 0), annotation);
+  restored.create({});
+  assert.notEqual(restored.match.noteScope, root);
+  assert.deepEqual(restored.notes.get(restored.match, 0), { text: '', star: false });
+});
+
+test('repeated trials inherit only the shared prefix and preserve the original running clock', () => {
+  const store = storage();
+  let now = 0;
+  const s = new Session(new Library(store), () => now);
+  const config = { mode: 'local', size: 5, moves: [2, 'swap', 12, 3], times: [7, 11, 13, 17], pieRule: true };
+  s.create(config);
+  const root = s.library.current.id;
+  const original = s.match;
+  s.runClock(true);
+  now = 4567;
+  const blank = { text: '', star: false };
+  const shared = { text: 'same decision', star: true };
+  s.notes.set(s.match, 0, shared);
+  s.notes.set(s.match, 2, shared);
+  s.notes.set(s.match, 3, { text: 'original' });
+  const ids = [];
+  for (const move of [6, 8]) {
+    s.match.seek(2);
+    s.branch({ variation: true });
+    s.commit(move);
+    ids.push(s.library.current.id);
+    assert.equal(s.match.noteScope, root);
+    assert.deepEqual(s.notes.get(s.match, 0), shared);
+    assert.deepEqual(s.notes.get(s.match, 2), shared);
+    assert.deepEqual(s.notes.get(s.match, 3), blank);
+    s.notes.set(s.match, 3, { text: 'trial ' + move });
+    assert.deepEqual(s.match.times, [7, 11, 0]);
+    assert.ok(s.openParent());
+    assert.equal(s.elapsed(), 4567);
+    assert.deepEqual(s.match.moves, config.moves);
+    assert.deepEqual(s.match.times, config.times);
+    assert.equal(s.notes.get(s.match, 3).text, 'original');
+  }
+  assert.notEqual(ids[0], ids[1]);
+  assert.deepEqual(original.moves, config.moves);
+  const restored = new Session(new Library(store));
+  assert.ok(restored.open(ids[0]));
+  assert.equal(restored.notes.get(restored.match, 3).text, 'trial 6');
+  assert.deepEqual(restored.notes.get(restored.match, 2), shared);
+  restored.create(config);
+  for (const step of [0, 2, 3]) assert.deepEqual(restored.notes.get(restored.match, step), blank);
+});
+
+test('temporary links and examples keep separate notes and copy them once into each saved family', () => {
+  const store = storage();
+  const s = new Session(new Library(store), () => 0);
+  const data = { mode: 'local', size: 5, moves: [4, 8, 12] };
+  const note = { text: 'temporary', star: true };
+  const blank = { text: '', star: false };
+  s.create(data);
+  const original = s.library.current.id;
+  s.visit(data, 'shared');
+  s.notes.set(s.match, 1, note);
+  s.visit(data, 'demo');
+  assert.deepEqual(s.notes.get(s.match, 1), blank);
+  s.visit({ ...data, moves: [4, 8] }, 'shared');
+  assert.deepEqual(s.notes.get(s.match, 1), blank);
+  const families = [];
+  for (const move of [5, 6]) {
+    s.visit(data, 'shared');
+    s.match.seek(1);
+    assert.deepEqual(s.notes.get(s.match), note);
+    s.branch({ variation: true });
+    s.commit(move);
+    families.push(s.match.noteScope);
+    assert.deepEqual(s.notes.get(s.match, 1), note);
+    s.notes.set(s.match, 1, { text: 'family ' + move });
+    assert.ok(s.openParent());
+    assert.equal(s.notes.get(s.match).text, 'family ' + move);
+  }
+  assert.notEqual(families[0], families[1]);
+  assert.ok(s.open(original));
+  assert.deepEqual(s.notes.get(s.match, 1), blank);
+});
+
 test('rejecting a stale variation leaves the active match unchanged', () => {
   const lib = new Library(storage());
   const s = new Session(lib, () => 0);

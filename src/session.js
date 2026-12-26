@@ -1,21 +1,32 @@
 // Temporary positions never borrow the identity or clock of a saved game.
 ((root, factory) => {
-  if (typeof module === 'object') module.exports = factory(require('./match.js'));
+  if (typeof module === 'object') module.exports = factory(require('./match.js'), require('./notes.js'));
   else root.HexSession = factory(root.HexMatch);
-})(globalThis, (model) => {
+})(globalThis, (model, annotations) => {
   'use strict';
   const { Match } = model;
   const activeKey = 'hexaxis.active';
+  function bindNotes(match, scope) {
+    // Keep local identity out of serialized options, snapshots and shared URLs.
+    Object.defineProperty(match, 'noteScope', { value: scope, configurable: true });
+  }
+
   class Session {
     constructor(library, now = () => performance.now(), notify = () => {}) {
       this.library = library;
       this.now = now;
       this.notify = notify;
+      const { Notes } = annotations || globalThis.HexNotes;
+      this.notes = new Notes(library.storage, match => {
+        // A first note on the initial empty board needs a recoverable identity.
+        if (match === this.match && !this.kind && !this.library.current) this.persist();
+      });
       this.restore(library.current?.snapshot || {});
     }
 
     restore(snapshot) {
       this.match = new Match(snapshot);
+      bindNotes(this.match, this.library.current?.rootId);
       if (Number.isInteger(snapshot.cursor)) this.match.seek(snapshot.cursor);
       this.turnMs = snapshot.turnMs || 0;
       this.start = null;
@@ -86,6 +97,7 @@
     persist(keepId = null) {
       if (this.kind) return;
       const saved = this.library.save(this.snapshot(), { keepId });
+      bindNotes(this.match, saved.rootId);
       const last = this.match.times.length - 1;
       if (!saved.skipped && last >= 0) this.match.times[last] = saved.snapshot.times[last];
       if (!saved.skipped && saved.snapshot.turnMs > this.elapsed()) {
@@ -123,6 +135,9 @@
 
     visit(config, kind) {
       const next = new Match(config);
+      // Reopening the exact same temporary link recovers its own notes.
+      // Continuing or undoing moves does not change its original identity.
+      bindNotes(next, [kind, next.options.size, +next.options.pieRule, next.moves.join(',')].join(':'));
       if (!this.kind) {
         this.runClock(false);
         this.checkpoint();
@@ -147,9 +162,12 @@
       this.checkpoint();
       this.match = next;
       this.kind = this.saved = null;
+      this.tabView = null;
       this.turnMs = 0;
       this.start = null;
-      this.notify(this.library.create(this.snapshot()));
+      const entry = this.library.create(this.snapshot());
+      bindNotes(this.match, entry.rootId);
+      this.notify(entry);
     }
 
     open(id, accepts) {
@@ -168,8 +186,8 @@
       const { parentId, branchAt } = source;
       this.checkpoint(parentId);
       const { moves, options } = this.match;
-      const parent = this.library.open(parentId, data =>
-        data.size === options.size && data.pieRule === options.pieRule &&
+      const parent = this.library.open(parentId, (data, entry) =>
+        entry.rootId === source.rootId && data.size === options.size && data.pieRule === options.pieRule &&
         moves.length >= branchAt && data.moves.length >= branchAt &&
         moves.slice(0, branchAt).every((move, i) => move === data.moves[i]));
       if (!parent) return false;
@@ -183,13 +201,19 @@
       this.runClock(false);
       // A shared position may have no entry in the local library yet.
       const keepId = this.kind ? this.library.current?.id : null;
-      if (this.kind) this.notify(this.library.create(this.snapshot()));
-      else this.persist();
-      this.kind = this.saved = null;
-      this.match.truncate();
-      if (variation) this.match.options.mode = 'local';
+      if (this.kind) {
+        const parent = this.library.create(this.snapshot());
+        this.notes.copyToRoot(this.match, parent.rootId);
+        this.notify(parent);
+      } else this.persist();
+      const { options, moves, times } = this.match;
+      this.match = new Match({ ...options, mode: variation ? 'local' : options.mode,
+        moves: moves.slice(0, branchAt), times: times.slice(0, branchAt) });
+      this.kind = this.saved = this.tabView = null;
       this.turnMs = 0;
-      this.notify(this.library.create(this.snapshot(), { branchAt, keepId }));
+      const child = this.library.create(this.snapshot(), { branchAt, keepId });
+      bindNotes(this.match, child.rootId);
+      this.notify(child);
     }
   }
   return { Session };

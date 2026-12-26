@@ -1,4 +1,4 @@
-(function () {
+(function installRules() {
   'use strict';
 
   const graphs = new Map();
@@ -187,5 +187,6 @@
     neighbors, winningPath, other, coord, parseCoord, replay, replayCache, encodeRecord, decodeRecord
   });
   globalThis.HexRules = api;
+  globalThis.HexOffline?.register('rules', installRules);
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();

@@ -1,8 +1,8 @@
-// Bounded Hex virtual connections for move ordering. A missing proof is
-// inconclusive: no legal replies are eliminated by this module.
+// Bounded Hex virtual connections. A missing proof is inconclusive.
 ((root, factory) => {
   if (typeof module === 'object' && module.exports) module.exports = factory(require('./rules.js'));
   else root.HexVirtual = factory(root.HexRules);
+  root.HexOffline?.register('virtual', factory);
 })(globalThis, rules => {
   'use strict';
 
@@ -201,5 +201,17 @@
     return { priority, connection, threats };
   }
 
-  return Object.freeze({ analyze });
+  // A move outside even one opposing semi's carrier leaves that entire
+  // strategy untouched. No threats means no restriction. An empty
+  // intersection, in contrast, proves that every defense fails.
+  function mustPlay(threats, n) {
+    if (!threats.length) return null;
+    const mask = new Uint8Array(n);
+    for (const i of threats[0].carrier) {
+      if (threats.every(t => t.carrier.includes(i))) mask[i] = 1;
+    }
+    return mask;
+  }
+
+  return Object.freeze({ analyze, mustPlay });
 });

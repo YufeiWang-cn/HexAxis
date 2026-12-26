@@ -3,14 +3,15 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const report = require('../src/report.js');
+const { parseCoord, replay, winningPath } = require('../src/rules.js');
 
 // Fixed legal positions on a 5x5 board. Red has exactly one winning cell
 // after step seven. Blue can either close it or leave it to Red.
 const opening = [0, 24, 5, 23, 10, 22, 15];
 const finished = { size: 5, moves: [...opening, 12, 20] };
 
-function complete(data) {
-  const job = report.build(data);
+function complete(data, analyses) {
+  const job = report.build(data, analyses);
   for (let k = 0; k < data.moves.length; k++) assert.equal(job.advance(), true);
   assert.equal(job.advance(), false);
   return job.result();
@@ -52,7 +53,7 @@ test('a complete report grades each turn, ranks key decisions and reconciles the
     assert.equal(stats.mistakes, own.filter(row => row.grade >= 4).length);
     assert.deepEqual(stats.distribution, report.grades.map((_, grade) =>
       own.filter(row => row.grade === grade).length));
-    for (const field of ['n', 'points', 'hits', 'misses', 'mistakes', 'ms', 'timed']) {
+    for (const field of ['n', 'points', 'hits', 'misses', 'lostWins', 'missedBlocks', 'mistakes', 'ms', 'timed']) {
       assert.equal(stats[field], phases.reduce((sum, phase) => sum + phase[color][field], 0));
     }
   }
@@ -78,7 +79,7 @@ test('swap clocks follow player seats, including the ungraded opening and exchan
   assert.equal(swap, true);
   assert.deepEqual(rows.map(row => row.side), [1, 2, 2, 1]);
   assert.deepEqual(rows.map(row => row.color), [2, 1, 2, 1]);
-  assert.deepEqual(rows.map(row => row.phase), [0, 1, 1, 2]);
+  assert.deepEqual(rows.map(row => row.phase), [0, 0, 1, 2]);
   assert.equal(scores[1], scores[2]);
   for (const row of rows.slice(0, 2)) {
     assert.equal(row.grade, null);
@@ -87,13 +88,23 @@ test('swap clocks follow player seats, including the ungraded opening and exchan
   assert.equal(players[1].ms, 22 + 44);
   assert.equal(players[2].ms, 11 + 33);
   assert.equal(phases[0][2].ms, 11);
-  assert.equal(phases[1][1].ms, 22);
+  assert.equal(phases[0][1].ms, 22);
   for (const color of [1, 2]) {
     const rated = rows.find(row => row.color === color && row.grade !== null);
     assert.equal(players[color].timed, 2);
     assert.equal(players[color].n, 1);
     assert.equal(players[color].points, report.values[rated.grade]);
   }
+});
+
+test('a swap without another stone stays in the opening, and exchange swings are not key errors', () => {
+  const swap = complete({ size: 5, moves: [0, 'swap'], pieRule: true, times: [15, 23] });
+  assert.deepEqual(swap.rows.map(r => r.phase), [0, 0]);
+  assert.equal(swap.phases[0][1].ms, 23);
+  assert.equal(swap.phases[2][1].ms, 0);
+  const noSwap = complete({ size: 5, moves: [0, 4], pieRule: true });
+  assert.deepEqual(noSwap.keys, []);
+  assert.equal(noSwap.highlight, 0);
 });
 
 test('declining swap and facing two immediate losses are ungraded, not mistakes', () => {
@@ -145,6 +156,149 @@ test('exact results distinguish optimal length, delayed wins and a lost forced w
     { grade: 1, best: 7, reason: 'exact', gap: null });
   assert.deepEqual(grade({ winner: 2, distance: 3 }),
     { grade: 5, best: 7, reason: 'lostWin', gap: null });
+});
+
+const coords = text => text.split(' ').map(value => parseCoord(value, 5));
+
+test('independent exhaustive search verifies all nine entrances to the solved endgame', () => {
+  const opening = coords('E4 B4 D3 B5 A5 A1 C3 E1 C4 D5 C5 B3 A4 D1 E3 D2');
+  const { cells, side } = replay(5, opening, false);
+  // No engine scores, search order, shortlists or tactical shortcuts.
+  const cache = new Map();
+  function winner(turn) {
+    if (winningPath(cells, 5, 3 - turn).length) return 3 - turn;
+    const key = cells.join('') + turn;
+    if (cache.has(key)) return cache.get(key);
+    let result = 3 - turn;
+    for (let i = 0; i < cells.length; i++) {
+      if (cells[i]) continue;
+      cells[i] = turn;
+      const child = winner(3 - turn);
+      cells[i] = 0;
+      if (child === turn) { result = turn; break; }
+    }
+    cache.set(key, result);
+    return result;
+  }
+  const wins = [];
+  for (let i = 0; i < cells.length; i++) {
+    if (cells[i]) continue;
+    cells[i] = side;
+    const won = winner(3 - side) === side;
+    cells[i] = 0;
+    if (won) wins.push(i);
+    const result = complete({ size: 5, moves: [...opening, i] });
+    const last = result.rows.at(-1);
+    assert.equal(last.source, 'exact');
+    assert.equal(last.best, parseCoord('B2', 5));
+    assert.equal(last.pv[0], last.best);
+    assert.equal(last.before, 98);
+    assert.equal(last.after, won ? 98 : -98);
+    assert.equal(last.grade, won ? 0 : 5);
+    assert.equal(last.lostWin, !won);
+    assert.equal(result.players[1].lostWins, Number(!won));
+    assert.equal(result.players[1].misses, 0);
+    if (!won) assert.equal(result.highlight, 17);
+  }
+  assert.deepEqual(wins, [parseCoord('B2', 5)]);
+});
+
+test('missing a direct win, losing a proved win and missing a block are independent events', () => {
+  const win = complete({ size: 5, moves: coords('B1 E1 B2 E2 B3 E3 A1 E4 A2 E5 A3 D1 C1 D2 C2 D3 B4 D4 C3') });
+  const delayed = win.rows.at(-1);
+  assert.equal(delayed.missedWin, true);
+  assert.equal(delayed.lostWin, false);
+  assert.equal(delayed.reason, 'exact');
+  assert.equal(win.players[1].misses, 1);
+  assert.equal(win.players[1].lostWins, 0);
+  assert.equal(win.phases[2][1].misses, 1);
+  const block = complete({ size: 5, moves: coords('A1 E1 A2 E2 A3 E3 B1 E4 C1 E5 B2 D1 C2 D2 B3 D3 A4 D4') });
+  assert.equal(block.rows.at(-1).missedBlock, true);
+  assert.equal(block.players[2].missedBlocks, 1);
+  assert.equal(block.players[2].lostWins, 0);
+  assert.equal(block.players[2].misses, 0);
+});
+
+test('the example keeps its concrete tactical labels when a missed win also loses the game', () => {
+  const { puzzle } = require('../src/match.js');
+  const result = complete(puzzle());
+  const last = result.rows.slice(-3);
+  assert.deepEqual(result.scores.slice(-3), [98, -98, 98]);
+  assert.deepEqual(last.map(row => row.flag), ['missedBlock', 'missedWin', 'missedWin']);
+  assert.deepEqual(last.map(row => row.reason), ['missedBlock', 'missedWin', 'missedWin']);
+  assert.deepEqual(last.map(row => row.lostWin), [false, true, true]);
+  assert.ok(last.every(row => row.best === 40 && result.keys.includes(row.step)));
+  assert.equal(result.highlight, 25);
+  for (const player of result.players.slice(1)) {
+    assert.equal(player.misses, 1);
+    assert.equal(player.lostWins, 1);
+  }
+  assert.equal(result.players[2].missedBlocks, 1);
+});
+
+test('completed searches compare only the same depth, including explicitly scored off-list moves', () => {
+  const best = { index: 12, score: 125, pv: [12, 0] };
+  const played = { index: 0, score: 85, pv: [0, 12] };
+  const analysis = { ...best, depth: 4, candidates: [best], played };
+  const data = { size: 5, moves: [0, 1] };
+  const rows = complete(data, [analysis]).rows;
+  assert.equal(rows[0].reason, 'deep');
+  assert.equal(rows[0].depth, 4);
+  assert.equal(rows[0].bestScore, 125);
+  assert.equal(rows[0].playedScore, 85);
+  assert.equal(rows[0].gap, 40);
+  assert.deepEqual(rows[0].pv, best.pv);
+  assert.deepEqual(rows[0].playedPv, played.pv);
+  assert.equal(rows[1].source, 'onePly');
+  const listed = complete({ ...data, analyses: [{ ...analysis, played: null, candidates: [best, played] }] });
+  assert.equal(listed.rows[0].grade, rows[0].grade);
+  assert.equal(listed.rows[0].source, 'deep');
+  for (const change of [{ played: null }, { played: { ...played, depth: 3 } }, { depth: 0 }]) {
+    const result = complete(data, [{ ...analysis, ...change }]).rows[0];
+    assert.equal(result.source, 'onePly');
+    assert.equal(result.playedScore, null);
+    assert.equal(result.bestScore, null);
+  }
+});
+
+test('key-move sorting compares deep and static losses on a common scale', () => {
+  const data = { size: 5, moves: [0, 24] };
+  const deep = { index: 12, depth: 3, score: 130, played: { index: 0, score: 0 } };
+  const mixed = complete(data, [deep]);
+  assert.deepEqual(mixed.rows.map(row => row.grade), [4, 4]);
+  assert.equal(mixed.rows[0].gap, 130);
+  assert.equal(mixed.rows[1].source, 'onePly');
+  assert.ok(mixed.rows[1].gap > 95 * Math.tanh(130 / 440));
+  assert.equal(mixed.highlight, 2);
+  assert.equal(complete(data, [{ ...deep, score: 450 }]).highlight, 1);
+});
+
+test('large heuristic values alone never create a proof or a cross-depth comparison', () => {
+  const data = { size: 5, moves: [0] };
+  const result = complete(data, [{ index: 12, score: 999997, depth: 3, pv: [12, 0, 1],
+    candidates: [{ index: 0, score: 1 }] }]);
+  const row = result.rows[0];
+  assert.equal(row.source, 'onePly');
+  assert.equal(row.proofType, null);
+  assert.equal(row.before, 0);
+  assert.equal(row.bestScore, null);
+  assert.equal(row.lostWin, false);
+});
+
+test('proof-only outcomes outrank search scores without inventing exact distances', () => {
+  const data = { size: 5, moves: [0] };
+  const before = { index: 12, proven: 1, proofType: 'virtual', pv: [12], score: 20 };
+  const after = { index: 6, proven: 2, proofType: 'dfpn', pv: [6], score: -3 };
+  const loss = complete(data, [before, after]).rows[0];
+  assert.equal(loss.source, 'proof');
+  assert.equal(loss.reason, 'lostWin');
+  assert.equal(loss.grade, 5);
+  assert.equal(loss.best, 12);
+  assert.equal(loss.before, 98);
+  assert.equal(loss.after, -98);
+  assert.equal(complete(data, [null, after]).rows[0].reason, 'unverified');
+  assert.equal(complete(data, [null, after]).rows[0].grade, null);
+  assert.equal(complete(data, [{ ...before, index: 0, pv: [0] }]).rows[0].reason, 'proven');
 });
 
 test('local execution completes once and a cancelled job calls no callbacks', async () => {

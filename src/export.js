@@ -1,0 +1,268 @@
+// Standalone, script-free HTML. Only presentation fields are read from a
+// report. Neither storage keys nor the report object are embedded in the file.
+(() => {
+  'use strict';
+  const colors = ['#138b76', '#77aa46', '#4899c8', '#dea52a', '#e27b33', '#df4859'];
+  const dash = '–';
+  const count = n => Number.isSafeInteger(n) && n >= 0 ? n : 0;
+  const number = n => Number.isFinite(n) ? String(n) : dash;
+  const accuracy = stats => count(stats.n) && Number.isFinite(stats.points) ?
+    (stats.points / stats.n).toFixed(1) : dash;
+  const side = n => n === 1 ? 'red' : 'blue';
+  const escape = value => value.replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+  function duration(ms) {
+    if (!Number.isFinite(ms) || ms <= 0) return dash;
+    if (ms < 1000) return Math.round(ms) + ' ms';
+    if (ms < 60000) return (ms / 1000).toFixed(1) + ' s';
+    return Math.floor(ms / 60000) + ':' + String(Math.floor(ms / 1000) % 60).padStart(2, '0');
+  }
+
+  const css = `
+*{box-sizing:border-box}
+:root{--ink:#17212f;--muted:#58677b;--rule:#dfe5eb;--red:#cf432e;--blue:#285ecc;--gold:#ab6504}
+body{margin:0;color:var(--ink);background:#eff2f5;font:14px/1.55 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1070px;margin:32px auto;background:#fff;padding:42px 5%;box-shadow:0 6px 36px #17212f0c}
+h1,h2,p,figure,dl,dd{margin:0}
+h1{font-size:clamp(25px,3vw,34px);line-height:1.26;letter-spacing:-.03em}
+h2{font-size:18px;line-height:1.3}
+p,small,dt,footer{font-size:12px;color:var(--muted)}
+a{color:inherit;text-underline-offset:3px}
+header,.head,.brand,.rating,.legend,.metrics{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.head,.rating,.metrics{justify-content:space-between}
+header{padding-bottom:18px;border-bottom:1px solid var(--ink);align-items:end}
+.brand{font-size:18px;letter-spacing:-.04em;margin-bottom:16px;gap:7px}
+header p{text-align:right}
+.red{--side:var(--red)}.blue{--side:var(--blue)}
+.player,.played{color:var(--side);font-weight:700}
+.summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:26px;margin-top:24px}
+article{border-top:3px solid var(--side);padding:10px 0}
+.rating{gap:4px}.rating strong{font-size:35px;line-height:1;font-weight:650;letter-spacing:-.04em;margin-right:6px}
+.player{font-size:16px}.strip{display:flex;gap:2px;height:7px;background:#edf0f3;border-radius:4px;overflow:hidden;margin:13px 0}
+.metrics{gap:5px}dd{font-weight:650;font-size:15px}
+.legend{gap:8px 18px;font-size:12px}
+.legend i,.mark{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}
+.head{margin:25px 0 10px}
+figure svg{width:100%;display:block}
+.clock{display:flex;align-items:end;gap:1px;height:45px;border-bottom:1px solid var(--rule);margin:7px 0 6px}
+.clock i{flex:1;background:var(--side);opacity:.83;max-width:28px}
+.key{border-left:3px solid #df9b32;background:#fff8e9;padding:12px 16px;margin:18px 0 6px}
+.key strong,.star{color:var(--gold)}.key a{margin-left:10px}
+.details{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:13px;min-width:685px}
+th,td{text-align:left;padding:9px 7px;vertical-align:top}
+th{font-size:12px;color:var(--muted);background:#f2f5f8;white-space:nowrap}
+tbody{border-bottom:1px solid var(--rule)}
+td:not(:last-child){white-space:nowrap}td:last-child{width:43%}
+td small{display:block;overflow-wrap:anywhere}
+.flagged{box-shadow:inset 3px 0 #e5a436}tbody:target{background:#fffae9}
+.memo{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;background:#f5f7fb;padding:8px 12px}
+footer{padding-top:15px}
+@media screen and (max-width:720px){
+  main{margin:0;padding:24px 16px}.summary{grid-template-columns:1fr;gap:8px}header p{text-align:left}
+}
+@page{size:A4;margin:13mm}
+@media print{
+  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  body{background:white}main{margin:0;padding:0;box-shadow:none}
+  .details{overflow:visible}table{min-width:0;font-size:9pt}thead{display:table-header-group}
+  th,td{padding:5px 4px}small,td small,th,dt,p,footer,.legend{font-size:8pt}
+  .head,thead{break-after:avoid}tbody,.summary,figure,.key,footer{break-inside:avoid}
+  .head{margin-top:16px}.summary{margin-top:16px}.rating strong{font-size:25px}
+  a{text-decoration:none}
+}`;
+
+  function chart(scores, keys, title) {
+    const n = scores.length - 1;
+    const x = i => +(42 + 850 * i / Math.max(1, n)).toFixed(2);
+    const y = i => +(80 - Math.min(100, Math.max(-100, scores[i])) * .68).toFixed(2);
+    const line = scores.map((_, i) => x(i) + ',' + y(i)).join(' ');
+    const ticks = new Set([0, Math.round(n / 4), Math.round(n / 2), Math.round(3 * n / 4), n]);
+    return `<svg viewBox="0 0 914 180" role="img" aria-label="${title}">
+      <defs><linearGradient id="split" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="12" y2="148">
+        <stop offset=".5" stop-color="#df4c37"/><stop offset=".5" stop-color="#346ad4"/>
+      </linearGradient></defs>
+      <rect x="42" y="12" width="850" height="136" fill="#f7f9fb"/>
+      <path d="M42 46H892 M42 114H892" stroke="#d8dfe8" stroke-dasharray="4 5"/>
+      <path d="M42 80H892" stroke="#99a7b9"/>
+      <polygon points="42,80 ${line} ${x(n)},80" fill="url(#split)" opacity=".16"/>
+      <polyline points="${line}" fill="none" stroke="url(#split)" stroke-width="2.6" stroke-linejoin="round"/>
+      ${[...keys].map(i => `<circle cx="${x(i)}" cy="${y(i)}" r="4" fill="#e49a22" stroke="white"/>`).join('')}
+      <g fill="#526178" font-size="13" text-anchor="end">
+        <text x="35" y="17" fill="#cf432e">+100</text><text x="35" y="85">0</text>
+        <text x="35" y="151" fill="#285ecc">−100</text>
+      </g>
+      <g fill="#526178" font-size="13" text-anchor="middle">
+        ${[...ticks].map(i => `<text x="${x(i)}" y="170">${i}</text>`).join('')}
+      </g></svg>`;
+  }
+
+  function html({ report, size, pieRule, lang, note, includeNotes, deep }) {
+    if (!Number.isInteger(size) || size < 1 || size > 26) throw new RangeError('Invalid board size');
+    const { rows, players, phases, scores, highlight, swap } = report;
+    const en = lang === 'en';
+    const t = (zh, english) => en ? english : zh;
+    const title = t('整局报告', 'Game report');
+    const grades = t(['最佳', '优秀', '好棋', '缓手', '失误', '败着'],
+      ['Best', 'Excellent', 'Good', 'Inaccuracy', 'Mistake', 'Blunder']);
+    const sources = {
+      onePly: t('一步快评', 'One-ply'), deep: t('同深度搜索', 'Same-depth search'),
+      exact: t('残局精解', 'Exact'), tactical: t('即时攻防', 'Tactics'),
+      proof: t('胜负证明', 'Proof'), unrated: t('未评级', 'Ungraded')
+    };
+    const proofs = {
+      tactic: t('战术证明', 'Tactical proof'), virtual: t('虚连接证明', 'Virtual connection'),
+      dfpn: t('证明数搜索', 'Proof-number search'), search: t('搜索证明', 'Search proof'),
+      exact: t('残局精解', 'Exact solution'), terminal: t('终局', 'Game over')
+    };
+    const reasons = {
+      onePly: t('比较全部合法落点的静态评分', 'Static scores for all legal moves'),
+      deep: t('比较同一深度下的推荐与实战评分', 'Recommended and played scores at the same depth'),
+      exact: t('比较已解出的胜负和终局距离', 'Solved outcome and distance to the end'),
+      proven: t('保留已证明的胜势', 'Retains a proven win'),
+      forced: t('直接连通两边获胜', 'Connects both edges immediately'),
+      block: t('封住对手唯一的直接胜点', 'Blocks the only immediate threat'),
+      missedWin: t('错过直接胜点', 'Misses an immediate win'),
+      missedBlock: t('漏防对手的直接胜点', 'Leaves an immediate win open'),
+      lostWin: t('从已证必胜变成必败', 'Turns a proven win into a loss'),
+      exchange: t('换边决策阶段不计分', 'Pie-rule decisions are excluded'),
+      unverified: t('双方结果尚不能可靠比较', 'Insufficient evidence to compare outcomes'),
+      alreadyLost: t('无法同时防住所有直接胜点', 'Cannot block all immediate wins')
+    };
+    const player = s => s === 1 ? t('红方', 'Red') : t('蓝方', 'Blue');
+    const coord = i => i === 'swap' ? t('换边', 'Swap') :
+      Number.isInteger(i) && i >= 0 && i < size * size ?
+        String.fromCharCode(65 + i % size) + (Math.floor(i / size) + 1) : dash;
+    const keys = new Set(report.keys.filter(i => Number.isInteger(i) && i >= 1 && i <= rows.length));
+    const key = keys.has(highlight) && rows[highlight - 1];
+    const peak = rows.reduce((ms, r) => Number.isFinite(r.ms) ? Math.max(ms, r.ms) : ms, 0);
+    const total = (s, i) => count(players[s].distribution[i]);
+    const dot = i => `<i class="mark" style="background:${colors[i]}"></i>`;
+    const heading = (name, hint) => `<div class="head"><h2>${name}</h2><p>${hint}</p></div>`;
+    const metric = (name, value) => `<div><dt>${name}</dt><dd>${value}</dd></div>`;
+
+    function summary(s) {
+      const stats = players[s];
+      const hit = count(stats.n) ? Math.round(count(stats.hits) * 100 / stats.n) + '%' : dash;
+      const strip = grades.map((g, i) => !total(s, i) ? '' :
+        `<i style="flex:${total(s, i)};background:${colors[i]}" title="${g} × ${total(s, i)}"></i>`).join('');
+      const splits = phases.map(p => accuracy(p[s])).join(' / ');
+      return `<article class="${side(s)}">
+        <div class="rating"><div><h2 class="player">${player(s)}</h2>
+          <small>${t('已评级', 'Rated')} ${count(stats.n)}</small></div>
+          <div><strong>${accuracy(stats)}</strong><small>${t('准确度', 'Accuracy')}</small></div></div>
+        <div class="strip">${strip}</div>
+        <dl class="metrics">
+          ${metric(t('最佳着率', 'Best moves'), hit)}
+          ${metric(t('错过胜点', 'Missed wins'), count(stats.misses))}
+          ${metric(t('用时', 'Time'), duration(stats.ms))}
+        </dl>
+        <p>${t('前 / 中 / 后段', 'Early / middle / late')}　${splits}</p>
+      </article>`;
+    }
+
+    function memo(step) {
+      if (includeNotes !== true || typeof note !== 'function') return '';
+      const entry = note(step);
+      const star = entry?.star === true ? `<b class="star" aria-label="${t('收藏', 'Starred')}">★</b> ` : '';
+      const text = typeof entry?.text === 'string' ? escape(entry.text) : '';
+      if (!star && !text) return '';
+      const label = step ? t('批注', 'Note') : t('开局批注', 'Starting position');
+      return `<tr><td class="memo" colspan="7">${star}<b>${label}</b>　${text}</td></tr>`;
+    }
+
+    function line(label, pv, start) {
+      return Array.isArray(pv) && pv.length > 1 && pv[0] === start ?
+        `<small>${label}　${pv.map(coord).join(' → ')}</small>` : '';
+    }
+
+    function move(row, i) {
+      const step = i + 1;
+      const g = row.grade;
+      const grade = Number.isInteger(g) && grades[g] ? dot(g) + grades[g] : sources.unrated;
+      const source = Object.hasOwn(sources, row.source) ? sources[row.source] : dash;
+      const proof = row.source === 'proof' && Object.hasOwn(proofs, row.proofType) ?
+        ' · ' + proofs[row.proofType] : '';
+      const why = Object.hasOwn(reasons, row.reason) ? reasons[row.reason] : dash;
+      const swing = row.flag === 'swing' ? ' · ' + t('评分突变', 'Score swing') : '';
+      const depth = row.source === 'deep' ? ' · ' + t('深度 ', 'Depth ') + count(row.depth) : '';
+      const pair = row.source === 'deep' ? ` (${number(row.bestScore)} / ${number(row.playedScore)})` : '';
+      const extra = row.move === row.best ? '' : line(t('实战变化', 'Played line'), row.playedPv, row.move);
+      return `<tbody id="move-${step}"${keys.has(step) ? ' class="flagged"' : ''}>
+        <tr><td>${step}</td><td class="played ${side(row.side)}">${player(row.side)} ${coord(row.move)}</td>
+          <td>${coord(row.best)}</td><td>${grade}</td><td>${number(row.gap)}</td><td>${duration(row.ms)}</td>
+          <td><b>${source}${depth}${proof}${swing}</b><small>${why}${pair}</small>
+            ${line(t('推荐变化', 'Recommended line'), row.pv, row.best)}${extra}</td></tr>
+        ${memo(step)}</tbody>`;
+    }
+
+    const rules = swap ? t('已换边', 'Sides swapped') :
+      pieRule ? t('启用换边', 'Pie rule on') : t('不换边', 'Pie rule off');
+    const legend = grades.map((g, i) => `<span>${dot(i)}${g} ${total(1, i) + total(2, i)}</span>`).join('');
+    const plot = Array.from({ length: rows.length + 1 }, (_, i) => Number.isFinite(scores[i]) ? scores[i] : 0);
+    const clock = peak ? rows.map((r, i) => {
+      const height = Number.isFinite(r.ms) && r.ms > 0 ? Math.max(2, r.ms / peak * 100) : 0;
+      return `<i class="${side(r.color)}" style="height:${+height.toFixed(2)}%" title="#${i + 1} · ${duration(r.ms)}"></i>`;
+    }).join('') : '';
+    const focus = key ? `<strong>${t('优先复盘', 'Review first')}</strong>
+      <a href="#move-${highlight}">#${highlight} · ${player(key.side)} ${coord(key.move)}${
+      coord(key.best) !== dash && key.best !== key.move ? ' → ' + coord(key.best) : ''}</a>` : '';
+    const links = [...keys].filter(i => i !== highlight).map(i => `<a href="#move-${i}">#${i}</a>`).join('');
+    const start = memo(0);
+    const headers = t(['#', '实战', '推荐', '评级', '分差', '用时', '来源与说明'],
+      ['#', 'Played', 'Best', 'Grade', 'Gap', 'Time', 'Basis and explanation']);
+    return `<!doctype html>
+<html lang="${t('zh-CN', 'en')}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>HexAxis · ${title}</title><style>${css}</style>
+</head>
+<body><main>
+  <header>
+    <div><b class="brand"><svg aria-hidden="true" width="31" height="22" viewBox="0 0 31 22">
+      <path d="M5 0H14L19 8L14 16H5L0 8Z" fill="#cf432e"/>
+      <path d="M17 6H26L31 14L26 22H17L12 14Z" fill="#285ecc"/></svg>HexAxis</b>
+      <h1>${title}</h1></div>
+    <p>${size} × ${size}　·　${rows.length} ${t('手', 'moves')}　·　${rules}<br>
+      ${deep ? t('深度复盘', 'Deep review') : t('快速复盘', 'Quick review')}</p>
+  </header>
+  <section class="summary">${summary(1)}${summary(2)}</section>
+  <div class="legend">${legend}</div>
+  ${swap ? `<p>${t('统计和用时按最终执色归属，实战栏按落子时的颜色显示。',
+    'Totals and times use final colors. Played moves show colors at the time.')}</p>` : ''}
+  <figure>
+    ${heading(t('局势走势', 'Evaluation'), t('正值红优　负值蓝优　金点为关键手',
+      'Positive favors Red · Negative favors Blue · Gold marks key moves'))}
+    ${chart(plot, keys, t('红方视角的局势评分', 'Evaluation from Red’s perspective'))}
+  </figure>
+  <figure>
+    ${heading(t('逐手用时', 'Time per move'), peak ?
+      t('最长 ', 'Longest ') + duration(peak) : t('无计时数据', 'No times recorded'))}
+    ${clock ? `<div class="clock">${clock}</div>` : ''}
+  </figure>
+  ${keys.size ? `<aside class="key">${focus}${links ?
+    `　${t('关键手', 'Key moves')}${links}` : ''}</aside>` : ''}
+  ${heading(t('逐手分析', 'Move analysis'), t('分差为推荐评分减实战评分',
+    'Gap = recommended score − played score'))}
+  <div class="details"><table>
+    <thead><tr>${headers.map(h => `<th scope="col">${h}</th>`).join('')}</tr></thead>
+    ${start ? `<tbody>${start}</tbody>` : ''}${rows.map(move).join('')}
+  </table></div>
+  <footer>
+    ${t('准确度按六档评级取平均值（100、95、85、65、35、0），不含未评级手。按落子数等分前、中、后三段。',
+      'Accuracy averages graded moves (100, 95, 85, 65, 35, 0), excluding ungraded moves. Phases divide stone placements into thirds.')}
+    ${t('一步快评与搜索分差使用不同尺度，不能直接比较。局势评分不代表胜率。横线表示无数据或不适用。',
+      'One-ply and search gaps use different scales. Evaluation is not a win probability. A dash means unavailable or inapplicable.')}
+    ${deep ? t('搜索分差按 95 × tanh(分差 / 440) 换算后评级。',
+      'Search gaps are graded on a scale of 95 × tanh(gap / 440).') : ''}
+  </footer>
+</main></body></html>`;
+  }
+
+  const api = Object.freeze({ html });
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else globalThis.HexExport = api;
+})();

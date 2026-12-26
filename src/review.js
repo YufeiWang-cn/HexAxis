@@ -44,33 +44,75 @@
     return { path: path.reverse(), missing: best < 0 ? null : cost[best], wins };
   }
 
+  // The engine solves eight empties. Compare the nine possible entrances to
+  // that range under ONE budget, so a proved loss cannot outrank a proved win.
+  function boundary(solve, point, size, budget) {
+    const { cells, side } = point;
+    const other = rules.other(side);
+    const until = performance.now() + budget;
+    const win = point.wins[0];
+    if (win !== undefined) return { solved: true, proven: side, index: win, pv: [win] };
+    let best, complete = true;
+    for (let i = 0; i < cells.length; i++) {
+      if (cells[i]) continue;
+      const timeMs = until - performance.now();
+      if (timeMs <= 0) { complete = false; break; }
+      const child = cells.slice();
+      child[i] = side;
+      const answer = solve(child, size, other, { level: 'hard', timeMs });
+      if (!answer?.solved) { complete = false; continue; }
+      const winner = answer.score > 0 ? other : side;
+      const pv = [i, ...answer.pv];
+      // Shortest forced win, otherwise longest defense.
+      if (!best || (winner === side
+        ? best.proven !== side || pv.length < best.pv.length
+        : best.proven !== side && pv.length > best.pv.length)) {
+        best = { index: i, pv, proven: winner };
+      }
+    }
+    if (!best || !complete && best.proven !== side) return null;
+    return { ...best, solved: complete, proofType: complete ? 'exact' : 'search' };
+  }
+
   // Cache only the common prefix. Seeking does no analysis, and a branch
   // invalidates everything after its first changed move.
   function timeline(evaluate = ai.evaluate, solveMs = 40) {
     let n, sequence = [], points = [];
     const solve = ai.createSearch(4096);
     function recordProof(i, result) {
-      if (!result?.solved) return;
       const point = points[i];
-      point.winner = result.score > 0 ? point.side : rules.other(point.side);
+      if (!point || !result || point.solved) return;
+      const winner = result.proven ?? (result.solved && result.score
+        ? result.score > 0 ? point.side : rules.other(point.side) : null);
+      if (winner !== 1 && winner !== 2) return;
+      if (point.winner && point.winner !== winner) return;
+      const exact = result.solved === true && result.pv?.length > 0;
+      if (point.proofType === 'tactic' && !exact) return;
+      point.winner = winner;
       // Reserve the endpoints for physical connections, and keep solved
       // positions outside the static evaluation range of -95 to +95.
       point.score = point.winner === 1 ? 98 : -98;
-      point.distance = result.pv.length;
+      point.pv = result.pv?.slice() || [];
+      point.solved = exact;
+      point.proofType = point.solved ? 'exact' : result.proofType || 'search';
+      if (point.solved) point.distance = point.pv.length;
       point.best = result.index;
       for (const k of [i, i + 1]) {
         const before = points[k - 1], after = points[k];
         if (!before || !after) continue;
         if (before.winner === before.side && after.winner === rules.other(before.side)) {
-          after.flag = 'lostWin';
+          after.lostWin = true;
+          // Keep the concrete tactical explanation on the chart.
+          if (!after.missedWin && !after.missedBlock) after.flag = 'lostWin';
         } else if (after.flag === 'swing') after.flag = null;
       }
     }
-    return function update(size, moves, cursor, analysis) {
+    return function update(size, moves, cursor, analysis, evidence) {
       if (size !== n) {
         n = size;
         sequence = [];
-        points = [{ score: 0, side: 1, cells: new Uint8Array(n * n), flag: null, empty: n * n }];
+        points = [{ score: 0, side: 1, cells: new Uint8Array(n * n), flag: null,
+          empty: n * n, wins: [], blocks: [] }];
       }
       let start = 0;
       while (start < moves.length && moves[start] === sequence[start]) start++;
@@ -78,19 +120,12 @@
       for (let k = start; k < moves.length; k++) {
         const prev = points[k], side = prev.side, move = moves[k];
         if (move === 'swap') {
-          points.push({ ...prev, flag: null });
+          points.push({ ...prev, flag: null, missedWin: false, missedBlock: false });
           continue;
         }
         let flag = null;
-        // Blue may need to defend as soon as red has n - 1 stones.
-        if (k >= 2 * n - 3) {
-          const ours = route(prev.cells, n, side).wins;
-          if (ours.length && !ours.includes(move)) flag = 'missedWin';
-          else if (!ours.length) {
-            const blocks = route(prev.cells, n, rules.other(side)).wins;
-            if (blocks.length === 1 && blocks[0] !== move) flag = 'missedBlock';
-          }
-        }
+        if (prev.wins.length && !prev.wins.includes(move)) flag = 'missedWin';
+        else if (!prev.wins.length && prev.blocks.length === 1 && prev.blocks[0] !== move) flag = 'missedBlock';
         const cells = prev.cells.slice();
         cells[move] = side;
         const score = evaluate(cells, n);
@@ -98,15 +133,36 @@
         // Mark only substantial changes of leader, never the final win itself.
         if (!flag && !prev.winner && score * prev.score < 0 && Math.abs(score - prev.score) >= 30 &&
             Math.abs(score) !== 100) flag = 'swing';
-        const next = { cells, score, flag, side: rules.other(side), empty: prev.empty - 1 };
+        const next = { cells, score, flag, side: rules.other(side), empty: prev.empty - 1, wins: [], blocks: [],
+          missedWin: flag === 'missedWin', missedBlock: flag === 'missedBlock' };
         points.push(next);
-        if (Math.abs(score) === 100) next.winner = side;
-        else if (next.empty <= 8) {
+        if (Math.abs(score) === 100) {
+          Object.assign(next, { winner: side, distance: 0, solved: true, proofType: 'terminal' });
+          continue;
+        }
+        // An immediate connection takes precedence over any opposing threats.
+        // A single threat can be blocked and is not by itself a proof.
+        if (n * n - next.empty >= 2 * n - 3) {
+          next.wins = route(cells, n, next.side).wins;
+          next.blocks = route(cells, n, side).wins;
+          if (next.wins.length) {
+            const index = next.wins[0];
+            recordProof(k + 1, { proven: next.side, proofType: 'tactic', index, pv: [index] });
+          } else if (next.blocks.length >= 2) {
+            recordProof(k + 1, { proven: side, proofType: 'tactic' });
+          }
+        }
+        if (next.empty === 9) {
+          recordProof(k + 1, boundary(solve, next, n, solveMs));
+        } else if (next.empty <= 8) {
           // Also check the played move when it fell outside the top five.
           recordProof(k + 1, solve(cells, n, next.side, { level: 'hard', timeMs: solveMs }));
         }
       }
-      if (analysis?.solved) recordProof(cursor, analysis);
+      evidence?.forEach((proof, i) => {
+        if (proof?.solved || proof?.proven) recordProof(i, proof);
+      });
+      if (analysis?.solved || analysis?.proven) recordProof(cursor, analysis);
       sequence = moves.slice();
       return points;
     };

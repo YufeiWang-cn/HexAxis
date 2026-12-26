@@ -7,7 +7,9 @@
     const { size, pieRule } = match.options;
     const records = new Map();
     if (currentId) {
-      for (const { id, parentId, branchAt, snapshot } of entries) {
+      const family = match.noteScope || entries.find(item => item.id === currentId)?.rootId;
+      for (const { id, rootId, parentId, branchAt, snapshot } of entries) {
+        if (family && rootId && rootId !== family) continue;
         if (snapshot.size !== size || snapshot.pieRule !== pieRule) continue;
         records.set(id, { id, moves: snapshot.moves.slice(), parentId, branchAt, current: false });
       }

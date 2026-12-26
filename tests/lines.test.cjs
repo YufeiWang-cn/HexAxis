@@ -62,3 +62,14 @@ test('temporary positions never join the library, even when the moves match', ()
   const evicted = build([], 'gone', match([]));
   assert.deepEqual(evicted.root, { step: 0, move: null, id: 'gone', current: true, children: [] });
 });
+
+test('matching prefixes cannot bridge conflicting family identities', () => {
+  const entries = [
+    { ...entry('parent', [0, 2]), rootId: 'parent' },
+    { ...entry('child', [0, 1], 'parent', 1), rootId: 'other' }
+  ];
+  assert.deepEqual(build(entries, 'parent', match([0, 2])).lines.map(line => line.id), ['parent']);
+  const child = build(entries, 'child', match([0, 1]));
+  assert.equal(child.lines.length, 1);
+  assert.equal(child.lines[0].parentId, null);
+});

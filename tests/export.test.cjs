@@ -1,0 +1,128 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { runInNewContext } = require('node:vm');
+const { html } = require('../src/export.js');
+
+// Synthetic report data exercises the file format without running the engine.
+function fixture() {
+  const red = { n: 1, points: 100, hits: 1, misses: 0, distribution: [1, 0, 0, 0, 0, 0], ms: 1690 };
+  const blue = { n: 1, points: 35, hits: 0, misses: 0, distribution: [0, 0, 0, 0, 1, 0], ms: 61900 };
+  const rows = [
+    { step: 1, move: 2, color: 2, side: 1, grade: null, reason: 'exchange', source: 'unrated', ms: 800 },
+    { step: 2, move: 'swap', color: 1, side: 2, grade: null, reason: 'exchange', source: 'unrated', ms: 1100 },
+    { step: 3, move: 5, color: 2, side: 2, grade: 4, reason: 'deep', source: 'deep', ms: 61100,
+      best: 12, depth: 4, gap: 190, bestScore: 120, playedScore: -70, pv: [12, 7, 0], playedPv: [5, 12, 1] },
+    { step: 4, move: 24, color: 1, side: 1, grade: 0, reason: 'onePly', source: 'onePly', ms: 590,
+      best: 24, gap: 0, pv: [24] }
+  ];
+  const empty = { n: 0, points: 0 };
+  return { rows, players: [null, red, blue], swap: true, scores: [0, 16, 16, 42, 44],
+    phases: [[null, empty, empty], [null, empty, blue], [null, red, empty]], keys: [3], highlight: 3 };
+}
+
+test('classic browser and CommonJS exports produce the same offline printable report', () => {
+  const sandbox = {};
+  runInNewContext(readFileSync(require.resolve('../src/export.js'), 'utf8'), sandbox);
+  const options = { report: fixture(), size: 5, pieRule: true, lang: 'zh-CN', deep: true };
+  const file = html(options);
+  assert.equal(sandbox.HexExport.html(options), file);
+  assert.match(file, /^<!doctype html>\s*<html lang="zh-CN">/);
+  assert.match(file, /<meta charset="utf-8">/);
+  assert.match(file, /default-src 'none'/);
+  assert.match(file, /@media print/);
+  assert.match(file, /<polyline points="/);
+  assert.match(file, /<circle /);
+  assert.match(file, /<div class="clock"><i class="blue"/);
+  assert.match(file, /class="played red">红方 C1/);
+  assert.match(file, /已换边/);
+  assert.match(file, /href="#move-3">#3 · 蓝方 A2 → C3/);
+  assert.match(file, /id="move-3" class="flagged"/);
+  assert.match(file, /同深度搜索 · 深度 4/);
+  assert.match(file, /120 \/ -70/);
+  assert.match(file, /推荐变化　C3 → C2 → A1/);
+  assert.match(file, /实战变化　A2 → C3 → B1/);
+  assert.match(file, /<td>190<\/td><td>1:01<\/td>/);
+  assert.match(file, /<td>0<\/td><td>590 ms<\/td>/);
+  assert.match(file, /一步快评/);
+  assert.match(file, /<strong>35\.0<\/strong>/);
+  assert.match(file, /失误 1/);
+  assert.doesNotMatch(file, /<script|<iframe|<link|<img|https?:|@import|\bsrc=|href="(?!#)|url\((?!#)/i);
+});
+
+test('notes and stars require explicit boolean opt-in, including at the starting position', () => {
+  const report = fixture();
+  report.private = 'private metadata';
+  report.rows[0].note = { text: 'private row text', star: true };
+  let calls = 0;
+  const note = () => { calls++; return { text: 'private memo', star: true }; };
+  for (const includeNotes of [undefined, null, false, 1, 'true', {}]) {
+    const file = html({ report, size: 5, note, includeNotes });
+    assert.doesNotMatch(file, /private|★|批注|收藏/);
+  }
+  assert.equal(calls, 0);
+});
+
+test('opt-in escapes free text, preserves line breaks and omits unrelated data', () => {
+  const steps = [];
+  const note = step => {
+    steps.push(step);
+    if (!step) return { text: 'Start & "plan"\n</td><script>alert(1)</script>', star: true };
+    if (step === 2) return { text: "it's here", id: 'secret-id' };
+    if (step === 4) return { star: true };
+  };
+  const file = html({ report: fixture(), size: 5, note, includeNotes: true, lang: 'en' });
+  assert.deepEqual(steps, [0, 1, 2, 3, 4]);
+  assert.equal(file.match(/★/g).length, 2);
+  assert.match(file, /Starting position/);
+  assert.match(file, /Start &amp; &quot;plan&quot;\n&lt;\/td&gt;&lt;script&gt;/);
+  assert.match(file, /it&#39;s here/);
+  assert.doesNotMatch(file, /<script|secret-id/i);
+  assert.match(file, /id="move-4"[\s\S]*★/);
+});
+
+test('only controlled labels and numeric display fields can reach the output', () => {
+  const report = fixture();
+  const bad = '"><img src=x onerror=alert(1)>';
+  report.keys.push(bad);
+  report.highlight = bad;
+  report.players[1].distribution[0] = bad;
+  report.scores[1] = bad;
+  Object.assign(report.rows[2], { move: bad, step: bad, best: bad, pv: [bad, bad],
+    depth: bad, gap: bad, grade: bad, reason: 'constructor', source: '__proto__', ms: bad });
+  const file = html({ report, size: 5, lang: bad });
+  assert.doesNotMatch(file, /<img|onerror|constructor|__proto__|NaN|undefined|\[object Object\]/);
+  assert.throws(() => html({ report, size: bad }), RangeError);
+});
+
+test('English report handles missing times, proof and tactical grades, and no key moves', () => {
+  const report = fixture();
+  report.keys = [];
+  report.highlight = 0;
+  report.swap = false;
+  report.rows.forEach(r => { r.ms = 0; });
+  report.players[1].ms = report.players[2].ms = 0;
+  Object.assign(report.rows[1], { move: 3, reason: 'unverified', source: 'unrated' });
+  Object.assign(report.rows[2], { reason: 'missedBlock', source: 'tactical', gap: null });
+  Object.assign(report.rows[3], { reason: 'proven', source: 'proof', gap: null, proofType: 'virtual' });
+  const file = html({ report, size: 5, lang: 'en', pieRule: true });
+  assert.match(file, /<html lang="en">/);
+  assert.match(file, /No times recorded/);
+  assert.match(file, /Pie rule on/);
+  assert.match(file, /Insufficient evidence/);
+  assert.match(file, /Tactics/);
+  assert.match(file, /Proof · Virtual connection/);
+  assert.doesNotMatch(file, /<aside|<circle|NaN|undefined|[\u4e00-\u9fa5]/);
+});
+
+test('a nonzero search gap is not printed as a tie, and exact grades stay distinct', () => {
+  const report = fixture();
+  Object.assign(report.rows[2], { bestScore: 0.001, playedScore: 0, gap: 0.001, flag: 'swing' });
+  Object.assign(report.rows[3], { source: 'exact', reason: 'exact', gap: null });
+  const file = html({ report, size: 5, deep: true });
+  assert.match(file, /<td>0\.001<\/td>/);
+  assert.match(file, /评分突变/);
+  assert.match(file, /残局精解/);
+  assert.match(file, /95 × tanh/);
+});

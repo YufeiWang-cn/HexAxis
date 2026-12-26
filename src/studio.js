@@ -73,12 +73,15 @@
       id('choices').querySelector('[aria-pressed=true]')?.focus({ preventScroll: true });
     };
 
-    function render(match, result, { failure, playback }) {
+    function render(match, result, { failure, playback, evidence }) {
       if (result !== lastInsight) selected = 0;
       lastInsight = result;
       const { state, moves, cursor } = match;
       const { size } = match.options;
-      const points = timeline(size, moves, cursor, result);
+      const points = timeline(size, moves, cursor, result, evidence);
+      if (match.options.pieRule) {
+        for (const point of points.slice(1, 3)) point.flag = null;
+      }
       const { score, winner } = points[cursor];
       max = moves.length;
       step = cursor;
@@ -137,6 +140,10 @@
         if (result.solved) {
           const winner = choice.score > 0 ? state.side : 3 - state.side;
           detail.textContent = t('exact') + ' · ' + name(choice.index) + ' · ' + t('win' + winner);
+        } else if (result.proven) {
+          detail.textContent = choice.index === result.index || result.proven !== state.side ?
+            name(choice.index) + ' · ' + t('proven' + result.proven) + ' · ' + t('proof_' + result.proofType) :
+            name(choice.index) + ' · ' + t('unverified');
         } else if (result.depth === 0) {
           detail.textContent = t(cursor ? 'staticOrder' : 'opening');
         } else if (result.stats?.scouts || result.stats?.hits) {
@@ -145,6 +152,11 @@
         } else if (Math.abs(choice.score) > 500000) {
           detail.textContent = t('tactical');
         }
+        const infoParts = [detail.textContent];
+        if (result.budgetMs != null) infoParts.push(t('budget') + ' ' + result.budgetMs + ' ms');
+        if (result.attemptLimited) infoParts.push(t('limited') + ' ' + result.attemptBudget + ' ms');
+        if (result.retained) infoParts.push(t('retained'));
+        detail.textContent = infoParts.filter(Boolean).join(' · ');
       }
       for (const button of id('layers').children) {
         button.setAttribute('aria-pressed', String(layer === button.dataset.layer));

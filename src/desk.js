@@ -42,14 +42,45 @@
   }
 
   function create({ session, library, openDialog, insight, requestAnalysis, navigate, tryMove }) {
-    const dialog = id('deskDialog'), notes = new HexNotes.Notes();
+    const dialog = id('deskDialog'), notes = session.notes;
     const name = i => i === 'swap' ? t('swap') : HexRules.coord(i, session.match.options.size);
     const note = step => notes.get(session.match, step);
     let cancelReport, cachedKey, cached, page, lastInsight, searchFailed;
+    let scan, progress, source, quick, comparing;
+    const identity = match => JSON.stringify([match.options.size, match.options.pieRule, match.moves, match.times]);
+    // Keep verified outcomes separate from heuristic scores. A fast report
+    // must not contradict a proof the player has already seen on the board.
+    const proofs = new Map();
+    const prefix = (match, step) => [match.options.size, +match.options.pieRule,
+      ...match.moves.slice(0, step)].join('.');
+    function remember(result) {
+      if (!result?.proven && !result?.solved) return;
+      const { match } = session;
+      const key = prefix(match, match.cursor), previous = proofs.get(key);
+      if (previous?.solved || previous?.proven === result.proven && !result.solved) return;
+      proofs.set(key, result);
+      if (proofs.size > 170) proofs.delete(proofs.keys().next().value);
+      if (cachedKey !== identity(match)) return;
+      const reviewed = lookup(match);
+      if (reviewed?.solved || reviewed?.proven === result.proven && !result.solved) return;
+      // The board worker can finish after a quick report has been opened.
+      // Refresh that snapshot, leaving an active batch to publish its own.
+      if (progress?.status === 'running') return;
+      cached = null;
+      if (dialog.open && page === 'report' && !document.hidden) {
+        cancelReport?.();
+        report();
+      }
+    }
+
+    function evidence(match) {
+      return progress?.status === 'complete' && identity(match) === cachedKey ? progress.results : null;
+    }
 
     function stop() {
       cancelReport?.();
       cancelReport = null;
+      scan?.pause();
     }
     function go(line, step) {
       stop();
@@ -62,19 +93,88 @@
     }
     const toggle = step => save(step, { star: !note(step).star });
 
+    function lookup(match) {
+      return evidence(match)?.[match.cursor];
+    }
+
+    function scanUI() {
+      const { status, count, total, results } = progress;
+      const active = status === 'running', partial = status === 'paused' || status === 'failed';
+      const label = { idle: 'batchReady', running: 'batchRun', paused: 'batchPaused',
+        failed: 'batchFailed', complete: 'batchDone' }[status];
+      id('scanStatus').textContent = t(label) + (status === 'idle' ? '' : ' · ' + count + '/' + total) +
+        (results.some(r => r?.limited) ? ' · ' + t('limited') + ' 650 ms' : '');
+      id('scanProgress').hidden = !active && !partial;
+      id('scanProgress').max = total || 1;
+      id('scanProgress').value = count;
+      id('scanLimit').disabled = active || partial;
+      id('runScan').disabled = !total || !cached;
+      id('runScan').textContent = t(active ? 'pauseScan' : partial ? 'resumeScan' :
+        status === 'complete' ? 'repeatScan' : 'batch');
+      id('resetScan').hidden = !active && !partial;
+      id('exportReport').disabled = active || partial || !cached;
+    }
+
+    function resetScan() {
+      scan?.dispose();
+      scan = HexDeep.create(source, quick.keys, next => {
+        progress = next;
+        if (next.status === 'complete') {
+          cached = null;
+          if (dialog.open && page === 'report') report();
+        }
+        scanUI();
+      });
+      progress = scan.snapshot();
+      cached = quick;
+    }
+    id('runScan').onclick = () => {
+      if (progress.status === 'running') return scan.pause();
+      if (progress.status === 'complete') {
+        resetScan();
+        report();
+      }
+      scan.start(Number(id('scanLimit').value));
+    };
+    id('resetScan').onclick = () => { resetScan(); report(); };
+    id('exportReport').onclick = () => {
+      if (!cached || cachedKey !== identity(session.match)) return;
+      const { size, pieRule } = source;
+      const html = HexExport.html({ report: cached, size, pieRule, lang: document.documentElement.lang,
+        note, includeNotes: id('includeNotes').checked, deep: progress.status === 'complete' });
+      const link = document.createElement('a');
+      link.download = 'HexAxis-review-' + size + 'x' + size + '-' + cached.rows.length + '.html';
+      link.href = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 2000);
+    };
     function report() {
       const { options: { size, pieRule }, moves, times } = session.match;
-      const data = { size, pieRule, moves: moves.slice(), times: times.slice() };
-      const key = JSON.stringify(data);
+      const key = identity(session.match);
+      if (key !== cachedKey) {
+        scan?.dispose();
+        cachedKey = key;
+        cached = quick = scan = progress = null;
+        source = { size, pieRule, moves: moves.slice(), times: times.slice() };
+      }
       const view = id('reportView');
       function display(result) {
-        if (!dialog.open || page !== 'report') return;
+        if (!dialog.open || page !== 'report' || cachedKey !== key) return;
         cancelReport = null;
-        cachedKey = key;
+        if (!quick) { quick = result; resetScan(); }
+        else if (progress.status === 'idle') quick = result;
         cached = result;
-        HexDashboard.show(result, { name, jump: step => go(null, step), note, toggle });
+        id('scanBar').hidden = false;
+        scanUI();
+        HexDashboard.show(result, { name, jump: step => go(null, step), note, toggle,
+          deep: progress.status === 'complete' });
       }
-      if (key === cachedKey) return display(cached);
+      if (cached) return display(cached);
+      id('scanBar').hidden = true;
+      const deepResults = evidence(session.match);
+      const analyses = Array.from({ length: moves.length + 1 }, (_, step) =>
+        HexEngine.prefer(proofs.get(prefix(session.match, step)), deepResults?.[step]));
+      const data = { ...source, analyses };
       view.innerHTML = '<div class="processing" role="status">' + t('searching') +
         '<progress max="' + moves.length + '" value="0"></progress></div>';
       const bar = view.querySelector('progress');
@@ -95,7 +195,7 @@
         '</small></div><div id="trials"></div><p id="trialInfo" role="status"></p></section>' +
         '<section><div class="heading"><h3><label for="annotation">' + t('annotation') + ' · #' +
         step + '</label></h3><button id="pin"></button></div><textarea id="annotation"></textarea>' +
-        '<p>' + t('noteHelp') + '</p><div id="markedSteps"></div></section></div>';
+        '<p>' + t('familyNote') + '</p><div id="oldNote" hidden></div><div id="markedSteps"></div></section></div>';
       diagram(family, step, name, go);
       for (const line of family.lines) {
         const button = document.createElement('button');
@@ -111,6 +211,20 @@
       const pin = id('pin'), field = id('annotation');
       function marks() {
         const active = note(step).star;
+        const legacy = notes.legacy(match, step);
+        const old = id('oldNote');
+        old.hidden = !legacy || active || !!field.value.trim();
+        if (!old.hidden) {
+          const button = document.createElement('button');
+          button.textContent = t('copyLegacy');
+          button.onclick = () => {
+            if (note(step).text || note(step).star) return;
+            save(step, legacy);
+            field.value = legacy.text;
+            marks();
+          };
+          old.replaceChildren(t('knownLegacy') + ' · ' + (legacy.star ? '★ ' : '') + legacy.text, button);
+        }
         pin.setAttribute('aria-pressed', String(active));
         pin.textContent = (active ? '★ ' : '☆ ') + t('star');
         const list = id('markedSteps');
@@ -152,19 +266,35 @@
       });
     }
 
+    function compare() {
+      comparing = insight();
+      const view = id('compareView');
+      if (!comparing) {
+        view.textContent = t(searchFailed ? 'waitLine' : 'searching');
+        if (!searchFailed) requestAnalysis();
+        return;
+      }
+      HexCompare.show(view, session.match, comparing, name, moves => { dialog.close(); tryMove(moves); });
+    }
     function open(which) {
       stop();
-      if (!dialog.open) openDialog('deskDialog');
       page = which;
+      if (!dialog.open) {
+        id('includeNotes').checked = false;
+        id('includeNotes').parentElement.title = t('noteHelp');
+        openDialog('deskDialog');
+      }
       const { moves, options } = session.match;
       id('deskMeta').textContent = options.size + '×' + options.size + ' · ' + t('moves') + ' ' + moves.length;
       id('noteStatus').textContent = notes.available ? '' : t('unsaved');
-      for (const key of ['tree', 'report']) {
+      id('scanBar').hidden = true;
+      for (const key of ['tree', 'report', 'compare']) {
         id(key + 'View').hidden = page !== key;
         id(key + 'Tab').setAttribute('aria-pressed', String(page === key));
       }
       dialog.scrollTop = 0;
       if (page === 'report') report();
+      else if (page === 'compare') compare();
       else tree();
     }
     function dismiss() {
@@ -176,19 +306,22 @@
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) stop();
       else if (dialog.open && page === 'report' && id('reportView').querySelector('progress')) report();
-      else if (dialog.open && page === 'tree') requestAnalysis();
+      else if (dialog.open && page !== 'report') requestAnalysis();
     });
-    for (const key of ['tree', 'report']) {
+    for (const key of ['tree', 'report', 'compare']) {
       id(key + 'Tab').onclick = id(key + 'Open').onclick = () => open(key);
     }
     function update({ pending, playback, failure, deepScan }) {
       searchFailed = !!failure;
+      remember(insight());
       if (dialog.open && page === 'tree' && id('trials') && (lastInsight !== insight() || searchFailed)) trials();
+      if (dialog.open && page === 'compare' && (comparing !== insight() || searchFailed)) compare();
+      id('compareTab').disabled = id('compareOpen').disabled = !!session.match.state.winner;
       id('reportTab').disabled = id('reportOpen').disabled = !session.match.moves.length;
       id('recheck').disabled = !!(pending || playback || session.match.state.winner || insight()?.deep || insight()?.solved);
       id('recheck').textContent = t(pending && deepScan ? 'scanning' : insight()?.deep ? 'scanned' : 'deeper');
     }
-    return { update, dismiss };
+    return { update, dismiss, lookup, evidence };
   }
 
   globalThis.HexDesk = { create };

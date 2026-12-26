@@ -2,6 +2,7 @@
 ((root, factory) => {
   if (typeof module === 'object') module.exports = factory(require('./rules.js'));
   else root.HexResistance = factory(root.HexRules);
+  root.HexOffline?.register('resistance', factory);
 })(globalThis, rules => {
   'use strict';
 

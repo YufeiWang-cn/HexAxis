@@ -1,5 +1,5 @@
-// The same one-ply test for every legal move, independent of clock speed,
-// search ordering and the length of the live engine's shortlist.
+// Prefer proved outcomes and forced moves. Compare a completed search only
+// against its own candidates; otherwise score all legal moves in one ply.
 ((root, factory) => {
   if (typeof module === 'object') module.exports = factory(require('./ai.js'), require('./review.js'));
   else root.HexReport = factory(root.HexAI, root.HexReview);
@@ -7,26 +7,53 @@
   'use strict';
   const grades = ['top', 'excellent', 'sound', 'slow', 'error', 'blunder'];
   const values = [100, 95, 85, 65, 35, 0];
-  const emptyStats = () => ({ n: 0, points: 0, hits: 0, misses: 0, mistakes: 0,
+  const emptyStats = () => ({ n: 0, points: 0, hits: 0, misses: 0, lostWins: 0, missedBlocks: 0, mistakes: 0,
     distribution: Array(6).fill(0), ms: 0, timed: 0 });
+  const rank = gap => gap === 0 ? 0 : gap <= 3 ? 1 : gap <= 10 ? 2 : gap <= 24 ? 3 : 4;
+  const searchGap = gap => 95 * Math.tanh(gap / 440);
 
-  function grade(points, size, moves, k, pieRule) {
+  function sourceOf(rating, before, after) {
+    const { grade, reason } = rating;
+    if (grade === null) return 'unrated';
+    if (reason === 'onePly' || reason === 'deep' || reason === 'exact') return reason;
+    if (reason === 'lostWin') return before.solved && after.solved ? 'exact' : 'proof';
+    return reason === 'proven' ? 'proof' : 'tactical';
+  }
+
+  function compare(analysis, cells, move) {
+    if (!analysis || !Number.isInteger(analysis.depth) || analysis.depth < 1) return null;
+    const { depth, index, played } = analysis;
+    const valid = choice => choice && Number.isInteger(choice.index) && cells[choice.index] === 0 &&
+      Number.isFinite(choice.score) && (choice.depth === undefined || choice.depth === depth);
+    const candidates = Array.isArray(analysis.candidates) ? analysis.candidates.filter(valid) : [];
+    const best = candidates.find(c => c.index === index) || (valid(analysis) ? analysis : null);
+    const actual = valid(played) && played.index === move ? played :
+      candidates.find(c => c.index === move) || (best?.index === move ? best : null);
+    // Mate and selective-search bounds do not share the static evaluation scale.
+    const comparable = best && actual && !analysis.solved && !analysis.proven &&
+      Math.max(Math.abs(best.score), Math.abs(actual.score)) < 250000 && best.score >= actual.score;
+    return { candidates, depth, best, actual, comparable };
+  }
+
+  function grade(points, size, moves, k, pieRule, comparison) {
     const before = points[k], after = points[k + 1], move = moves[k];
     if (move === 'swap' || pieRule && (k === 0 || k === 1)) return { grade: null, reason: 'exchange' };
     const { side, cells } = before;
     const tag = (grade, best, reason, gap = null) => ({ grade, best, reason, gap });
-    if (before.winner && after.winner) {
-      const best = before.best;
-      if (before.winner !== after.winner) return tag(5, best, 'lostWin');
-      const delay = Math.abs(before.distance - 1 - (after.distance || 0));
-      return tag(delay === 0 ? 0 : 1, delay ? best : move, 'exact');
+    const unknown = () => tag(null, before.best, 'unverified');
+    const both = before.winner && after.winner;
+    const change = () => before.winner === side ? tag(5, before.best, 'lostWin') : unknown();
+    if (both && Number.isInteger(before.distance) && Number.isInteger(after.distance)) {
+      if (before.winner !== after.winner) return change();
+      const delay = before.distance - 1 !== after.distance;
+      return tag(delay ? 1 : 0, delay ? before.best : move, 'exact');
     }
 
-    const ours = review.route(cells, size, side).wins;
-    const blocks = review.route(cells, size, 3 - side).wins;
+    const ours = before.wins || review.route(cells, size, side).wins;
+    const blocks = before.blocks || review.route(cells, size, 3 - side).wins;
     if (ours.length) {
       if (ours.includes(move)) return tag(0, move, 'forced');
-      const loses = blocks.some(i => i !== move);
+      const loses = after.winner === 3 - side || blocks.some(i => i !== move);
       return tag(loses ? 5 : 4, ours[0], 'missedWin');
     }
     if (blocks.length === 1) {
@@ -35,6 +62,19 @@
     }
     // Multiple immediate opposing wins cannot be defended in one move.
     if (blocks.length > 1) return { grade: null, reason: 'alreadyLost' };
+    if (both && before.winner !== after.winner) return change();
+    if (after.winner === side || before.winner === side && before.best === move) {
+      return tag(0, move, 'proven');
+    }
+    if (after.winner || before.winner) return unknown();
+
+    if (comparison?.comparable) {
+      const { best, actual } = comparison;
+      const gap = best.score - actual.score;
+      // Map a search-value difference to the same 95-point scale as staticScore.
+      // Preserve the raw difference for display, including nonzero near ties.
+      return tag(rank(searchGap(gap)), gap ? best.index : move, 'deep', gap);
+    }
 
     const scores = ai.scoreMoves(cells, size, side);
     let best = move;
@@ -42,14 +82,16 @@
       if (!cells[i] && scores[i] > scores[best]) best = i;
     }
     const gap = scores[best] - scores[move];
-    const rank = gap === 0 ? 0 : gap <= 3 ? 1 : gap <= 10 ? 2 : gap <= 24 ? 3 : 4;
-    return tag(rank, best, 'onePly', gap);
+    return tag(rank(gap), best, 'onePly', gap);
   }
 
-  function build({ size, moves, times = [], pieRule = false }) {
+  // analyses[k] describes the position BEFORE moves[k]. Passing it inside
+  // data also works for the worker and the cancellable local runner.
+  function build(data, analyses = data.analyses || []) {
+    const { size, moves, times = [], pieRule = false } = data;
     const timeline = review.timeline(ai.evaluate, 500);
     const prefix = [];
-    let points = timeline(size, prefix);
+    let points = timeline(size, prefix, 0, analyses[0]);
     const swap = moves[1] === 'swap';
     const rows = [], players = [null, emptyStats(), emptyStats()];
     const phases = Array.from({ length: 3 }, () => [null, emptyStats(), emptyStats()]);
@@ -58,24 +100,44 @@
 
     function accumulate(stats, row) {
       if (row.ms > 0) { stats.timed++; stats.ms += row.ms; }
+      if (row.missedWin) stats.misses++;
+      if (row.lostWin) stats.lostWins++;
+      if (row.missedBlock) stats.missedBlocks++;
       if (row.grade === null) return;
       stats.n++;
       stats.points += values[row.grade];
       stats.distribution[row.grade]++;
       if (row.grade === 0) stats.hits++;
       if (row.grade >= 4) stats.mistakes++;
-      if (row.reason === 'missedWin' || row.reason === 'lostWin') stats.misses++;
     }
     function advance() {
       const k = rows.length;
       if (k === moves.length) return false;
       prefix.push(moves[k]);
-      points = timeline(size, prefix);
+      points = timeline(size, prefix, k + 1, analyses[k + 1]);
+      const before = points[k], after = points[k + 1], move = moves[k];
       const seat = 1 + k % 2, color = swap ? 3 - seat : seat;
-      const phase = Math.min(2, Math.floor(stones * 3 / Math.max(1, total)));
-      const row = { step: k + 1, color, side: points[k].side, move: moves[k],
-        phase, ms: times[k] || 0, flag: points[k + 1].flag,
-        ...grade(points, size, moves, k, pieRule) };
+      const phase = move === 'swap' ? 0 : Math.min(2, Math.floor(stones * 3 / Math.max(1, total)));
+      const search = compare(analyses[k], before.cells, move);
+      const rating = grade(points, size, moves, k, pieRule, search);
+      const { best, reason } = rating;
+      const source = sourceOf(rating, before, after);
+      const candidates = search?.candidates || [];
+      const choice = candidates.find(c => c.index === best) ||
+        (search?.actual?.index === best ? search?.actual : null);
+      let pv = best === undefined ? [] : [best];
+      if (before.best === best && before.pv?.length) pv = before.pv;
+      else if (choice?.pv?.[0] === best && choice?.pv) pv = choice.pv;
+      else if (search?.best?.index === best && search?.best?.pv) pv = search.best.pv;
+      const row = { step: k + 1, color, side: before.side, move, phase, ms: times[k] || 0,
+        ...rating, source, before: before.score, after: after.score, pv: pv.slice(),
+        flag: reason === 'exchange' ? null : after.flag,
+        missedWin: !!after.missedWin, missedBlock: !!after.missedBlock,
+        lostWin: !!after.lostWin || reason === 'lostWin', depth: search?.depth || 0, candidates,
+        proofType: before.proofType || after.proofType || null,
+        playedPv: search?.actual?.pv?.slice() || [],
+        bestScore: source === 'deep' ? search.best.score : null,
+        playedScore: source === 'deep' ? search.actual.score : null };
       if (row.move !== 'swap') stones++;
       rows.push(row);
       accumulate(players[color], row);
@@ -85,9 +147,10 @@
     function result() {
       if (rows.length !== moves.length) throw Error('Incomplete report');
       const keys = rows.filter(r => r.grade >= 4 || r.flag);
-      const tactical = row => Number(['missedWin', 'missedBlock', 'lostWin'].includes(row.reason));
+      const tactical = row => Number(row.missedWin || row.missedBlock || row.lostWin);
+      const impact = row => row.source === 'deep' ? searchGap(row.gap) : row.gap || 0;
       const byImpact = keys.slice().sort((a, b) =>
-        b.grade - a.grade || tactical(b) - tactical(a) || (b.gap || 0) - (a.gap || 0));
+        b.grade - a.grade || tactical(b) - tactical(a) || impact(b) - impact(a));
       return { players, phases, rows, swap, scores: points.map(p => p.score),
         keys: keys.map(r => r.step), highlight: byImpact[0]?.step || 0 };
     }

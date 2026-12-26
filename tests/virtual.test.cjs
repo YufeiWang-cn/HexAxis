@@ -3,7 +3,16 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { winningPath } = require('../src/rules.js');
-const { analyze } = require('../src/virtual.js');
+const { analyze, mustPlay } = require('../src/virtual.js');
+
+test('only the intersection of every carrier can defend all proved threats', () => {
+  assert.equal(mustPlay([], 25), null);
+  const threats = [{ carrier: [4, 6, 8] }, { carrier: [8, 9, 10] }];
+  const mask = mustPlay(threats, 25);
+  assert.deepEqual([...mask.keys()].filter(i => mask[i]), [8]);
+  threats.push({ carrier: [6, 9] });
+  assert.ok(!mustPlay(threats, 25).some(Boolean));
+});
 
 // A chain of independent pairs between real anchors, including the edges.
 function chain(size, side) {

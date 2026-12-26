@@ -13,10 +13,16 @@
     return true;
   }
 
-  function validAnalysis({ index, score, candidates, pv }, cells) {
+  const proofs = new Set(['exact', 'tactic', 'search', 'virtual', 'dfpn']);
+  function validAnalysis({ index, score, candidates, pv, played, proven, proofType, solved }, cells, side, requested) {
     if (!Array.isArray(candidates) || candidates.length > 5 ||
         candidates[0]?.index !== index || candidates[0].score !== score ||
         !validLine(pv, index, cells)) return false;
+    if (played !== undefined && (!played || !Number.isInteger(requested) || played.index !== requested ||
+        !Number.isFinite(played.score) || !validLine(played.pv, requested, cells))) return false;
+    if (proven !== undefined && (!proofs.has(proofType) || !score ||
+        proven !== (score > 0 ? side : 3 - side))) return false;
+    if (solved && (proofType !== 'exact' || !proven)) return false;
 
     // Alternative lines may share moves, but each starts at its own candidate.
     const seen = new Set();
@@ -31,9 +37,23 @@
     return true;
   }
 
+  // A retry can lose its worker or finish fewer iterations on a busy device.
+  // Keep the strongest completed evidence, regardless of requested budget.
+  function prefer(previous, next) {
+    if (!previous || !next) return next || previous;
+    const rank = r => r.solved ? 3 : r.proven ? 2 : r.depth > 0 ? 1 : 0;
+    if (rank(previous) !== rank(next)) return rank(next) > rank(previous) ? next : previous;
+    if (previous.depth !== next.depth) return previous.depth > next.depth ? previous : next;
+    if (previous.candidates?.length !== next.candidates?.length) {
+      return (previous.candidates?.length || 0) > (next.candidates?.length || 0) ? previous : next;
+    }
+    return previous.budgetMs > next.budgetMs ? previous : next;
+  }
+
   function create({
     Worker = globalThis.Worker,
     protocol = globalThis.location?.protocol,
+    offline = globalThis.HexOffline,
     chooseMove = ai.createSearch()
   } = {}) {
     let worker = null, pending = null, serial = 0;
@@ -53,6 +73,11 @@
       pending = null;
     }
 
+    function close() {
+      cancel();
+      discardWorker();
+    }
+
     function run(input, size, side, settings = {}) {
       cancel();
       return new Promise((resolve, reject) => {
@@ -70,7 +95,7 @@
             reject(new Error('Invalid search result'));
           } else if (!Number.isInteger(result.index) || cells[result.index] !== 0) {
             reject(new Error('Illegal search move'));
-          } else if (options.analysis && !validAnalysis(result, cells)) {
+          } else if (options.analysis && !validAnalysis(result, cells, side, options.played)) {
             reject(new Error('Invalid search analysis'));
           } else {
             resolve({ ...result, ms: Math.round(performance.now() - start) });
@@ -88,7 +113,8 @@
               const cap = Math.min(ceiling, 650);
               const localOptions = Number.isFinite(options.timeMs)
                 ? { ...options, timeMs: cap } : { ...options, maxTimeMs: cap };
-              finish(chooseMove(cells, size, side, localOptions));
+              const answer = chooseMove(cells, size, side, localOptions);
+              finish(cap < ceiling ? { ...answer, limited: true, budgetMs: answer.budgetMs ?? cap } : answer);
             } catch (error) {
               pending = null;
               reject(error);
@@ -96,9 +122,9 @@
           }, 0);
         }
 
-        if (protocol === 'file:' || !Worker) return local();
+        if (!Worker || (protocol === 'file:' && !offline)) return local();
         try {
-          worker ??= new Worker('src/worker.js');
+          worker ??= protocol === 'file:' ? offline.create(Worker) : new Worker('src/worker.js');
           const source = worker;
           // A terminated worker can still have events queued during a retry.
           const active = () => pending === job && worker === source;
@@ -119,10 +145,10 @@
       });
     }
 
-    return Object.freeze({ run, cancel });
+    return Object.freeze({ run, cancel, close });
   }
 
-  const api = Object.freeze({ create });
+  const api = Object.freeze({ create, prefer });
   if (typeof module === 'object') module.exports = api;
   else globalThis.HexEngine = api;
 })();

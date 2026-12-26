@@ -36,10 +36,15 @@
       }, '', true);
     },
     tryMove(move) {
-      if (match.state.winner || match.state.cells[move] !== 0) return;
+      const moves = Array.isArray(move) ? move : [move];
+      if (match.state.winner || !moves.length) return;
+      const prefix = match.moves.slice(0, match.cursor);
+      try { HexRules.replay(match.options.size, [...prefix, ...moves], match.options.pieRule); }
+      catch { toast(t('bad')); return; }
       change(() => {
         session.branch({ variation: true });
-        session.commit(move);
+        for (const i of moves) session.match.commit(i);
+        session.persist();
       }, '', true);
     }
   });
@@ -208,7 +213,8 @@
     if (!id('parent').hidden) {
       id('parent').innerHTML = icon('branch') + t('origin') + ' · ' + source.branchAt;
     }
-    const overlay = studying ? studio.render(match, insight, { pending, failure, playback }) : null;
+    const overlay = studying ? studio.render(match, insight,
+      { pending, failure, playback, evidence: desk.evidence(match) }) : null;
     draw(match.state, match.options.size, {
       moves: match.moves.slice(0, match.cursor), hint: picked ?? hint, numbers, fresh, overlay,
       playable: match.running && !match.computer && !studying,
@@ -250,8 +256,8 @@
   }
 
   function search(kind, fresh = false, analysisMs = 800) {
-    const activeTree = kind === 'analysis' && id('deskDialog').open && !id('treeView').hidden;
-    if (pending || (modal() && !activeTree) || document.hidden || match.state.winner) return;
+    const exploring = kind === 'analysis' && id('deskDialog').open && id('reportView').hidden;
+    if (pending || (modal() && !exploring) || document.hidden || match.state.winner) return;
     const generation = ++token;
     const { cells, side, canSwap } = match.state;
     const { size, level, pieRule } = match.options;
@@ -266,13 +272,19 @@
         const swap = canSwap && HexAI.shouldSwap(cells, size);
         const options = { pieRule, level: analysis ? 'hard' : kind === 'hint' ? 'normal' : level,
           analysis, timeMs: analysis ? analysisMs : undefined };
+        if (analysis && Number.isInteger(match.moves[match.cursor])) options.played = match.moves[match.cursor];
         const result = swap && !analysis ? { index: 'swap' } : await engine.run(cells, size, side, options);
         if (!result || generation !== token) return;
         pending = '';
         if (analysis) {
-          insight = { ...result, swap, deep: deepScan };
+          const key = analysisKey(), prior = HexEngine.prefer(recentAnalysis.get(key), desk.lookup(match));
+          const chosen = HexEngine.prefer(prior, result);
+          insight = { ...chosen, swap, retained: chosen !== result,
+            attemptLimited: !!result.limited, attemptBudget: result.budgetMs,
+            deep: deepScan && !result.limited && chosen === result && result.budgetMs >= analysisMs };
+          recentAnalysis.delete(key);
           if (recentAnalysis.size >= 32) recentAnalysis.delete(recentAnalysis.keys().next().value);
-          recentAnalysis.set(analysisKey(), insight);
+          recentAnalysis.set(key, insight);
         }
         else if (kind === 'hint') hint = result.index;
         else {
@@ -293,8 +305,9 @@
 
   function resume(fresh = false) {
     const ready = !pending && !failure && !modal() && !document.hidden && !playback && !match.state.winner;
-    if (ready && studying && !insight) {
-      insight = recentAnalysis.get(analysisKey());
+    if (ready && studying) {
+      const fromReport = desk.lookup(match);
+      insight = HexEngine.prefer(insight || recentAnalysis.get(analysisKey()), fromReport);
       if (!insight) return search('analysis');
     }
     if (ready && !studying && match.running && match.computer) return search('move', fresh);

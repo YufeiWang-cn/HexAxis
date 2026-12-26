@@ -62,6 +62,37 @@ test('opening policy and eligibility to swap', () => {
   }
 });
 
+test('pie offers are repeatable in review and swap decisions are invariant under rotation', () => {
+  for (const n of sizes) {
+    const cells = new Uint8Array(n * n);
+    const policy = { pieRule: true, analysis: true, timeMs: 0 };
+    const first = chooseMove(cells, n, 1, policy);
+    assert.deepEqual(chooseMove(cells, n, 1, policy).candidates, first.candidates);
+    assert.equal(first.candidates.length, 5);
+    for (let i = 0; i < cells.length; i++) {
+      cells[i] = 1;
+      assert.equal(shouldSwap(cells, n), shouldSwap(cells.slice().reverse(), n));
+      cells[i] = 0;
+    }
+    cells[n - 1] = 1;
+    assert.ok(shouldSwap(cells, n));
+  }
+});
+
+test('ordering demotes an enclosed interior only if neither side can connect new groups', () => {
+  const cells = new Uint8Array(49);
+  const rank = () => chooseMove(cells, 7, 1, { level: 'hard', timeMs: 0, analysis: true });
+  for (const i of [23, 17, 18]) cells[i] = 1;
+  for (const i of [25, 31, 30]) cells[i] = 2;
+  const result = rank();
+  assert.equal(result.stats.deadCells, 1);
+  assert.ok(result.candidates.every(c => c.index !== 24));
+  cells[17] = 0;
+  assert.equal(rank().stats.deadCells, 0);
+  cells[17] = 2;
+  assert.equal(rank().stats.deadCells, 0);
+});
+
 test('all levels finish a chain or block the single winning move in either direction', () => {
   for (const size of sizes) {
     for (const side of [1, 2]) {
@@ -218,6 +249,42 @@ test('intersects threats to find the only defense before the deadline', () => {
   assert.ok(rules.winningPath(cells, 5, 1).length);
 });
 
+test('a proven long bridge outranks a losing static favorite even at depth one', t => {
+  const cells = Uint8Array.from('0200100001011021000002002000020000002010000200100', Number);
+  const original = cells.slice();
+  // Red E4 wins. After red F4, blue F3 instead wins. Each player can
+  // answer any attack on a pair by taking its mate.
+  for (const [side, key, pairs] of [
+    [1, 25, [[5, 6], [18, 19], [31, 32], [44, 45]]],
+    [2, 19, [[28, 35], [23, 30], [18, 25], [13, 20]]]
+  ]) {
+    for (let mask = 0; mask < 16; mask++) {
+      const copy = cells.slice();
+      if (side === 2) copy[26] = 1;
+      copy[key] = side;
+      pairs.forEach((pair, i) => { copy[pair[(mask >> i) & 1]] = side; });
+      assert.ok(rules.winningPath(copy, 7, side).length);
+    }
+  }
+  let tick = 0;
+  t.mock.method(performance, 'now', () => tick++);
+  for (const analysis of [false, true]) {
+    const answer = chooseMove(cells, 7, 1, { level: 'hard', timeMs: 91, analysis, played: 26 });
+    assert.equal(answer.index, 25);
+    assert.equal(answer.proven, 1);
+    assert.equal(answer.proofType, 'virtual');
+    assert.equal(answer.solved, undefined);
+    assert.ok(answer.stats.mustPlay > 0 && answer.stats.mustPlay < 10);
+    if (analysis) {
+      assert.equal(answer.played.index, 26);
+      assert.ok(answer.played.score < -500000);
+      assert.ok(answer.candidates.every(c => c.index !== 26));
+    }
+    checkVariation(cells, 7, 1, answer);
+    assert.deepEqual(cells, original);
+  }
+});
+
 test('a forced loss blocks every fork if possible and scores the surviving attack', () => {
   const delayed = Uint8Array.from('1000222002000220000011111', Number);
   const immediateFork = new Uint8Array(25);
@@ -268,6 +335,26 @@ test('analysis returns ranked legal choices and a replayable principal variation
   const finished = chooseMove(cells, 7, 2, options);
   assert.deepEqual(finished.candidates, []);
   assert.deepEqual(finished.pv, []);
+});
+
+test('a played move outside the shortlist is scored only after a complete comparison', t => {
+  let tick = 0;
+  t.mock.method(performance, 'now', () => tick++);
+  const cells = new Uint8Array(49);
+  cells[24] = 1;
+  const options = { level: 'normal', analysis: true, played: 0 };
+  const cold = chooseMove(cells, 7, 2, { ...options, timeMs: 0 });
+  assert.equal(cold.played, undefined);
+  assert.equal(cold.proven, undefined);
+  const answer = chooseMove(cells, 7, 2, { ...options, timeMs: 70 });
+  assert.ok(answer.depth > 0);
+  assert.equal(answer.candidates.length, 5);
+  assert.ok(!answer.candidates.some(c => c.index === 0));
+  assert.equal(answer.played.index, 0);
+  assert.equal(answer.played.pv[0], 0);
+  assert.ok(answer.played.score < answer.candidates[4].score);
+  const invalid = chooseMove(cells, 7, 2, { ...options, played: 24, timeMs: 70 });
+  assert.equal(invalid.played, undefined);
 });
 
 test('review evaluation is deterministic, signed and reserves ±100 for victories', () => {
@@ -372,6 +459,24 @@ test('completed iterations revise the automatic budget before starting another p
     assert.equal(result.budgetMs, ms);
     assert.ok(time < ms); // The next depth would likely miss its deadline.
   }
+});
+
+test('only a complete full-window comparison can extend a close race by score', t => {
+  let time = 0;
+  t.mock.method(performance, 'now', () => time += .8);
+  const cells = new Uint8Array(49);
+  cells[1] = 1;
+  const options = { level: 'normal', analysis: true };
+  const result = chooseMove(cells, 7, 2, options);
+  assert.equal(result.depth, 2);
+  assert.ok(result.score - result.candidates[1].score <= 16);
+  assert.equal(result.budgetReason, 'close');
+  assert.equal(result.budgetMs, Math.round(238 * 1.08));
+  const fixed = chooseMove(cells, 7, 2, { ...options, timeMs: 238 });
+  assert.equal(fixed.budgetMs, 238);
+  assert.equal(fixed.budgetReason, 'fixed');
+  const play = chooseMove(cells, 7, 2, { ...options, analysis: false });
+  assert.notEqual(play.budgetReason, 'close');
 });
 
 test('returns a legal fallback on deadline without changing the board', () => {

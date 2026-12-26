@@ -210,6 +210,24 @@ test('each candidate variation must start at its own cell and contain distinct l
   assert.deepEqual(result.candidates.map(c => c.pv), [[12, 14], [14, 12]]);
 });
 
+test('a report rejects mismatched played lines and contradictory outcome claims', async () => {
+  const { engine, workers } = setup();
+  function reply(extra) {
+    const pending = engine.run(board(), 5, 2, { analysis: true, played: 18 });
+    workers.at(-1).reply({ ...analysis, ...extra });
+    return pending;
+  }
+  const played = { index: 18, score: -27, pv: [18, 19] };
+  for (const bad of [{ played: { ...played, index: 12, pv: [12] } },
+    { played: { ...played, pv: [18, 18] } }, { played: { ...played, score: Infinity } },
+    { proven: 2, proofType: 'virtual' }, { proven: 1, proofType: 'unknown' },
+    { solved: true, proven: 1, proofType: 'dfpn' }]) {
+    await assert.rejects(reply(bad), /Invalid search analysis/);
+  }
+  assert.deepEqual((await reply({ played })).played, played);
+  assert.equal((await reply({ proven: 1, proofType: 'dfpn' })).proven, 1);
+});
+
 test('a local depth-zero analysis with an occupied cell remains valid', async () => {
   const engine = create({ Worker: null });
   const cells = board();
@@ -218,6 +236,29 @@ test('a local depth-zero analysis with an occupied cell remains valid', async ()
   assert.equal(result.depth, 0);
   assert.equal(result.candidates[0].index, result.index);
   assert.equal(result.pv[0], result.index);
+});
+
+test('offline analysis can use the full worker budget and a weaker retry cannot erase a proof', async () => {
+  const { engine, workers } = setup({ protocol: 'file:', offline: { create: Worker => new Worker() } });
+  const task = engine.run(board(), 5, 1, { timeMs: 2000, analysis: true });
+  assert.equal(workers[0].request.options.timeMs, 2000);
+  workers[0].reply({ ...analysis, budgetMs: 2000 });
+  assert.equal((await task).budgetMs, 2000);
+  engine.close();
+  assert.ok(workers[0].stopped);
+  const { prefer } = require('../src/engine.js');
+  const proven = { ...analysis, proven: 1, depth: 1 };
+  assert.equal(prefer(proven, analysis), proven);
+  assert.equal(prefer(analysis, proven), proven);
+  assert.equal(prefer(analysis, { ...analysis, depth: 1, budgetMs: 2000 }), analysis);
+});
+
+test('a blocked offline worker explicitly reports its local limit', async () => {
+  const { engine } = setup({ protocol: 'file:', offline: { create() { throw Error('unavailable'); } },
+    chooseMove(cells, size, side, options) { return { ...analysis, budgetMs: options.timeMs }; } });
+  const result = await engine.run(board(), 5, 1, { timeMs: 2000, analysis: true });
+  assert.equal(result.limited, true);
+  assert.equal(result.budgetMs, 650);
 });
 
 test('failed local search can be retried', async () => {

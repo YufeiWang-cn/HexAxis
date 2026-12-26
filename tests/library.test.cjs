@@ -63,6 +63,44 @@ test('oldest selected parent is protected when branching at capacity', () => {
   assert.ok(library.open(first.id));
 });
 
+test('root identity survives revisions, nested forks and pruning of the original', () => {
+  const store = new Storage();
+  const lib = new Library(store);
+  const original = lib.create(snapshot([2, 1, 0]));
+  assert.equal(original.rootId, original.id);
+  assert.throws(() => lib.create(snapshot([1, 2]), { branchAt: 1 }), /prefix/);
+  const first = lib.create(snapshot([2, 4]), { branchAt: 1 });
+  const nested = lib.create(snapshot([2, 4, 3]), { branchAt: 2 });
+  assert.equal(nested.rootId, original.id);
+  assert.equal(lib.save(snapshot([2, 4, 3, 5])).rootId, original.id);
+  for (let n = 0; n < LIMIT - 2; n++) lib.create(snapshot([n]));
+  const restored = new Library(store);
+  assert.equal(restored.open(original.id), null);
+  assert.equal(restored.open(nested.id).rootId, original.id);
+  assert.equal(restored.open(first.id).rootId, original.id);
+});
+
+test('old records inherit a root through verified parent links only', () => {
+  const store = new Storage();
+  const lib = new Library(store);
+  const parent = lib.create(snapshot([0, 1]));
+  const child = lib.create(snapshot([0, 2]), { branchAt: 1 });
+  const nested = lib.create(snapshot([0, 2, 4]), { branchAt: 2 });
+  for (const [key, raw] of store.records) {
+    const data = JSON.parse(raw);
+    delete data.rootId;
+    store.setItem(key, JSON.stringify(data));
+  }
+  const legacy = new Library(store);
+  assert.equal(legacy.open(nested.id).rootId, parent.id);
+  assert.equal(legacy.open(child.id).rootId, parent.id);
+  legacy.open(parent.id);
+  legacy.save(snapshot([3, 1]));
+  const reopened = new Library(store);
+  assert.equal(reopened.open(child.id).rootId, child.id);
+  assert.equal(reopened.open(nested.id).rootId, child.id);
+});
+
 test('a stale tab forks once, then updates its own game', () => {
   const storage = new Storage();
   const a = new Library(storage);
@@ -72,6 +110,7 @@ test('a stale tab forks once, then updates its own game', () => {
   b.list();
   const fork = b.save(snapshot([0, 2]));
   assert.equal(fork.conflict, true);
+  assert.equal(fork.rootId, base.id);
   assert.equal(fork.parentId, base.id);
   assert.equal(fork.branchAt, 1);
   assert.equal(b.save(snapshot([0, 2, 3])).conflict, false);

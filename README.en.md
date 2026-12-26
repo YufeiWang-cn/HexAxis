@@ -1,12 +1,12 @@
 [![HexAxis · 纵横](docs/cover.svg)](https://yufeiwang-cn.github.io/HexAxis/)
 
-<p align="center"><a href="https://yufeiwang-cn.github.io/HexAxis/"><strong>Play Hex</strong></a> · <a href="https://yufeiwang-cn.github.io/HexAxis/?puzzle=1"><strong>Solve move 27</strong></a> · <a href="https://yufeiwang-cn.github.io/HexAxis/?puzzle=1&amp;analysis=11"><strong>Try analysis</strong></a> · <a href="https://yufeiwang-cn.github.io/HexAxis/?puzzle=1&amp;analysis=23&amp;report=1"><strong>Game report</strong></a> · <a href="https://github.com/YufeiWang-cn/HexAxis/archive/refs/tags/v1.5.0.zip">Download v1.5.0</a> · <a href="README.md">简体中文</a></p>
+<p align="center"><a href="https://yufeiwang-cn.github.io/HexAxis/"><strong>Play Hex</strong></a> · <a href="https://yufeiwang-cn.github.io/HexAxis/?puzzle=1"><strong>Solve move 27</strong></a> · <a href="https://yufeiwang-cn.github.io/HexAxis/?puzzle=1&amp;analysis=11"><strong>Try analysis</strong></a> · <a href="https://yufeiwang-cn.github.io/HexAxis/?puzzle=1&amp;analysis=23&amp;report=1"><strong>Game report</strong></a> · <a href="https://github.com/YufeiWang-cn/HexAxis/archive/refs/tags/v1.6.0.zip">Download v1.6.0</a> · <a href="README.md">简体中文</a></p>
 
 **HexAxis** brings a Hex board, a local search engine and interactive game review into one browser tab. Play against the computer or a friend, find the move where the game turned, then take a different path while keeping the original game intact.
 
 The name refers to the two axes of the board. The Chinese title, **纵横**, echoes an expression for alliances built across and along geographic lines. In Hex, connecting your two edges also cuts off your opponent.
 
-**New in v1.5.0** · Review a whole game, grade individual moves and explore saved branches with private notes. During play the engine now adjusts its thinking time as the search develops.
+**New in v1.6.0** · Review a whole game at a chosen time budget, compare two lines on separate boards and save a continuation of your own. The engine distinguishes proven wins from search estimates. Export a self-contained HTML report to read offline.
 
 ## Find the move that does both
 
@@ -25,6 +25,15 @@ Play **E5**. Red joins E4 to D6 and connects the two red borders. If red plays e
 
 </details>
 
+## One position, two boards
+
+[Start after move 11](https://yufeiwang-cn.github.io/HexAxis/?puzzle=1&analysis=11) and choose **Compare**. Both the recorded **B6** and the suggested **E5** bring blue closer to the far edge. Look at E5 on the left. The engine found a virtual connection to both borders. When red takes one of the connecting cells, blue has another way through.
+
+[![Compare the forecast starting at E5 with five moves of the recorded line starting at B6](docs/compare.png)](https://yufeiwang-cn.github.io/HexAxis/?puzzle=1&analysis=11)
+
+- Select a candidate, the recorded line or a custom line on either board. Step through them independently. Numbers show the order of the new stones. Scores refer to the first move when comparable evidence is available.
+- Select an empty cell to replace the rest of that draft. **Save line** creates a two-player branch through the visible move and preserves the original game.
+
 ## From report to replay
 
 [Open the example report](https://yufeiwang-cn.github.io/HexAxis/?puzzle=1&analysis=23&report=1). Choose **Key** and select **24 · I3**. The board returns to the position before Blue played I3, with Red one move from winning. Run **Deep scan**, open **Tree** and try E5. You can compare both replies without losing the original game.
@@ -35,16 +44,27 @@ The screenshot uses a constructed 9×9 exercise and a simulated browser clock. R
 
 - **All** compares played moves, alternatives, grades and elapsed time. **Key** filters for mistakes, blunders and graph events. At the same grade, the suggested review prioritizes immediate tactics and proven reversals.
 - **Tree** groups related games and lets you jump to any saved node. **Try** saves only the first candidate move in a new two-player branch. The arrows preview possible replies.
-- **Stars** returns you to positions after bookmarked moves. Add a note of up to 500 characters to the current position in **Tree**. Notes and stars follow the board size, swap rule and exact move prefix. They stay in this browser and are excluded from links and JSON exports.
+- **Stars** returns you to positions after bookmarked moves. Add a note of up to 500 characters to the current position in **Tree**. Related branches share notes and stars along their common prefix. Unrelated games keep separate notes even with identical openings. Choose **Copy here** to adopt an older note of unknown origin. Links and JSON always exclude notes and stars.
 
-![Three lines diverging at move 16, five candidate continuations and local notes](docs/tree.png)
+![Related variations, candidate lines and local notes](docs/tree.png)
+
+### Look inside a decision
+
+Open **Report**, choose **350, 800 or 2,000 ms** per move and start **Deep review**. The engine checks key decisions first, then processes the remaining moves. Expand a row to compare the position before and after the move, the basis for its grade and the continuations available for both choices.
+
+![Deep review of the same exercise with one decision expanded to show depth, score gap and lines](docs/deep.png)
+
+- **Pause and resume** · Closing the report, switching review panels or hiding the page pauses the queue. Reopen the same report to resume in this tab. Refreshing the page, opening a different report or cancelling clears progress.
+- **Export HTML** · Save a completed quick or deep report with its moves, chart, grades and available times. The file works offline. Notes and stars are included only if you select the checkbox. Check the contents before sharing.
+- **Verify a reversal** · [Open this 5×5 exercise](https://yufeiwang-cn.github.io/HexAxis/#pos=5.0.D3.C3.E4.A2.E2.C5.A5.A4.A1.D4.D2.B2.B4.D1.B5.E5.E1) and choose **Analyze** and **Report**. Red gave up a forced win by playing **E1** on move 17. Select the row to return to the position with nine cells left. Try **C2**, the only winning move.
 
 <details>
 <summary><strong>How are the grades calculated?</strong></summary>
 
-- The [reviewer](src/report.js) compares every legal placement from the mover's perspective. Gaps of 0, 1–3, 4–10, 11–24 and 25+ points below the top one-ply score correspond to Best, Excellent, Good, Inaccuracy and Mistake. Ties count as Best.
-- Immediate wins, unique blocks and solved outcomes take precedence. In solved positions, the reviewer compares both the winner and distance to the end. Giving up a proven win for a loss or passing up an immediate win while allowing one earns a Blunder.
-- Accuracy averages 100, 95, 85, 65, 35 and 0 points for the six grades. The Best move percentage counts top grades among rated moves. Phases split the number of placements into thirds. The first two turns under the swap rule and unresolved positions with multiple unblockable winning threats are ungraded. Player totals follow final colors after a swap.
+- The [quick report](src/report.js) compares every legal placement from the mover's perspective. Gaps of 0, 1–3, 4–10, 11–24 and 25+ points below the top one-ply score correspond to Best, Excellent, Good, Inaccuracy and Mistake. Ties count as Best.
+- Deep review tries to include the played move even outside the top five. Only comparable scores from the same completed iteration count. The row shows the raw gap Δ. The grade uses `95 × tanh(Δ / 440)` on the quick report scale. When a comparison is unavailable the report labels its fallback or leaves the move ungraded.
+- Immediate wins, unique blocks and proven outcomes take priority. Exact solutions also compare the distance to the end. Missed immediate wins, missed blocks and proven reversals have separate counts. A player can miss an immediate win and still have a winning position.
+- Accuracy averages 100, 95, 85, 65, 35 and 0 points for the six grades. The Best move percentage counts top grades among rated moves. Phases split the number of placements into thirds. The first two turns under the swap rule and unresolved positions with multiple unblockable winning threats are ungraded. The swap itself belongs to the opening phase and adds no stone. Totals follow final colors.
 - Accuracy describes this grading system. It cannot predict win probability or assign a player rating. Deeper local analysis may suggest a different move.
 
 </details>
@@ -99,10 +119,13 @@ A bridge has two possible connecting cells. If your opponent takes one, the othe
 
 Tactical checks cover immediate wins, forced blocks, forks and double bridges with independent connectors. When several threats coexist, the engine looks for a move that meets all of them.
 
-- **[Virtual connections](src/virtual.js)** · Hard and analysis use a bounded H-search at the root. AND joins independent connections and OR combines alternative threats. These results guide move ordering.
+- **[Virtual connections](src/virtual.js)** · Hard, analysis and Standard after the opening use bounded H-search at the root. AND joins independent connections and OR combines alternative threats. Intersecting the sets of cells required by proven threats identifies where a defense must play.
+- **Openings and ordering** · Swap decisions use the connection values of the center, the acute corner and individual openings for each board size. An enclosed cell drops in priority when neither color can join separate groups there.
 - **[Resistance networks](src/resistance.js)** · Current through each empty cell informs the shortlist. On the first shallow pass, the engine also compares effective conductance. Deep leaves use the cheaper connection evaluator.
 - **Principal variation search** · Iterative deepening and alpha–beta pruning use narrow probes to test challengers. During play, the engine widens the window when the previous score proves a poor guide. History and cutoff moves inform ordering.
-- **[Endgames and caching](src/search.js)** · A bounded table keeps up to 16,384 positions per search instance. Later turns can reuse ordering hints and exact endgame results. The solver seeks the fastest win or the longest defense. Interrupted searches never mark a position as solved.
+- **[Endgames and caching](src/search.js)** · A bounded table keeps up to 16,384 positions per search instance. Later turns can reuse ordering hints and exact endgame results. Rotated and color-transposed solutions map back to the original board, including their moves and continuations. The solver seeks the fastest win or the longest defense. Interrupted searches never mark a position as solved.
+
+- **Proving a win** · With 9–16 empty cells, Standard, Hard and analysis can spend part of the budget on depth-first proof-number search (DFPN). A proof establishes the winner without necessarily finding the shortest win. Review also tries each of the nine moves leading into the exact solver's eight-cell range.
 
 Candidate filtering above ten empty cells can miss strong moves. The bounded inference covers only a subset of virtual connections. Swapping is heuristic. The tab caches up to 32 completed analyses in memory.
 
@@ -114,15 +137,15 @@ Candidate filtering above ten empty cells can miss strong moves. The bounded inf
 | Standard | 340 ms | 120–480 ms |
 | Hard | 1,170 ms | 400–1,550 ms |
 
-Forced moves get short budgets. Contested positions get more time. A change of best move can raise the budget to its cap, while three stable iterations can shorten it. The engine estimates the cost of the next iteration before starting it. Actual response times depend on the device and scheduling.
+Forced moves get short budgets. Contested positions get more time. A change of best move can raise the budget to its cap, while three stable iterations or a single surviving defense can shorten it. The engine estimates the cost of the next iteration before starting it. Actual response times depend on the device and scheduling.
 
-Position analysis requests 800 ms. **Deep scan** requests 2,000 ms. An explicit `timeMs` keeps its fixed budget, including zero. The engine can reuse an exact endgame both directly and after a unique forced block. A separate [worker](src/analyst.js) computes reports and stops when the report closes. Local file mode computes reports in small batches.
+Position analysis requests 800 ms. **Deep scan** requests 2,000 ms. An explicit `timeMs` keeps its fixed budget, including zero. The engine can reuse an exact endgame both directly and after a unique forced block. A separate [worker](src/analyst.js) computes quick reports online. [Deep review](src/deep.js) processes one or two positions at a time based on available logical processors. [Compare](src/compare.js) keeps the two drafts independent. The [HTML exporter](src/export.js) needs no scripts or remote assets in the saved file.
 
 The panel reports completed depth, nodes, nodes per second and elapsed time. Depth zero indicates an opening policy or initial ranking. The [search controller](src/engine.js) reuses an idle Web Worker, cancels obsolete requests and offers a retry or two-player continuation if the computer cannot move.
 
 ## Run locally
 
-Unzip the [download](https://github.com/YufeiWang-cn/HexAxis/archive/refs/tags/v1.5.0.zip) and open `index.html`. The app needs no build, dependencies, account or API keys. File mode and the main-thread fallback cap the search budget at 650 ms. To use the Web Worker, serve the folder locally and open [localhost:8000](http://localhost:8000/).
+Unzip the [download](https://github.com/YufeiWang-cn/HexAxis/archive/refs/tags/v1.6.0.zip) and open `index.html`. The app needs no build, dependencies, account or API keys. Local files can use the full budget with an [offline worker](src/offline.js). When workers are unavailable the interface shows the 650 ms main-thread limit and keeps stronger prior results. Alternatively, serve the folder locally and open [localhost:8000](http://localhost:8000/).
 
 ```bash
 python -m http.server 8000 --bind 127.0.0.1
@@ -130,7 +153,20 @@ python -m http.server 8000 --bind 127.0.0.1
 
 Run `npm test` on Node.js 22 or later. The [test suite](tests) compares connectivity against an independent union–find oracle over all 19,767 positions on boards up to 3×3. It also checks scores, optimal moves and distances against exhaustive minimax in 18 generated endgames, alongside bridge tactics across all five sizes, dynamic budgets, move grading, variation trees, clock recovery, invalid links and search failures.
 
-Optional browser checks use an installed Chrome, an isolated profile and a loopback server. The last command regenerates the ten screenshots in `docs/`.
+### Checking engine decisions and grades
+
+Run `npm run benchmark` to repeat the [endgame checks](tests/benchmark.cjs). Seed `20260504` generates 1,000 distinct 5×5 positions with nine cells left and no immediate win for either side. An independent exhaustive solver finds 497 positions with both winning and losing moves, including 92 with exactly one winning move. The checks cover all 4,473 next moves in those 497 positions.
+
+| Positions affected | v1.5.0 | v1.6.0 |
+| --- | ---: | ---: |
+| A losing move received Best | 12 | 0 |
+| No winning move received Best | 9 | 0 |
+| The graph favored the wrong side after analysis | 226 | 0 |
+| Hard played a losing move | 0 | 0 |
+
+These counts describe the generated endgames only. They do not measure win rates in games on larger boards.
+
+Optional browser checks use an installed Chrome, an isolated profile and a loopback server. The last command regenerates the twelve screenshots in `docs/`.
 
 ```bash
 npm install --no-save --package-lock=false playwright
