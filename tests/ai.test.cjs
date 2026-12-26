@@ -3,8 +3,38 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const rules = require('../src/rules.js');
-const { chooseMove, shouldSwap } = require('../src/ai.js');
+const { chooseMove, shouldSwap, evaluate } = require('../src/ai.js');
 const sizes = [5, 7, 9, 11, 13];
+
+function transpose(cells, size) {
+  const result = new Uint8Array(cells.length);
+  for (let i = 0; i < cells.length; i++) {
+    if (cells[i]) result[i % size * size + Math.floor(i / size)] = rules.other(cells[i]);
+  }
+  return result;
+}
+
+function checkVariation(cells, size, side, result) {
+  assert.equal(result.pv[0], result.index);
+  assert.deepEqual(result.candidates[0], { index: result.index, score: result.score });
+  assert.ok(result.candidates.length <= 5);
+  const seen = new Set();
+  let last = Infinity;
+  for (const { index, score } of result.candidates) {
+    assert.equal(cells[index], 0);
+    assert.ok(!seen.has(index));
+    seen.add(index);
+    assert.ok(Number.isFinite(score) && score <= last);
+    last = score;
+  }
+  const copy = cells.slice();
+  for (const move of result.pv) {
+    assert.equal(copy[move], 0);
+    assert.equal(rules.winningPath(copy, size, rules.other(side)).length, 0);
+    copy[move] = side;
+    side = rules.other(side);
+  }
+}
 
 test('opening policy and eligibility to swap', () => {
   for (const size of sizes) {
@@ -70,6 +100,112 @@ test('finds a fork through the two interchangeable cells of a bridge', () => {
   assert.ok(wins >= 2);
 });
 
+test('proves a double bridge in both orientations without searching children', () => {
+  for (const size of sizes) {
+    const m = (size - 1) / 2, key = m * size + m;
+    const cells = new Uint8Array(size * size);
+    for (let r = 0; r <= m - 2; r++) {
+      const top = r * size + m + 1;
+      cells[top] = cells[cells.length - 1 - top] = 1;
+      cells[r * size] = cells[cells.length - 1 - r * size] = 2;
+    }
+    // Independent proof. Each of four choices joins the two actual
+    // chains. The opponent can never claim both cells of either pair.
+    for (const a of [key - size, key - size + 1]) {
+      for (const b of [key + size - 1, key + size]) {
+        const copy = cells.slice();
+        copy[a] = copy[key] = copy[b] = 1;
+        assert.ok(rules.winningPath(copy, size, 1).length);
+      }
+    }
+    for (const side of [1, 2]) {
+      const position = side === 1 ? cells : transpose(cells, size);
+      const result = chooseMove(position, size, side, { level: 'hard', timeMs: 0, analysis: true });
+      assert.equal(result.nodes, 1);
+      assert.equal(result.index, key);
+      assert.equal(result.pv.length, 5);
+      checkVariation(position, size, side, result);
+      const final = position.slice();
+      result.pv.forEach((move, i) => { final[move] = i % 2 ? rules.other(side) : side; });
+      assert.ok(rules.winningPath(final, size, side).length);
+    }
+    cells[key - size] = 2;
+    const cut = chooseMove(cells, size, 1, { level: 'hard', timeMs: 0 });
+    assert.ok(Math.abs(cut.score) < 500000);
+  }
+});
+
+test('intersects threats to find the only defense before the deadline', () => {
+  const cells = new Uint8Array(25);
+  for (const i of [1, 6, 20, 21, 17, 22]) cells[i] = 1;
+  for (const i of [4, 9, 13, 19, 24, 0]) cells[i] = 2;
+  const options = { level: 'hard', timeMs: 0, analysis: true };
+  // For every other block, red can play 11 and keep two immediate wins.
+  for (let block = 0; block < cells.length; block++) {
+    if (block === 11 || cells[block]) continue;
+    const copy = cells.slice();
+    copy[block] = 2;
+    assert.equal(rules.winningPath(copy, 5, 2).length, 0);
+    copy[11] = 1;
+    let wins = 0;
+    for (let i = 0; i < copy.length; i++) {
+      if (copy[i]) continue;
+      copy[i] = 1;
+      if (rules.winningPath(copy, 5, 1).length) wins++;
+      copy[i] = 0;
+    }
+    assert.ok(wins >= 2);
+  }
+  const defense = chooseMove(cells, 5, 2, options);
+  assert.equal(defense.depth, 0);
+  assert.deepEqual(defense.candidates.map(c => c.index), [11]);
+  assert.equal(chooseMove(transpose(cells, 5), 5, 1, options).index, 7);
+  // Opening the route through 8 adds an independent threat. There is
+  // now no universal block, and the example line should exhibit the loss.
+  cells[13] = 0;
+  cells[14] = 2;
+  const loss = chooseMove(cells, 5, 2, options);
+  checkVariation(cells, 5, 2, loss);
+  assert.ok(loss.score < -500000);
+  loss.pv.forEach((move, i) => { cells[move] = i % 2 ? 1 : 2; });
+  assert.ok(rules.winningPath(cells, 5, 1).length);
+});
+
+test('analysis returns ranked legal choices and a replayable principal variation', () => {
+  const cells = new Uint8Array(49);
+  const options = { analysis: true, level: 'hard', timeMs: 0 };
+  for (const [side, timeMs] of [[1, 0], [2, 0], [2, 15]]) {
+    if (side === 2) cells[24] = 1;
+    const original = cells.slice();
+    const answer = chooseMove(cells, 7, side, { ...options, timeMs });
+    assert.equal(answer.candidates.length, 5);
+    checkVariation(cells, 7, side, answer);
+    assert.deepEqual(cells, original);
+  }
+  for (let i = 0; i < 7; i++) cells[i * 7 + 3] = 1;
+  const finished = chooseMove(cells, 7, 2, options);
+  assert.deepEqual(finished.candidates, []);
+  assert.deepEqual(finished.pv, []);
+});
+
+test('review evaluation is deterministic, signed and reserves ±100 for victories', () => {
+  for (const size of sizes) {
+    const cells = new Uint8Array(size * size);
+    assert.equal(evaluate(cells, size), 0);
+    const m = (size - 1) / 2;
+    for (let r = 0; r < size; r++) if (r !== m) cells[r * size + m] = 1;
+    const original = cells.slice();
+    const value = evaluate(cells, size);
+    assert.ok(value > 0 && value <= 95);
+    assert.equal(evaluate(cells, size), value);
+    assert.equal(evaluate(transpose(cells, size), size), -value);
+    assert.deepEqual(cells, original);
+    cells[m * size + m] = 1;
+    assert.equal(evaluate(cells, size), 100);
+    assert.equal(evaluate(transpose(cells, size), size), -100);
+  }
+});
+
 test('returns a legal fallback on deadline without changing the board', () => {
   for (const size of sizes) {
     const cells = new Uint8Array(size * size);
@@ -113,7 +249,8 @@ test('multi-ply wins and losses agree with independent search', () => {
     const cells = Uint8Array.from(position, Number);
     const known = new Map();
     const expected = canWin(cells, side, known);
-    const answer = chooseMove(cells, 5, side, { level: 'hard' });
+    const answer = chooseMove(cells, 5, side, { level: 'hard', analysis: true });
+    checkVariation(cells, 5, side, answer);
     assert.equal(cells[answer.index], 0);
     assert.equal(answer.score > 0, expected);
     cells[answer.index] = side;

@@ -9,9 +9,14 @@
   <link rel="stylesheet" href="src/style.css">
   <script defer src="src/rules.js"></script>
   <script defer src="src/match.js"></script>
+  <script defer src="src/library.js"></script>
+  <script defer src="src/session.js"></script>
   <script defer src="src/ai.js"></script>
+  <script defer src="src/engine.js"></script>
+  <script defer src="src/review.js"></script>
   <script defer src="src/board.js"></script>
   <script defer src="src/ui.js"></script>
+  <script defer src="src/studio.js"></script>
   <script defer src="src/app.js"></script>
 </head>
 <body>
@@ -21,6 +26,7 @@
         <h1>HexAxis</h1><span>纵横</span>
       </div>
       <nav>
+        <button id="temporary" class="quiet" data-icon="alert" data-label="unsaved" hidden><span data-t="unsaved"></span></button>
         <button id="help" class="quiet" data-icon="book"><span data-t="rules"></span></button>
         <button id="files" class="quiet" data-icon="folder"><span data-t="files"></span></button>
         <i class="divider"></i>
@@ -38,6 +44,7 @@
           <span id="detail"></span>
         </div>
         <div class="tools">
+          <button id="study" class="quiet" data-icon="chart" aria-pressed="false" data-label="study"><span data-t="study"></span></button>
           <button id="numbers" class="square" data-label="numbers" data-icon="hash" aria-pressed="false"></button>
           <button id="focus" class="square" data-label="focus" data-icon="expand" aria-pressed="false"></button>
         </div>
@@ -46,6 +53,8 @@
         <svg id="board" role="group" data-label="board" xmlns="http://www.w3.org/2000/svg"></svg>
       </div>
       <div class="actions">
+        <button id="retryAI" class="primary" data-icon="undo" hidden><span data-t="retry"></span></button>
+        <button id="manual" data-icon="human" hidden><span data-t="manual"></span></button>
         <button id="undo" data-icon="undo"><span data-t="undo"></span></button>
         <button id="hint" data-icon="bulb"><span data-t="hint"></span></button>
         <button id="swap" data-icon="swap" hidden><span data-t="swap"></span></button>
@@ -53,6 +62,7 @@
         <button id="live" class="primary" data-icon="last" hidden><span data-t="live"></span></button>
         <button id="again" class="primary" data-icon="plus" hidden><span data-t="again"></span></button>
         <button id="exitDemo" data-icon="x" hidden><span data-t="exitDemo"></span></button>
+        <button id="back" class="primary" data-icon="x" hidden><span data-t="leaveStudy"></span></button>
       </div>
     </section>
     <aside id="panel">
@@ -71,7 +81,8 @@
           </div>
         </div>
       </div>
-      <section class="history">
+      <button id="parent" data-icon="branch" hidden></button>
+      <section class="history" id="historyPanel">
         <div class="panel-top"><h3 data-t="moves"></h3><span id="count"></span>
           <button id="export" class="square" data-icon="download" data-label="save"></button>
         </div>
@@ -79,14 +90,40 @@
           <div id="list"></div>
           <div id="empty"><i data-icon="grid"></i><span data-t="empty"></span></div>
         </div>
-        <div class="playback">
+      </section>
+      <section id="analysis" hidden aria-labelledby="analysisTitle">
+        <div class="panel-top">
+          <h2 id="analysisTitle" data-t="analysis"></h2>
+          <button class="square" id="sharePosition" data-icon="share" data-label="share"></button>
+        </div>
+        <div class="analysis-body">
+          <div class="panel-top">
+            <strong id="assessment"></strong><small id="scoreStep"></small>
+          </div>
+          <div id="trend" role="slider" tabindex="0" aria-valuemin="0" data-label="trend"></div>
+          <div class="legend"><span class="s1" data-t="redPlus"></span><span data-t="estimate"></span><span class="s2" data-t="bluePlus"></span></div>
+          <button id="mistake" hidden data-icon="flag"></button>
+          <div class="panel-top picks"><h3 data-t="choices"></h3><span id="comparison"></span></div>
+          <div id="choices" aria-live="polite"></div>
+          <div class="line" id="prediction"></div>
+          <div id="statistics"></div>
+          <div class="layer-title" data-t="layers"></div>
+          <div id="layers">
+            <button data-layer="heat" data-t="heat" aria-pressed="true"></button>
+            <button data-layer="pv" data-t="pv"></button>
+            <button data-layer="red" class="s1" data-t="route1"></button>
+            <button data-layer="blue" class="s2" data-t="route2"></button>
+          </div>
+          <small id="layerNote"></small>
+        </div>
+      </section>
+      <div class="playback">
           <button class="square" id="first" data-icon="first" data-label="first"></button>
           <button class="square" id="prev" data-icon="prev" data-label="prev"></button>
           <button class="square" id="play" data-icon="play" data-label="play"></button>
           <button class="square" id="next" data-icon="next" data-label="next"></button>
           <button class="square" id="last" data-icon="last" data-label="last"></button>
-        </div>
-      </section>
+      </div>
       <button id="new" data-icon="plus" class="primary"><span data-t="new"></span></button>
     </aside>
   </main>
@@ -134,15 +171,26 @@
       <button id="download" data-icon="download"><span data-t="save"></span></button>
       <button id="upload" data-icon="upload"><span data-t="load"></span></button>
       <button id="demo" data-icon="grid"><span data-t="demo"></span></button>
+      <button id="share" data-icon="share"><span data-t="share"></span></button>
       <input id="import" type="file" accept=".json,application/json" hidden>
-      <small data-t="fileText"></small><small class="warning" data-t="replace"></small>
+      <small data-t="fileText"></small>
+      <h3 data-t="recent"></h3>
+      <small id="storageNotice"></small>
+      <div id="library"></div>
     </div>
+  </dialog>
+  <dialog id="shareDialog" aria-labelledby="shareTitle">
+    <div class="heading"><h2 id="shareTitle" data-t="share"></h2><button class="square close" data-icon="x" data-label="close"></button></div>
+    <p data-t="sharing"></p>
+    <input id="positionLink" type="text" readonly data-label="share">
+    <button class="primary" id="copy" data-t="copy"></button>
   </dialog>
   <dialog id="branchDialog" aria-labelledby="branchTitle">
     <div class="heading"><h2 id="branchTitle" data-t="branch"></h2><button class="square close" data-icon="x" data-label="close"></button></div>
     <p data-t="branchText"></p><button class="primary" id="confirmBranch" data-t="branch"></button>
   </dialog>
   <div id="toast" role="status" hidden></div>
+  <div id="announcement" class="sr" role="status"></div>
   <noscript>启用 JavaScript 后即可开始对弈。Please enable JavaScript to play.</noscript>
 </body>
 </html>

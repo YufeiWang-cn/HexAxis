@@ -59,9 +59,12 @@
       if (focus) spots[i].focus({ preventScroll: true });
     }
 
+    svg.addEventListener('focusin', e => {
+      if (e.target.classList.contains('spot')) setFocus(Number(e.target.dataset.index));
+    });
     svg.addEventListener('keydown', e => {
       if (!e.target.classList.contains('spot')) return;
-      const i = focusIndex;
+      const i = Number(e.target.dataset.index);
       const offsets = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -size, ArrowDown: size };
       if (Object.hasOwn(offsets, e.key)) {
         e.preventDefault();
@@ -90,7 +93,7 @@
         ')" tabindex="-1" role="button"><use class="base" href="#' + prefix + 'tile" y="2"/>' +
         '<use class="face" fill="url(#' + prefix + 'surface)" href="#' + prefix + 'tile"/><g class="contents"></g></g>');
       svg.innerHTML = defs.replaceAll('id="', 'id="' + prefix) + borders(n) + labels(n) +
-        cells.join('') + '<g class="chain"></g>';
+        cells.join('') + '<g class="chain"></g><g class="overlay" aria-hidden="true"></g>';
       spots = [...svg.querySelectorAll('.spot')];
       setFocus((n * n - 1) / 2);
     }
@@ -100,6 +103,9 @@
       const { numbers, hint, moves, playable, describe, fresh } = options;
       const order = new Map(moves.map((m, j) => [m, j + 1]));
       const { cells, path, last, side } = state;
+      const { overlay } = options;
+      const ranks = new Map(overlay?.layer === 'heat' ?
+        overlay.candidates.map(({ index }, i) => [index, i + 1]) : []);
       svg.dataset.turn = side;
       svg.classList.toggle('playable', playable);
       for (let i = 0; i < spots.length; i++) {
@@ -107,7 +113,7 @@
         const latest = last === i;
         spot.classList.toggle('taken', !!stone);
         spot.classList.toggle('muted', !!path.length && !!stone && !path.includes(i));
-        spot.setAttribute('aria-label', describe(i, stone));
+        spot.setAttribute('aria-label', describe(i, stone) + (ranks.has(i) ? ' #' + ranks.get(i) : ''));
         spot.setAttribute('aria-disabled', String(!!stone || !playable));
         const contents = spot.lastElementChild;
         const key = [stone, latest, numbers && order.get(i), hint === i, !!path.length].join('/');
@@ -129,6 +135,24 @@
       chain.innerHTML = path.length && !numbers ?
         '<polyline points="' + path.map(i => center(i, n)).join(' ') + '"/>' +
         path.map(i => '<circle transform="translate(' + center(i, n) + ')" r="4"/>').join('') : '';
+      const layer = svg.querySelector('.overlay');
+      layer.replaceChildren();
+      if (!overlay || path.length) return;
+      const at = i => ' transform="translate(' + center(i, n) + ')"';
+      if (overlay.layer === 'route') {
+        layer.innerHTML = '<g class="s' + overlay.side + '"><polyline class="road" points="' +
+          overlay.path.map(i => center(i, n)).join(' ') + '"/>' + overlay.path.filter(i => !cells[i])
+          .map(i => '<circle class="gap"' + at(i) + ' r="11"/>').join('') + '</g>';
+      } else if (overlay.layer === 'pv') {
+        layer.innerHTML = overlay.pv.map((i, k) =>
+          '<g class="ghost s' + (k % 2 ? 3 - side : side) + '"' + at(i) +
+          '><circle r="17"/><text y="5">' + (k + 1) + '</text></g>').join('');
+      } else {
+        layer.innerHTML = [...ranks].map(([i, rank]) =>
+          '<g class="rank s' + side + (rank === overlay.selected + 1 ? ' highlighted' : '') + '"' + at(i) +
+          '><use href="#' + prefix + 'tile" fill-opacity="' + [0,.82,.53,.36,.25,.16][rank] +
+          '"/><text y="6" fill="' + (rank === 1 ? 'white' : 'var(--ink)') + '">' + rank + '</text></g>').join('');
+      }
     };
   }
   globalThis.buildBoard = buildBoard;

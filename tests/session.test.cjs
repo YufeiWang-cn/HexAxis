@@ -1,0 +1,135 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { Library, LIMIT } = require('../src/library.js');
+const { Session } = require('../src/session.js');
+const { puzzle } = require('../src/match.js');
+
+function storage() {
+  const values = new Map();
+  return {
+    get length() { return values.size; },
+    key: i => [...values.keys()][i] ?? null,
+    getItem: k => values.get(k) ?? null,
+    setItem: (k,v) => values.set(k, String(v)),
+    removeItem: k => values.delete(k)
+  };
+}
+
+test('demo and retries restore the same game and current clock without storage', () => {
+  let now = 0;
+  const store = storage();
+  store.setItem = () => { throw Error('full'); };
+  const notices = [];
+  const s = new Session(new Library(store), () => now, r => notices.push(r));
+  s.create({mode:'local', moves:[0,1]});
+  s.runClock(true);
+  now = 45000;
+  s.visit(puzzle(), 'demo');
+  s.commit(40);
+  s.visit(puzzle(), 'demo');
+  now = 70000;
+  s.leave();
+  assert.equal(s.elapsed(), 45000);
+  assert.deepEqual(s.match.moves, [0,1]);
+  s.runClock(true);
+  now += 500;
+  s.commit(3);
+  assert.equal(s.match.times[2], 45500);
+  assert.ok(notices.some(n => !n.ok));
+});
+
+test('reviewing, switching to a shared position and refreshing preserve cursor and active turn', () => {
+  const store = storage();
+  let now = 0;
+  const s = new Session(new Library(store), () => now);
+  s.create({mode:'local', moves:[0,1,2]});
+  s.runClock(true);
+  now = 3050;
+  s.match.seek(1);
+  s.runClock(false);
+  s.visit(puzzle(), 'shared');
+  s.leave();
+  assert.equal(s.match.cursor, 1);
+  const reopened = new Session(new Library(store));
+  assert.equal(reopened.match.cursor, 1);
+  assert.equal(reopened.elapsed(), 3050);
+});
+
+test('branching before the first move of an example cannot overwrite the original', () => {
+  const lib = new Library(storage());
+  const s = new Session(lib);
+  s.create({mode:'local',moves:[0,1,2]});
+  const original = lib.current.id;
+  s.visit(puzzle(), 'demo');
+  s.match.seek(0);
+  s.branch();
+  const parent = lib.current.parentId;
+  assert.ok(parent && parent !== original);
+  assert.equal(lib.current.branchAt, 0);
+  s.commit(7);
+  assert.ok(s.open(original));
+  assert.deepEqual(s.match.moves, [0,1,2]);
+  assert.ok(s.open(parent));
+  assert.deepEqual(s.match.moves, puzzle().moves);
+});
+
+test('two continuations from a shared parent retain all three lines and swap clocks', () => {
+  const lib = new Library(storage());
+  const s = new Session(lib);
+  s.create({mode:'local',size:5,moves:[2,'swap',12,3],pieRule:true,times:[10,25,30,45]});
+  const root = lib.current.id;
+  const variations = [];
+  for (const move of [5,6]) {
+    s.open(root);
+    s.match.seek(2);
+    s.branch();
+    s.commit(move);
+    assert.deepEqual(s.match.elapsed(), [0,10,25]);
+    assert.equal(lib.current.parentId, root);
+    variations.push(lib.current.id);
+  }
+  assert.notEqual(...variations);
+  assert.equal(lib.list().length, 3);
+  s.open(root);
+  assert.equal(s.match.moves.length, 4);
+  s.open(variations[0]);
+  assert.deepEqual(s.match.moves, [2,'swap',5]);
+});
+
+test('opening the same game picks up the latest revision from another tab', () => {
+  const store = storage();
+  const a = new Session(new Library(store));
+  a.create({ mode: 'local', moves: [0] });
+  const id = a.library.current.id;
+  const b = new Session(new Library(store));
+  b.commit(1);
+  assert.ok(a.open(id));
+  assert.deepEqual(a.match.moves, [0, 1]);
+  assert.equal(a.library.current.revision, b.library.current.revision);
+  assert.equal(a.library.list().length, 1);
+});
+
+test('a temporary branch at capacity preserves the original, its new parent and the branch', () => {
+  const store = storage();
+  const s = new Session(new Library(store));
+  s.create({ mode: 'local', moves: [0, 1] });
+  s.match.seek(1);
+  s.checkpoint();
+  const original = s.library.current.id;
+  for (let i = 1; i < LIMIT; i++) s.create({ mode: 'local', moves: [i] });
+  assert.ok(s.open(original));
+  s.visit({ mode: 'local', moves: [4, 5, 6] }, 'shared');
+  s.match.seek(2);
+  s.branch();
+  const branch = s.library.current;
+  const restored = new Session(new Library(store));
+  assert.equal(store.length, LIMIT);
+  assert.equal(restored.library.current.id, branch.id);
+  assert.deepEqual(restored.match.moves, [4, 5]);
+  assert.ok(restored.open(branch.parentId));
+  assert.deepEqual(restored.match.moves, [4, 5, 6]);
+  assert.ok(restored.open(original));
+  assert.deepEqual(restored.match.moves, [0, 1]);
+  assert.equal(restored.match.cursor, 1);
+});

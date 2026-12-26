@@ -1,0 +1,178 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { runInNewContext } = require('node:vm');
+const { create } = require('../src/engine.js');
+const board = () => new Uint8Array(25);
+const move = { index: 12, depth: 2, nodes: 42, score: -11 };
+const analysis = { ...move, pv: [12, 14], candidates: [{ index: 12, score: -11 }, { index: 14, score: -20 }] };
+
+function setup(deps) {
+  const workers = [];
+  class Worker {
+    constructor() { workers.push(this); }
+    postMessage(data) { this.request = data; }
+    reply(result, id = this.request.id) { this.onmessage({ data: { id, result } }); }
+    terminate() { this.stopped = true; }
+  }
+  return { workers, engine: create({ Worker, ...deps }) };
+}
+
+test('classic engine and worker scripts agree on the message format', async () => {
+  const HexAI = require('../src/ai.js');
+  class Worker {
+    constructor(url) {
+      this.port = { postMessage: data => this.onmessage({ data }) };
+      runInNewContext(readFileSync(require.resolve('../' + url), 'utf8'), {
+        self: this.port, HexAI,
+        importScripts(...sources) { assert.deepEqual(sources, ['rules.js', 'ai.js']); }
+      });
+    }
+    postMessage(data) { this.port.onmessage({ data }); }
+  }
+  const page = { HexAI, Worker, performance, setTimeout, clearTimeout };
+  runInNewContext(readFileSync(require.resolve('../src/engine.js'), 'utf8'), page);
+  const engine = page.HexEngine.create({ chooseMove() { assert.fail('Unexpected fallback'); } });
+  const result = await engine.run(board(), 5, 1, { timeMs: 0, analysis: true });
+  assert.equal(result.index, 12);
+  assert.equal(result.candidates.length, 5);
+  assert.deepEqual(result.pv, [12]);
+});
+
+test('idle worker is reused, preserving analysis and ignoring older replies', async () => {
+  const { engine, workers } = setup();
+  const options = { level: 'hard', pieRule: true, analysis: true, timeMs: 200 };
+  const first = engine.run(board(), 5, 1, options);
+  const worker = workers[0], old = worker.request;
+  assert.deepEqual(old.options, options);
+  worker.reply(analysis);
+  const { ms, ...details } = await first;
+  assert.ok(Number.isFinite(ms) && ms >= 0);
+  assert.deepEqual(details, analysis);
+  engine.cancel();
+  const second = engine.run(board(), 5, 2);
+  assert.equal(workers.length, 1);
+  assert.ok(!worker.stopped);
+  worker.reply(null, old.id);
+  worker.reply({ ...move, index: 3 });
+  assert.equal((await second).index, 3);
+});
+
+test('superseding and cancelling a busy worker settle once, even with late events', async () => {
+  const { engine, workers } = setup();
+  const first = engine.run(board(), 5, 1);
+  const { onmessage, onerror, request } = workers[0];
+  const second = engine.run(board(), 5, 2);
+  assert.equal(await first, null);
+  assert.ok(workers[0].stopped);
+  onerror({});
+  onmessage({ data: { id: request.id, result: move } });
+  assert.ok(!workers[1].stopped);
+  engine.cancel();
+  assert.ok(workers[1].stopped);
+  assert.equal(await second, null);
+});
+
+test('file URLs bypass workers and cancellation skips queued local computation', async () => {
+  const { engine, workers } = setup({ protocol: 'file:' });
+  const pending = engine.run(board(), 5, 1);
+  engine.cancel();
+  assert.equal(await pending, null);
+  const result = await engine.run(board(), 5, 1, { timeMs: 0 });
+  assert.equal(result.index, 12);
+  assert.equal(workers.length, 0);
+});
+
+test('worker construction and posting failures use bounded local search', async () => {
+  for (const Worker of [
+    class { constructor() { throw new Error('unavailable'); } },
+    class { postMessage() { throw new Error('post'); } terminate() {} }
+  ]) {
+    const calls = [];
+    const engine = create({ Worker, chooseMove(...args) { calls.push(args); return analysis; } });
+    const cells = board();
+    const result = engine.run(cells, 5, 2, { timeMs: 1200, analysis: true });
+    cells[12] = 2;
+    assert.equal((await result).index, 12);
+    assert.deepEqual(calls, [[board(), 5, 2, { timeMs: 650, analysis: true }]]);
+  }
+});
+
+test('errors and hangs trigger one retry that cannot be overwritten by late replies', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let calls = 0;
+  const { engine, workers } = setup({ chooseMove(cells, size, side, options) {
+    calls++;
+    assert.equal(options.timeMs, 33);
+    return move;
+  } });
+  for (const failure of ['onerror', 'onmessageerror', 'timeout']) {
+    const pending = engine.run(board(), 5, 1, { timeMs: 33 });
+    const worker = workers.at(-1), { onmessage, onerror, request } = worker;
+    if (failure === 'timeout') t.mock.timers.tick(2000);
+    else worker[failure]({});
+    assert.ok(worker.stopped);
+    onmessage({ data: { id: request.id, result: null } });
+    onerror({});
+    t.mock.timers.tick(1);
+    assert.equal((await pending).index, 12);
+  }
+  assert.equal(calls, 3);
+});
+
+test('bad responses and illegal moves reject without blocking later runs', async () => {
+  const { engine, workers } = setup();
+  const cells = board();
+  cells[3] = 1;
+  for (const result of [null, { ...move, score: NaN }, { ...move, index: -1 },
+    { ...move, index: 25 }, { ...move, index: 3 }, { ...move, index: 1.5 }]) {
+    const pending = engine.run(cells, 5, 2);
+    workers.at(-1).reply(result);
+    await assert.rejects(pending, /Invalid search result|Illegal search move/);
+  }
+  const pending = engine.run(cells, 5, 2);
+  workers.at(-1).reply(move);
+  assert.equal((await pending).index, 12);
+});
+
+test('malformed rankings and variations reject before display and allow a retry', async () => {
+  const { engine, workers } = setup();
+  const cells = board();
+  cells[3] = 1;
+  const [best, other] = analysis.candidates;
+  const badRankings = [undefined, [], [other], [best, null], [best, best], [{ ...best, score: 0 }],
+    [best, { ...other, score: NaN }], [best, { ...other, score: 1 }],
+    [best, { ...other, index: 3 }], [best, { ...other, index: -1 }],
+    [best, ...Array.from({ length: 5 }, (_, i) => ({ index: 15 + i, score: -20 }))]];
+  const badLines = [undefined, [], [14], [12, 12], [12, 3], [12, 25], [12, 1.5], [12, 'swap']];
+  for (const invalid of [...badRankings.map(candidates => ({ candidates })), ...badLines.map(pv => ({ pv }))]) {
+    const pending = engine.run(cells, 5, 2, { analysis: true });
+    workers.at(-1).reply({ ...analysis, ...invalid });
+    await assert.rejects(pending, /Invalid search analysis/);
+  }
+  const pending = engine.run(cells, 5, 2, { analysis: true });
+  workers.at(-1).reply(analysis);
+  assert.deepEqual((await pending).pv, analysis.pv);
+});
+
+test('a local depth-zero analysis with an occupied cell remains valid', async () => {
+  const engine = create({ Worker: null });
+  const cells = board();
+  cells[12] = 1;
+  const result = await engine.run(cells, 5, 2, { analysis: true, timeMs: 0 });
+  assert.equal(result.depth, 0);
+  assert.equal(result.candidates[0].index, result.index);
+  assert.equal(result.pv[0], result.index);
+});
+
+test('failed local search can be retried', async () => {
+  let count = 0;
+  const engine = create({ Worker: null, chooseMove() {
+    if (!count++) throw new Error('search failed');
+    return move;
+  } });
+  await assert.rejects(engine.run(board(), 5, 1), /search failed/);
+  assert.equal((await engine.run(board(), 5, 1)).index, 12);
+});

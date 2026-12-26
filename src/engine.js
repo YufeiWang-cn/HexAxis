@@ -1,0 +1,120 @@
+// One search at a time. A completed worker can keep its cached board geometry.
+(() => {
+  'use strict';
+  const ai = typeof module === 'object' ? require('./ai.js') : globalThis.HexAI;
+
+  function validAnalysis({ index, score, candidates, pv }, cells) {
+    if (!Array.isArray(candidates) || candidates.length > 5 ||
+        candidates[0]?.index !== index || candidates[0].score !== score ||
+        !Array.isArray(pv) || pv[0] !== index || pv.length > cells.length) return false;
+
+    // The variation and the ranking share the first move, but neither may
+    // repeat a cell within its own list.
+    const seen = new Set();
+    const free = i => Number.isInteger(i) && cells[i] === 0 && !seen.has(i);
+    let previous = score;
+    for (const choice of candidates) {
+      if (!free(choice?.index) || !Number.isFinite(choice.score) || choice.score > previous) return false;
+      previous = choice.score;
+      seen.add(choice.index);
+    }
+    seen.clear();
+    for (const i of pv) {
+      if (!free(i)) return false;
+      seen.add(i);
+    }
+    return true;
+  }
+
+  function create({
+    Worker = globalThis.Worker,
+    protocol = globalThis.location?.protocol,
+    chooseMove = ai.chooseMove
+  } = {}) {
+    let worker = null, pending = null, serial = 0;
+
+    function discardWorker() {
+      if (!worker) return;
+      worker.onmessage = worker.onerror = worker.onmessageerror = null;
+      worker.terminate();
+      worker = null;
+    }
+
+    function cancel() {
+      if (!pending) return;
+      clearTimeout(pending.timer);
+      discardWorker();
+      pending.resolve(null);
+      pending = null;
+    }
+
+    function run(input, size, side, settings = {}) {
+      cancel();
+      return new Promise((resolve, reject) => {
+        const start = performance.now(), id = ++serial;
+        const cells = Uint8Array.from(input), options = { ...settings };
+        const budget = ai.budgetMs(options);
+        const job = pending = { resolve, timer: null };
+
+        function finish(result) {
+          clearTimeout(job.timer);
+          pending = null;
+          if (worker) worker.onmessage = worker.onerror = worker.onmessageerror = null;
+          if (!Number.isInteger(result?.depth) || result.depth < 0 ||
+              !Number.isInteger(result.nodes) || result.nodes < 0 || !Number.isFinite(result.score)) {
+            reject(new Error('Invalid search result'));
+          } else if (!Number.isInteger(result.index) || cells[result.index] !== 0) {
+            reject(new Error('Illegal search move'));
+          } else if (options.analysis && !validAnalysis(result, cells)) {
+            reject(new Error('Invalid search analysis'));
+          } else {
+            resolve({ ...result, ms: Math.round(performance.now() - start) });
+          }
+        }
+
+        function local() {
+          clearTimeout(job.timer);
+          discardWorker();
+          // Give navigation a chance to cancel before entering synchronous code.
+          job.timer = setTimeout(() => {
+            if (pending !== job) return;
+            try {
+              const timeMs = Math.min(budget, 650);
+              finish(chooseMove(cells, size, side, { ...options, timeMs }));
+            } catch (error) {
+              pending = null;
+              reject(error);
+            }
+          }, 0);
+        }
+
+        if (protocol === 'file:' || !Worker) return local();
+        try {
+          worker ??= new Worker('src/worker.js');
+          const source = worker;
+          // A terminated worker can still have events queued during a retry.
+          const active = () => pending === job && worker === source;
+          worker.onmessage = ({ data }) => {
+            if (!active()) return;
+            if (Number.isSafeInteger(data?.id) && data.id > 0 && data.id < id) return;
+            finish(data?.id === id ? data.result : null);
+          };
+          worker.onerror = worker.onmessageerror = event => {
+            event.preventDefault?.();
+            if (active()) local();
+          };
+          job.timer = setTimeout(() => {
+            if (active()) local();
+          }, Math.min(budget + 1500, 30000));
+          worker.postMessage({ id, cells, size, side, options });
+        } catch { local(); }
+      });
+    }
+
+    return Object.freeze({ run, cancel });
+  }
+
+  const api = Object.freeze({ create });
+  if (typeof module === 'object') module.exports = api;
+  else globalThis.HexEngine = api;
+})();
