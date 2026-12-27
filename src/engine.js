@@ -13,7 +13,7 @@
     return true;
   }
 
-  const proofs = new Set(['exact', 'tactic', 'search', 'virtual', 'dfpn']);
+  const proofs = new Set(['exact', 'tactic', 'search', 'virtual', 'dfpn', 'continuation']);
   function validAnalysis({ index, score, candidates, pv, played, proven, proofType, solved }, cells, side, requested) {
     if (!Array.isArray(candidates) || candidates.length > 5 ||
         candidates[0]?.index !== index || candidates[0].score !== score ||
@@ -46,6 +46,7 @@
     const rank = r => r.solved ? 3 : r.proven ? 2 : r.depth > 0 ? 1 : 0;
     if (rank(previous) !== rank(next)) return rank(next) > rank(previous) ? next : previous;
     if (previous.proven && previous.proven === next.proven) {
+      if (!!previous.shared !== !!next.shared) return previous.shared ? next : previous;
       // Depth can mean a single search iteration or an exact distance.
       // A verified pairing or a fuller exact shortlist is more useful.
       const witness = r => r.pairs?.length ? 2 : r.carrier?.length ? 1 : 0;
@@ -79,6 +80,22 @@
     if (strength(own) > strength(proof) || strength(own) === strength(proof) &&
         (own.proven !== proof.proven || (own.pv?.length || 0) >= (proof.pv?.length || 0))) return best;
     return { ...best, played: proof };
+  }
+
+  // A promotion replaces a complete search. Preserve the audit trail from
+  // this batch, not activity from another line in the position cache.
+  function promote(prior, next, manual = false) {
+    if (!prior || !next || prior === next) return prior || next;
+    const choice = prefer(next, prior);
+    if (choice === prior) return prior;
+    const changed = choice.candidates !== prior.candidates;
+    const result = { ...choice, recheck: prior.recheck, history: prior.history || [] };
+    if (changed) {
+      const event = { index: prior.index, depth: prior.depth, budgetMs: prior.budgetMs,
+        next: choice.index, nextBudgetMs: choice.budgetMs, manual };
+      result.history = [...result.history.slice(-7), event];
+    }
+    return result;
   }
 
   function create({
@@ -179,7 +196,7 @@
     return Object.freeze({ run, cancel, close });
   }
 
-  const api = Object.freeze({ create, prefer, validAnalysis });
+  const api = Object.freeze({ create, prefer, promote, validAnalysis });
   if (typeof module === 'object') module.exports = api;
   else globalThis.HexEngine = api;
 })();

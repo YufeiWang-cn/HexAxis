@@ -5,6 +5,25 @@ const { create } = require('../src/deep.js');
 
 const data = { size: 5, pieRule: true, moves: [1, 'swap', 12, 14, 17] };
 const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test('a solved winning child prompts a distance check even if its parent has an outcome proof', async () => {
+  const game = { size: 5, moves: [5,18,20,6,0,2,22,12,17,24,7,9,23,21,19,3] };
+  const task = create(game, [], () => {}, { lanes: 1, createEngine: () => ({
+    close() {}, async run(cells, size, side, options) {
+      const k = cells.filter(Boolean).length;
+      const solved = k === 16 || k === 15 && options.timeMs > 350;
+      return { index: k === 15 ? (solved ? 11 : 3) : cells.indexOf(0), solved, depth: 1,
+        budgetMs: options.timeMs, proven: k >= 15 ? 2 : undefined };
+    }
+  }) });
+  task.start(350, true);
+  await tick();
+  const { checked, results } = task.snapshot();
+  assert.equal(checked[0], 15);
+  assert.equal(results[15].recheck.reason, 'distance');
+  assert.equal(results[15].index, 11);
+  assert.ok(results[15].solved);
+});
 function deferred() {
   const calls = [], closed = [];
   function createEngine() {

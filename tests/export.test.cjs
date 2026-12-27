@@ -139,7 +139,7 @@ test('a dual-curve report preserves disjoint search segments and records multipl
     source: 'proof', proofType: 'dfpn', before: -98, after: 98, missedBlock: true, lostWin: true,
     limited: true, budgetMs: 650, mustPlay: [12], carrier: [3, 4], iterations: [{ depth: 1, index: 12, score: 45 }] });
   const file = html({ report, size: 5, deep: true });
-  assert.match(file, /HexAxis v1\.8\.0/);
+  assert.ok(file.includes('HexAxis v' + require('../package.json').version));
   assert.match(file, /漏防 · 胜局转败/);
   assert.match(file, /漏防<\/dt><dd>1/);
   assert.match(file, /胜局转败<\/dt><dd>1/);
@@ -179,4 +179,23 @@ test('an estimated leader is marked as a pick and kept distinct from a graded be
   assert.match(file, /Budget 350 ms/);
   assert.match(file, /Estimates, openings and uncertain moves are excluded/);
   assert.doesNotMatch(file, /[\u4e00-\u9fa5]/);
+});
+
+test('final position and saved revisions have their own printable evidence, without adding a move', () => {
+  const report = fixture();
+  report.coverage = { rated: 2, total: 4, proof: 2, opening: 2, preserved: 1 };
+  report.tail = { step: 4, side: 2, score: -11, best: 7, pv: [7, 11], depth: 4, budgetMs: 2000,
+    confidence: 'stable', recheck: { reason: 'close', budgetMs: 1050, initialBest: 2, finalBest: 7 },
+    history: [{ index: 7, next: 7, budgetMs: 1050, nextBudgetMs: 2000, manual: true }] };
+  const file = html({ report, size: 5 });
+  assert.match(file, /计分覆盖率 2\/4 · 50%/);
+  assert.match(file, /最终局面 · #4.*蓝方下一手　C2 → B3/);
+  assert.match(file, /追加复查 · 候选接近 · 1050 ms · C1 → C2/);
+  assert.match(file, /手动深算 · C2 \(1050 ms\) → C2 \(2000 ms\)/);
+  assert.doesNotMatch(file, /id="move-5"|undefined|NaN/);
+  const en = html({ report, size: 5, lang: 'en' });
+  assert.match(en, /Final position.*Recheck.*Manual review/);
+  assert.doesNotMatch(en, /[\u4e00-\u9fa5]/);
+  Object.assign(report.tail, { winner: 2, score: -98, searchScore: 33 });
+  assert.match(html({ report, size: 5 }), /红方视角 -98.*蓝方必胜/);
 });

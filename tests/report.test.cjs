@@ -241,6 +241,23 @@ test('stability requires consecutive completed depths, matching leaders and comp
   assert.equal(report.stable({ ...result, depth: 2, iterations: [{ ...prior, depth: 1 }, prior] }), false);
 });
 
+test('a returning leader needs a third consecutive depth to recover from a reversal', () => {
+  const search = picks => ({ index: 12, score: 55, depth: picks.length,
+    iterations: picks.map((index, i) => ({ index, depth: 1 + i, score: 55 })) });
+  assert.equal(report.stable(search([12, 14, 12])), false);
+  assert.equal(report.stable(search([12, 14, 12, 12])), false);
+  assert.equal(report.stable(search([12, 14, 12, 12, 12])), true);
+  assert.equal(report.stable(search([13, 14, 12, 12])), true);
+  const reportWith = picks => complete({ size: 5, moves: [12] }, [search(picks)]);
+  const uncertain = reportWith([12, 14, 12, 12]);
+  assert.equal(uncertain.rows[0].confidence, 'uncertain');
+  assert.equal(uncertain.coverage.uncertain, 1);
+  assert.equal(uncertain.coverage.stable, 0);
+  const settled = reportWith([12, 14, 12, 12, 12]);
+  assert.equal(settled.coverage.stable, 1);
+  assert.equal(settled.coverage.rated, 0);
+});
+
 test('search curve is aligned, red-relative and leaves unknown positions blank', () => {
   const analyses = [];
   analyses[1] = { depth: 3, index: 11, score: 440 };
@@ -301,7 +318,10 @@ test('a proved child can establish a winning move, without claiming an optimal d
   assert.deepEqual(result.proofScores.slice(-2), [98, 98]);
   assert.deepEqual(result.searchScores.slice(-2), [25, 98]);
   assert.equal(result.rows.at(-2).after, 98);
-  assert.equal(row.grade, 0);
+  assert.equal(row.grade, null);
+  assert.equal(row.reason, 'proven');
+  assert.equal(row.confidence, 'proof');
+  assert.equal(result.players[1].hits, result.rows.slice(0, -1).filter(r => r.color === 1 && r.grade === 0).length);
   assert.equal(row.best, 4);
   assert.equal(row.proofType, 'continuation');
   assert.deepEqual(row.pv, [4, 6, 12, 21, 22]);
@@ -318,10 +338,157 @@ test('a different move with only a win certificate cannot claim the fastest win'
     pv: [12, 21, 22], depth: 3, played: { index: 4, score: 750000, proven: 1, proofType: 'search', pv: [4] } };
   const row = complete(data, analyses).rows.at(-1);
   assert.equal(row.grade, null);
+  assert.equal(row.reason, 'proven');
+  assert.equal(row.confidence, 'proof');
   assert.equal(row.best, 12);
   assert.equal(row.beforeDistance, 3);
   assert.equal(row.afterDistance, null);
   assert.equal(row.lossOfTempo, null);
+});
+
+test('a winning move at the nine-cell boundary earns a hit only after proving optimal distance', t => {
+  // The three winning blue moves have lengths 5, 5 and 7. A solved
+  // child alone cannot tell those choices apart.
+  t.mock.method(performance, 'now', () => 0);
+  const prefix = coords('A2 D4 A5 B2 A1 C1 C5 C3 C4 E5 C2 E2 D5 B5 E4');
+  const { cells, side } = replay(5, prefix);
+  for (const [move, length] of [['B3', 5], ['A4', 5], ['D1', 7]]) {
+    const played = parseCoord(move, 5);
+    const data = { size: 5, moves: [...prefix, played] };
+    const quick = complete(data), row = quick.rows.at(-1);
+    assert.equal(row.beforeDistance, null);
+    assert.equal(row.afterDistance + 1, length);
+    assert.equal(row.reason, 'proven');
+    assert.equal(row.confidence, 'proof');
+    assert.equal(row.grade, null);
+    assert.equal(quick.players[2].hits, 0);
+    assert.equal(quick.players[2].n, 0);
+    assert.equal(quick.coverage.preserved, 1);
+    const analyses = [];
+    analyses[prefix.length] = require('../src/ai.js').chooseMove(cells, 5, side,
+      { level: 'hard', timeMs: 350, analysis: true, played });
+    const solved = complete(data, analyses), last = solved.rows.at(-1);
+    assert.equal(last.confidence, 'exact');
+    assert.equal(last.beforeDistance, 5);
+    assert.equal(last.lossOfTempo, length - 5);
+    assert.equal(last.grade, length === 5 ? 0 : 1);
+    assert.equal(solved.players[2].n, 1);
+    assert.equal(solved.players[2].hits, Number(length === 5));
+    assert.equal(solved.players[2].points, length === 5 ? 100 : 95);
+    assert.equal(solved.coverage.preserved, 0);
+  }
+});
+
+test('two opposing winning cells stay outside accuracy even when every reply has exact distance', t => {
+  t.mock.method(performance, 'now', () => 0);
+  const moves = coords('B1 E5 B2 D5 B3 C5 C1 E1 C2 E2 C3 E3 B4 E4');
+  const analyses = [];
+  for (const k of [13, 14]) {
+    const { cells, side } = replay(5, moves.slice(0, k));
+    analyses[k] = require('../src/ai.js').chooseMove(cells, 5, side,
+      { level: 'hard', timeMs: 350, analysis: true, played: moves[k] });
+  }
+  const quick = complete({ size: 5, moves }), solved = complete({ size: 5, moves }, analyses);
+  assert.equal(solved.rows.at(-1).beforeDistance, 2);
+  assert.equal(solved.rows.at(-1).afterDistance, 1);
+  for (const result of [quick, solved]) {
+    assert.equal(result.rows.at(-1).reason, 'alreadyLost');
+    assert.equal(result.rows.at(-1).grade, null);
+    assert.equal(result.players[2].n, 0);
+    assert.equal(result.players[2].hits, 0);
+    assert.equal(result.players[2].points, 0);
+    assert.equal(result.coverage.noChoice, 1);
+  }
+  // Own immediate connections take precedence, even with multiple threats.
+  const before = { side: 1, wins: [3], blocks: [7, 9] };
+  assert.equal(report.grade([before, {}], 5, [3], 0, false).grade, 0);
+});
+
+test('final-position verification is retained without inventing a move, a grade or a second recheck', () => {
+  const data = { size: 9, moves: [40, 39, 41] };
+  const analyses = [];
+  const recheck = { reason: 'unstable', initialBest: 30, finalBest: 31, budgetMs: 1050, kept: false };
+  const best = { index: 31, score: 440, pv: [31, 32] };
+  analyses[3] = { ...best, recheck, depth: 3, budgetMs: 1050, candidates: [best],
+    iterations: [{ index: 31, depth: 2, score: 300 }, { index: 31, depth: 3, score: 440 }] };
+  const quick = complete(data), result = complete(data, analyses);
+  assert.equal(quick.tail, null);
+  assert.equal(result.tail.step, 3);
+  assert.equal(result.tail.side, 2);
+  assert.equal(result.tail.best, 31);
+  assert.equal(result.tail.confidence, 'stable');
+  assert.equal(result.tail.score, result.scores.at(-1));
+  assert.equal(result.tail.searchScore, -72);
+  assert.equal(result.tail.depth, 3);
+  assert.equal(result.tail.budgetMs, 1050);
+  assert.deepEqual(result.tail.pv, [31, 32]);
+  assert.deepEqual(result.tail.recheck, recheck);
+  assert.deepEqual(result.tail.candidates, [best]);
+  assert.deepEqual(result.rows, quick.rows);
+  assert.deepEqual(result.coverage, quick.coverage);
+  assert.deepEqual(result.players, quick.players);
+  recheck.initialBest = 6;
+  assert.equal(result.tail.recheck.initialBest, 30);
+  const ended = [];
+  ended[finished.moves.length] = analyses[3];
+  assert.equal(complete(finished, ended).tail, null);
+});
+
+test('only local searches add tail metadata and the retained promotion history stays attached to each step', () => {
+  const data = { size: 5, moves: [...opening, 12] };
+  const analyses = [];
+  const history = [{ index: 4, next: 20, budgetMs: 350, nextBudgetMs: 2000, depth: 3, manual: true }];
+  analyses[7] = { index: 20, history, budgetMs: 2000, depth: 4, score: 100 };
+  analyses[8] = { witness: { index: 20, proven: 1 } };
+  assert.equal(complete(data, analyses).tail, null);
+  analyses[8] = { index: 20, proven: 1, pv: [20], proofType: 'continuation', shared: true };
+  assert.equal(complete(data, analyses).tail, null);
+  const promotion = { index: 8, next: 20, budgetMs: 800, nextBudgetMs: 0, depth: 3, manual: false };
+  analyses[8].history = [promotion];
+  const { rows, tail } = complete(data, analyses);
+  assert.deepEqual(rows[7].history, history);
+  assert.deepEqual(tail.history, [promotion]);
+  assert.equal(tail.winner, 1);
+  assert.equal(tail.confidence, 'proof');
+  assert.equal(tail.best, 20);
+  assert.deepEqual(tail.pv, [20]);
+  assert.equal(tail.score, 98);
+  assert.equal(rows[6].history.length, 0);
+  history[0].budgetMs = promotion.budgetMs = 100;
+  assert.equal(rows[7].history[0].budgetMs, 350);
+  assert.equal(tail.history[0].budgetMs, 800);
+});
+
+test('a proved final outcome without a continuation never certifies an unrelated heuristic reply', () => {
+  const data = { size: 9, moves: [40, 39, 41] };
+  const analyses = [];
+  analyses[2] = { played: { index: 41, proven: 2, pv: [41], proofType: 'search' } };
+  analyses[3] = { index: 31, depth: 3, score: -440, pv: [31, 32] };
+  const { tail } = complete(data, analyses);
+  assert.equal(tail.winner, 2);
+  assert.equal(tail.score, -98);
+  assert.equal(tail.searchScore, 72);
+  assert.equal(tail.confidence, 'proof');
+  assert.equal(tail.best, undefined);
+  assert.deepEqual(tail.pv, []);
+});
+
+test('coverage partitions the decision rows without double counting preserved wins and rated moves', () => {
+  for (const data of [finished, { size: 5, moves: [] }, { size: 5, moves: [0, 'swap', 1], pieRule: true },
+    { size: 5, moves: [...opening, 12] }, { size: 5, moves: [1, 24, 6, 23, 11, 22, 16, 12] }]) {
+    const { coverage, rows, players } = complete(data);
+    assert.equal(coverage.total, rows.length);
+    assert.equal(coverage.rated, players[1].n + players[2].n);
+    assert.equal(coverage.preserved, rows.filter(row => row.reason === 'proven').length);
+    assert.ok(coverage.preserved <= coverage.proof);
+    assert.equal(coverage.noChoice, rows.filter(row => row.reason === 'alreadyLost').length);
+    let count = coverage.noChoice;
+    for (const key of ['exact', 'proof', 'stable', 'estimate', 'uncertain', 'opening']) {
+      assert.equal(coverage[key], rows.filter(row => row.reason !== 'alreadyLost' && row.confidence === key).length);
+      count += coverage[key];
+    }
+    assert.equal(count, rows.length);
+  }
 });
 
 test('independent exhaustive search verifies all nine entrances to the solved endgame', () => {

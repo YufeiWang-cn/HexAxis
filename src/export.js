@@ -50,6 +50,8 @@ figure svg{width:100%;display:block}
 .key{border-left:3px solid #df9b32;background:#fff8e9;padding:12px 16px;margin:18px 0 6px}
 .key strong,.star{color:var(--gold)}.key a{margin-left:10px}
 .details{overflow-x:auto}
+.final,.coverage{background:#f2f5f8;padding:12px 16px;margin:16px 0;break-inside:avoid}
+.final .head,.coverage .head{margin:0 0 8px}.final small{display:block}
 table{width:100%;border-collapse:collapse;font-size:13px;min-width:685px}
 th,td{text-align:left;padding:9px 7px;vertical-align:top}
 th{font-size:12px;color:var(--muted);background:#f2f5f8;white-space:nowrap}
@@ -141,7 +143,7 @@ footer{padding-top:15px}
       onePly: t('比较全部合法落点的静态评分', 'Static scores for all legal moves'),
       deep: t('比较同一深度下的推荐与实战评分', 'Recommended and played scores at the same depth'),
       exact: t('比较已解出的胜负和终局距离', 'Solved outcome and distance to the end'),
-      proven: t('保留已证明的胜势', 'Retains a proven win'),
+      proven: t('已证保胜，未确认最短胜距', 'Win retained, shortest win unconfirmed'),
       forced: t('直接连通两边获胜', 'Connects both edges immediately'),
       block: t('封住对手唯一的直接胜点', 'Blocks the only immediate threat'),
       missedWin: t('错过直接胜点', 'Misses an immediate win'),
@@ -153,11 +155,13 @@ footer{padding-top:15px}
     };
     const confidence = {
       exact: t('精解', 'Exact'), proof: t('已证', 'Proven'), stable: t('稳定', 'Stable'),
-      estimate: t('估分', 'Estimate'), uncertain: t('待核实', 'Uncertain'), opening: t('开局', 'Opening')
+      estimate: t('估分', 'Estimate'), uncertain: t('待核实', 'Uncertain'), opening: t('开局', 'Opening'),
+      noChoice: t('无选择', 'Forced loss')
     };
     const reviewReasons = {
       conflict: t('判断冲突', 'Conflict'), missing: t('实战待证', 'Unproven move'),
-      critical: t('关键手', 'Key move'), unstable: t('首选不稳', 'Unstable leader'), close: t('候选接近', 'Close scores')
+      critical: t('关键手', 'Key move'), unstable: t('首选不稳', 'Unstable leader'), close: t('候选接近', 'Close scores'),
+      distance: t('胜距待证', 'Unverified distance')
     };
     const player = s => s === 1 ? t('红方', 'Red') : t('蓝方', 'Blue');
     const coord = i => i === 'swap' ? t('换边', 'Swap') :
@@ -208,6 +212,44 @@ footer{padding-top:15px}
         `<small>${label}　${pv.map(coord).join(' → ')}</small>` : '';
     }
 
+    function changes(row) {
+      const check = row.recheck;
+      const extra = check && Object.hasOwn(reviewReasons, check.reason) ? '<small>' +
+        t('追加复查', 'Recheck') + ' · ' + reviewReasons[check.reason] + ' · ' + number(check.budgetMs) + ' ms · ' +
+        coord(check.initialBest) + ' → ' + coord(check.finalBest) +
+        (check.kept ? t(' · 保留原结果', ' · Kept prior result') : '') + '</small>' : '';
+      const time = ms => ms === 0 ? t('沿用局面证明', 'Shared position proof') : number(ms) + ' ms';
+      return extra + (Array.isArray(row.history) ? row.history.map(h =>
+        '<small>' + (h?.manual ? t('手动深算', 'Manual review') : t('证明更新', 'Proof update')) +
+        ' · ' + coord(h?.index) + ' (' + time(h?.budgetMs) + ') → ' +
+        coord(h?.next) + ' (' + time(h?.nextBudgetMs) + ')</small>').join('') : '');
+    }
+
+    function coverage(c) {
+      if (!c) return '';
+      const rate = Math.round(100 * count(c.rated) / (count(c.total) || 1));
+      const title = t('计分覆盖率', 'Graded share') + ' ' + count(c.rated) + '/' + count(c.total) + ' · ' + rate + '%';
+      return '<section class="coverage">' + heading(t('证据分布', 'Evidence'), title) +
+        '<dl class="metrics">' + Object.keys(confidence).map(k => metric(confidence[k], count(c[k]))).join('') +
+        '</dl><p>' + t('已证中仅确认保胜', 'Wins without a confirmed shortest distance') +
+        ' · ' + count(c.preserved) + '</p></section>';
+    }
+
+    function finalBoard(r) {
+      if (!r) return '';
+      const verdict = r.winner === 1 || r.winner === 2 ? player(r.winner) + t('必胜', ' wins with best play') :
+        Object.hasOwn(confidence, r.confidence) ? confidence[r.confidence] : dash;
+      const budget = r.budgetMs === 0 ? t('沿用局面证明', 'Shared position proof') :
+        t('预算 ', 'Budget ') + number(r.budgetMs) + ' ms';
+      const best = Array.isArray(r.pv) && r.pv.length ? r.pv.map(coord).join(' → ') : coord(r.best);
+      return '<section class="final">' + heading(t('最终局面', 'Final position') + ' · #' + count(r.step),
+        t('红方视角 ', 'Red perspective ') + number(r.winner ? r.score : r.searchScore ?? r.score)) +
+        '<b>' + player(r.side) + t('下一手　', ' to play　') + best + '</b><small>' + verdict +
+        ' · ' + budget + t(' · 深度 ', ' · Depth ') + count(r.depth) +
+        (r.limited ? t(' · 主线程降级', ' · Main-thread fallback') : '') + '</small>' +
+        changes(r) + '</section>';
+    }
+
     function move(row, i) {
       const step = i + 1;
       const g = row.grade;
@@ -222,7 +264,8 @@ footer{padding-top:15px}
       const swing = row.flag === 'swing' ? ' · ' + t('评分突变', 'Score swing') : '';
       const checked = Number.isFinite(row.budgetMs) && row.budgetMs >= 0;
       const depth = checked || row.depth > 0 ? ' · ' + t('深度 ', 'Depth ') + count(row.depth) : '';
-      const budget = checked ? ' · ' + t('预算 ', 'Budget ') + row.budgetMs + ' ms' : '';
+      const budget = row.budgetMs === 0 && !row.depth ? t(' · 沿用局面证明', ' · Shared position proof') :
+        checked ? ' · ' + t('预算 ', 'Budget ') + row.budgetMs + ' ms' : '';
       const limit = row.limited ? ' · ' + t('主线程降级', 'Main-thread fallback') : '';
       const certainty = Object.hasOwn(confidence, row.confidence) ? ' · ' + confidence[row.confidence] : '';
       const events = [row.missedWin && t('漏掉一步胜', 'Missed win'),
@@ -235,11 +278,7 @@ footer{padding-top:15px}
         `<small>${caption}　${indices.map(coord).join(' / ')}</small>` : '';
       const pair = row.source === 'deep' ? ` (${number(row.bestScore)} / ${number(row.playedScore)})` : '';
       const extra = row.move === row.best ? '' : line(t('实战变化', 'Played line'), row.playedPv, row.move);
-      const check = row.recheck;
-      const recheck = check && Object.hasOwn(reviewReasons, check.reason) ? '<small>' +
-        t('追加复查', 'Recheck') + ' · ' + reviewReasons[check.reason] + ' · ' + number(check.budgetMs) + ' ms · ' +
-        coord(check.initialBest) + ' → ' + coord(check.finalBest) +
-        (check.kept ? t(' · 保留原结果', ' · Kept prior result') : '') + '</small>' : '';
+      const recheck = changes(row);
       const distance = Number.isInteger(row.beforeDistance) && Number.isInteger(row.afterDistance) ?
         '<small>' + t('最优手数', 'Optimal plies') + ' ' + count(row.beforeDistance) + ' · ' +
         t('实战手数', 'Played plies') + ' ' + count(row.afterDistance + 1) +
@@ -285,13 +324,14 @@ footer{padding-top:15px}
   <header>
     <div><b class="brand"><svg aria-hidden="true" width="31" height="22" viewBox="0 0 31 22">
       <path d="M5 0H14L19 8L14 16H5L0 8Z" fill="#cf432e"/>
-      <path d="M17 6H26L31 14L26 22H17L12 14Z" fill="#285ecc"/></svg>HexAxis v1.8.0</b>
+      <path d="M17 6H26L31 14L26 22H17L12 14Z" fill="#285ecc"/></svg>HexAxis v1.9.0</b>
       <h1>${title}</h1></div>
     <p>${size} × ${size}　·　${rows.length} ${t('手', 'moves')}　·　${rules}<br>
       ${deep ? t('深度复盘', 'Deep review') : t('快速复盘', 'Quick review')}</p>
   </header>
   <section class="summary">${summary(1)}${summary(2)}</section>
   <div class="legend">${legend}</div>
+  ${coverage(report.coverage)}
   ${swap ? `<p>${t('统计和用时按最终执色归属，实战栏按落子时的颜色显示。',
     'Totals and times use final colors. Played moves show colors at the time.')}</p>` : ''}
   <figure>
@@ -306,6 +346,7 @@ footer{padding-top:15px}
       t('最长 ', 'Longest ') + duration(peak) : t('无计时数据', 'No times recorded'))}
     ${clock ? `<div class="clock">${clock}</div>` : ''}
   </figure>
+  ${finalBoard(report.tail)}
   ${keys.size ? `<aside class="key">${focus}${links ?
     `　${t('关键手', 'Key moves')}${links}` : ''}</aside>` : ''}
   ${heading(t('逐手分析', 'Move analysis'), t('分差为推荐评分减实战评分',
@@ -315,8 +356,8 @@ footer{padding-top:15px}
     ${start ? `<tbody>${start}</tbody>` : ''}${rows.map(move).join('')}
   </table></div>
   <footer>
-    ${t('准确度只计入精解、证明与明确攻防。参考档次、开局与待核实的走法不计分。稳定表示至少完成三层，最近两层首选相同且评分同向。',
-      'Accuracy includes exact solutions, proofs and forced tactics. Estimates, openings and uncertain moves are excluded. Stable means depth three or more with the same leader and score sign in the last two iterations.')}
+    ${t('准确度只计入精解、明确的胜负变化与一步攻防。仅保胜但未知最短胜距、无法兼防、估算和开局不计分。稳定估算仍可能被后续搜索推翻。',
+      'Accuracy includes exact decisions, proven reversals and forced tactics. Estimates, openings and uncertain moves are excluded, as are unranked wins and unavoidable immediate losses. Stable estimates can still change.')}
     ${t('准确度按六档评级取平均值（100、95、85、65、35、0），不含未评级手。按落子数等分前、中、后三段。',
       'Accuracy averages graded moves (100, 95, 85, 65, 35, 0), excluding ungraded moves. Phases divide stone placements into thirds.')}
     ${t('一步快评与搜索分差使用不同尺度，不能直接比较。局势评分不代表胜率。横线表示无数据或不适用。',

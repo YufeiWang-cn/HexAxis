@@ -73,12 +73,13 @@
       id('choices').querySelector('[aria-pressed=true]')?.focus({ preventScroll: true });
     };
 
-    function render(match, result, { failure, playback, evidence }) {
+    function render(match, result, { failure, playback, evidence, observe }) {
       if (result !== lastInsight) selected = 0;
       lastInsight = result;
       const { state, moves, cursor } = match;
       const { size } = match.options;
       const points = timeline(size, moves, cursor, result, evidence);
+      observe(match, points);
       if (match.options.pieRule) {
         for (const point of points.slice(1, 3)) point.flag = null;
       }

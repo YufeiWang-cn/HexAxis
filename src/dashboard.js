@@ -75,8 +75,19 @@
     root.onclick = e => { if (e.target.dataset.curve) show(e.target.dataset.curve); };
   }
 
+  function changes(row, name) {
+    const check = row.recheck;
+    const time = ms => ms ? ms + ' ms' : t('sharedProof');
+    const revisions = (row.history || []).map(h => '<p class="revision-note">' +
+      t(h.manual ? 'manualReview' : 'proofUpdate') + ' · ' + name(h.index) + ' (' + time(h.budgetMs) +
+      ') → ' + name(h.next) + ' (' + time(h.nextBudgetMs) + ')</p>').join('');
+    return (check ? '<p class="check-note">' + t('verifiedExtra') + ' · ' + t('extra_' + check.reason) +
+      ' · ' + check.budgetMs + ' ms · ' + name(check.initialBest) + ' → ' + name(check.finalBest) +
+      (check.kept ? ' · ' + t('retained') : '') + '</p>' : '') + revisions;
+  }
   function research(row, name) {
-    if (!row.depth) return '';
+    if (!row.depth && row.budgetMs == null) return '';
+    if (!row.depth && row.budgetMs === 0) return '<p>' + t('sharedProof') + '</p>';
     const leaders = row.iterations.map(it => '<span title="' + t('depth') + ' ' + it.depth + '">' +
       '<small>' + it.depth + '</small> ' + name(it.index) + '</span>').join('');
     const list = row.candidates.slice(0, 5).map((c, i) => {
@@ -110,6 +121,32 @@
         '　·　' + t('missedBlocks') + ' ' + stats.missedBlocks + '</div></div>';
   }
 
+  const categories = ['exact', 'proof', 'stable', 'estimate', 'uncertain', 'opening', 'noChoice'];
+  const category = row => row.reason === 'alreadyLost' ? 'noChoice' : row.confidence;
+
+  function coverage(c) {
+    const rate = Math.round(100 * c.rated / (c.total || 1));
+    const active = categories.filter(k => c[k]);
+    return '<section class="coverage"><div><b>' + t('coverage') + '</b><small>' + t('coverageRate') +
+      '　' + c.rated + '/' + c.total + ' · ' + rate + '%</small></div><div class="coverage-bar">' +
+      active.map(k => '<i class="cat-' + k + '" style="flex:' + c[k] + '"></i>').join('') +
+      '</div><div class="coverage-filters" role="group" aria-label="' + t('coverageHint') + '">' +
+      active.map(k => '<button class="cat-' + k + '" data-group="' + k + '">' +
+        t('confidence_' + k) + ' <b>' + c[k] + '</b></button>').join('') +
+      (c.preserved ? '<button data-group="preserved">' + t('confidence_preserved') +
+        ' <b>' + c.preserved + '</b></button>' : '') + '</div></section>';
+  }
+  function finalBoard(tail, name) {
+    if (!tail) return '';
+    const verdict = tail.winner ? t('proven' + tail.winner) : t('confidence_' + tail.confidence);
+    const line = tail.pv?.length ? tail.pv.slice(0, 7).map(name).join(' → ') : '–';
+    const score = tail.winner ? tail.score : tail.searchScore ?? tail.score;
+    return '<section class="final-board"><div><b>' + t('finalBoard') + ' · #' + tail.step +
+      '</b><button data-after="' + tail.step + '">' + t('turn' + tail.side) + icon('next') +
+      '</button></div><p>' + verdict + ' · ' + t('redView') + ' ' + (score > 0 ? '+' : '') + score +
+      '</p><p><strong>' + t('nextPlay') + '</strong>　' + line + '</p>' + changes(tail, name) +
+      '<details><summary>' + t('showDecision') + '</summary>' + research(tail, name) + '</details></section>';
+  }
   function overview(report, name, deep) {
     const { rows, players, phases, highlight } = report;
     const hist = grades.map((key, i) => '<span class="g' + i + '">' + t(key) + ' ' +
@@ -134,8 +171,9 @@
     }
     const red = rows.filter(r => r.color === 1).length;
     return '<div class="summary-pair">' + card(players[1], 1, red) + card(players[2], 2, rows.length - red) +
-      '</div><div class="grade-key">' + hist + '</div>' + callout +
+      '</div><div class="grade-key">' + hist + '</div>' + coverage(report.coverage) + callout +
       (deep ? '<section class="review-plot"></section>' : '') +
+      finalBoard(report.tail, name) +
       '<h3>' + t('byPhase') + '</h3><div class="phase-table">' + phaseRows.join('') +
       '</div><h3>' + t('clockChart') + '</h3>' + clock +
       (report.swap ? '<p>' + t('swappedStats') + '</p>' : '') +
@@ -160,19 +198,18 @@
       const events = [row.missedWin && 'missedWin', row.missedBlock && 'missedBlock', row.lostWin && 'lostWin'].filter(Boolean);
       const history = t('lineScore') + ' ' + row.before + ' → ' + row.after;
       const title = events.length ? events.map(t).join(' · ') : t(row.reason);
+      const hint = row.reason === 'proven' ? 'keptWinHint' : row.reason === 'alreadyLost' ? 'noChoiceHint' : '';
       const score = row.source === 'deep' ? '<p>' + t('depth') + ' ' + row.depth + ' · ' +
         t('played') + ' ' + row.playedScore + ' · ' + t('best') + ' ' + row.bestScore + ' · Δ' + row.gap +
         ' ' + t('searchUnits') + '</p>' : '';
-      const check = row.recheck;
-      const recheck = check ? '<p class="check-note">' + t('verifiedExtra') + ' · ' + t('extra_' + check.reason) +
-        ' · ' + check.budgetMs + ' ms · ' + name(check.initialBest) + ' → ' + name(check.finalBest) +
-        (check.kept ? ' · ' + t('retained') : '') + '</p>' : '';
+      const recheck = changes(row, name);
       const distance = Number.isInteger(row.beforeDistance) && Number.isInteger(row.afterDistance) ?
         '<p class="distance-note">' + t('distanceBest') + ' ' + row.beforeDistance + ' · ' +
         t('distancePlayed') + ' ' + (row.afterDistance + 1) + (row.lossOfTempo > 0 ?
           ' · ' + t(row.afterDistance + 1 > row.beforeDistance ? 'winDelayed' : 'defenseLost') +
           ' ' + row.lossOfTempo + ' ' + t('plies') : '') + '</p>' : '';
       return '<div class="evidence" id="evidence' + row.step + '" hidden><b>' + title + '</b>' +
+        (hint ? '<p>' + t(hint) + '</p>' : '') +
         '<p>' + history + '</p>' + score + distance + recheck + (row.pv.length ? '<p>' + t('best') + '　' +
           row.pv.slice(0, 9).map(name).join(' → ') + '</p>' : '') +
         (row.playedPv?.length && row.move !== row.best ? '<p>' + t('played') + '　' +
@@ -183,8 +220,13 @@
         button.setAttribute('aria-pressed', String(button.dataset.filter === filter));
       }
       const stars = filter === 'stars';
-      id('jumpNote').textContent = t(stars ? 'goAfter' : 'jumpBack');
+      const group = categories.includes(filter) || filter === 'preserved';
+      for (const button of view.querySelectorAll('[data-group]')) {
+        button.setAttribute('aria-pressed', String(button.dataset.group === filter));
+      }
+      id('jumpNote').textContent = (group ? t('confidence_' + filter) + ' · ' : '') + t(stars ? 'goAfter' : 'jumpBack');
       const items = report.rows.filter(row => stars ? note(row.step).star :
+        filter === 'preserved' ? row.reason === 'proven' : group ? category(row) === filter :
         filter === 'allMoves' || report.keys.includes(row.step));
       list.innerHTML = items.map(row => {
         const { step, move, best, side, ms, reason, gap } = row;
@@ -241,10 +283,13 @@
         list.scrollTop = top;
         if (filter !== 'stars') list.querySelector('[data-star="' + star + '"]').focus({ preventScroll: true });
         else view.querySelector('[data-filter=stars]').focus({ preventScroll: true });
-      } else if (next) {
-        filter = next;
+      } else if (next || button.dataset.group) {
+        filter = next || (filter === button.dataset.group ? 'allMoves' : button.dataset.group);
         redraw();
         list.scrollTop = 0;
+        if (button.dataset.group && matchMedia('(max-width: 840px)').matches) {
+          list.closest('.move-grades').scrollIntoView({ block: 'start' });
+        }
       }
     };
     redraw();

@@ -7,6 +7,7 @@ const ai = require('../src/ai.js');
 const review = require('../src/review.js');
 const report = require('../src/report.js');
 const { proveFrontier } = require('../src/search.js');
+const { boundary, wide } = require('./midgame.cjs');
 const N = 5, cells = Array.from({ length: N * N }, (_, i) => i);
 const seed = 20260504;
 let state = seed;
@@ -134,6 +135,20 @@ for (const name of ['wrongMove','wrongBest','noWinningBest','wrongChart','wrongP
   assert.equal(counts[name], 0, name);
 }
 
+// Unlike the sample above, this root has two simultaneous enemy wins.
+// All placements lose immediately. Exact ties must not award accuracy.
+const trapped = [1, 0, 2, 3, 8, 4, 11, 6, 16, 7, 21, 14, 22, 17, 24, 18];
+const forced = oracle(trapped), trace = review.timeline(ai.evaluate, 500);
+assert.equal(forced.scores.size, 9);
+for (const [move, score] of forced.scores) {
+  assert.ok(score < 0 && forced.distance(score) === 2);
+  const line = [...trapped, move], points = trace(N, line);
+  assert.equal(points[16].distance, 2);
+  const row = report.grade(points, N, line, 16, false);
+  assert.equal(row.reason, 'alreadyLost');
+  assert.equal(row.grade, null);
+}
+
 // A 19-cell challenge, with an independently verified unique win. Surround
 // the board with connected strips of each player's own target edges. This
 // preserves the game tree without introducing an extra legal placement.
@@ -177,6 +192,47 @@ for (let size = 5, input = middle; size <= 13; input = frame(input, size), size 
 }
 assert.equal(coverage.correct, 20);
 console.log(coverage);
+
+// Both winning and losing roots at the expanded frontier. Check every
+// published child against the reference set, not just the first move.
+const expanded = { roots: 0, losingRoots: 0, proofs: 0, maxVisits: 0, budget: 120000 };
+for (const { size, empty, cells, side, played, wins } of boundary) {
+  const seen = new Set(), before = cells.slice();
+  const result = proveFrontier(cells, side, played, visits => {
+    expanded.maxVisits = Math.max(expanded.maxVisits, visits);
+    return visits <= expanded.budget;
+  }, proof => {
+    assert.equal(cells[proof.index], 0);
+    assert.ok(!seen.has(proof.index));
+    seen.add(proof.index);
+    assert.equal(proof.proven, wins.includes(proof.index) ? side : 3 - side);
+    assert.equal(proof.pv[0], proof.index);
+    const copy = cells.slice();
+    let player = side;
+    for (const [k, move] of proof.pv.entries()) {
+      assert.equal(copy[move], 0);
+      copy[move] = player;
+      assert.equal(!!rules.winningPath(copy, size, player).length, k + 1 === proof.pv.length);
+      player = 3 - player;
+    }
+    assert.equal(3 - player, proof.proven);
+  });
+  assert.deepEqual(cells, before);
+  assert.equal(result?.winner, wins.length ? side : 3 - side);
+  assert.ok(seen.has(result.move));
+  assert.equal(result.played?.index, played);
+  assert.equal(result.played.proven, 3 - side);
+  if (wins.length) assert.ok(wins.includes(result.move));
+  else {
+    assert.equal(seen.size, empty);
+    expanded.losingRoots++;
+  }
+  expanded.roots++;
+  expanded.proofs += seen.size;
+}
+assert.equal(expanded.roots, 8);
+assert.equal(expanded.losingRoots, 2);
+console.log(expanded);
 
 // Timed runs report actual proof coverage separately. Wall-clock pressure
 // may leave a result unproved, but a claimed win must always be correct.
@@ -235,3 +291,30 @@ assert.ok(timed.correctPicks >= 13, 'Timed leading moves regressed');
 assert.ok(timed.firstProved >= 12, 'Timed root proof coverage regressed');
 assert.ok(timed.replyProved >= 10, 'Timed refutation coverage regressed');
 assert.ok(timed.pairedResponses >= 2, 'Missing paired virtual responses');
+
+// Keep real-clock observations distinct from fixed-work assertions above
+// and the deterministic play + analysis tests in midgame.test.cjs.
+for (const group of [boundary, wide]) {
+  const observed = { boards: group === boundary ? '5/7' : '9/11/13', timeMs: 350, attempts: 0,
+    winnable: 0, winningPicks: 0, rootProofs: 0, refutations: 0 };
+  for (const { size, cells, side, played, wins } of group) {
+    const before = cells.slice();
+    const answer = ai.chooseMove(cells, size, side, { level: 'hard', analysis: true, played, timeMs: observed.timeMs });
+    observed.attempts++;
+    assert.deepEqual(cells, before);
+    assert.equal(cells[answer.index], 0);
+    if (wins.length) observed.winnable++;
+    if (wins.includes(answer.index)) observed.winningPicks++;
+    if (answer.proven) {
+      assert.equal(answer.proven, wins.length ? side : 3 - side);
+      if (wins.length) assert.ok(wins.includes(answer.index));
+      observed.rootProofs++;
+    }
+    if (answer.played?.proven) {
+      assert.equal(answer.played.index, played);
+      assert.equal(answer.played.proven, 3 - side);
+      observed.refutations++;
+    }
+  }
+  console.log(observed);
+}

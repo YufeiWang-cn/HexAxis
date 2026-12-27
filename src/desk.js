@@ -52,11 +52,24 @@
     const identity = match => JSON.stringify([match.options.size, match.options.pieRule, match.moves, match.times]);
     // Keep verified outcomes separate from heuristic scores. A fast report
     // must not contradict a proof the player has already seen on the board.
-    const proofs = new Map();
+    const proofs = new Map(), positions = new Map();
+    const positionKey = (match, step) => [match.options.size, +match.options.pieRule,
+      ...match.moves.slice(0, step)].join('.');
+    function observe(match, points) {
+      for (const [step, point] of points.entries()) {
+        if (!point.winner || point.best === undefined || match.options.pieRule && step < 2) continue;
+        const key = positionKey(match, step), prior = positions.get(key);
+        if (prior && (prior.solved || !point.solved)) continue;
+        const proof = HexReview.witness(point);
+        if (!proof) continue;
+        positions.set(key, proof);
+        if (positions.size > 340) positions.delete(positions.keys().next().value);
+        if (cached && progress?.status !== 'running' && cachedKey === identity(match)) cached = null;
+      }
+    }
     // A result can contain two proofs: the position and the actual move.
     // A sibling branch (or a tail with no next move) needs its own copy.
-    const proofKey = (match, step) => [match.options.size, +match.options.pieRule,
-      ...match.moves.slice(0, step), '@' + (match.moves[step] ?? '-')].join('.');
+    const proofKey = (match, step) => positionKey(match, step) + '.@' + (match.moves[step] ?? '-');
     function remember(result) {
       if (!result?.proven && !result?.solved && !result?.played?.proven) return;
       const { match } = session;
@@ -79,11 +92,30 @@
       }
     }
 
+    function known(match, step) {
+      return HexEngine.prefer(positions.get(positionKey(match, step)), proofs.get(proofKey(match, step)));
+    }
     function evidence(match) {
       const batch = complete && identity(match) === cachedKey ? complete.results : null;
-      if (!proofs.size) return batch;
+      if (!proofs.size && !positions.size) return batch;
       return Array.from({ length: match.moves.length + 1 }, (_, step) =>
-        HexEngine.prefer(proofs.get(proofKey(match, step)), batch?.[step]));
+        HexEngine.prefer(known(match, step), batch?.[step]));
+    }
+
+    // Archive exactly the results used to build the report. Never replace
+    // a pending resume snapshot, or mutate the worker's in-flight results.
+    function mergeProofs(batch) {
+      const match = session.match;
+      if (identity(match) !== cachedKey) return batch;
+      const results = batch.results.map((r, k) => r && HexEngine.promote(r, known(match, k)));
+      return results.some((r, k) => r !== batch.results[k]) ? { ...batch, results } : batch;
+    }
+    function manualChange() {
+      if (!complete || progress?.status !== 'complete' || cachedKey !== identity(session.match)) return;
+      const { cursor, moves } = session.match, current = complete.results[cursor], next = insight();
+      if (!current || !next?.deep || next.played && next.played.index !== moves[cursor]) return;
+      const result = HexEngine.promote(current, next, true);
+      if (result !== current && result.candidates !== current.candidates) return result;
     }
 
     function stop() {
@@ -111,6 +143,13 @@
       if (!progress) return;
       const { checked, status } = progress;
       const active = status === 'running', partial = ['paused', 'failed'].includes(status);
+      const change = manualChange(), apply = id('applyReview');
+      apply.hidden = !change;
+      if (change) {
+        const { moves, cursor } = session.match;
+        const label = cursor === moves.length ? t('finalBoard') : '#' + (cursor + 1);
+        apply.textContent = t('applyReview') + ' · ' + label + ' · ' + change.budgetMs + ' ms';
+      }
       id('forgetScan').hidden = active || partial || !complete;
       const info = [conflict ? 'archiveConflict' : !available ? 'memoryOnly' : status === 'idle' ? 'archiveHint' :
         saved ? 'localCopy' : 'savingReview'];
@@ -146,7 +185,7 @@
       id('scanProgress').value = count + Number(tail && !!results[source.moves.length]) + checked.length;
       id('scanLimit').disabled = active || partial;
       id('verifyTurns').disabled = active || partial || id('scanLimit').value === '2000';
-      id('runScan').disabled = !total || !cached;
+      id('runScan').disabled = !total || (!active && !partial && !cached);
       id('runScan').textContent = t(active ? 'pauseScan' : partial ? 'resumeScan' :
         status === 'complete' ? 'repeatScan' : 'batch');
       id('resetScan').hidden = !active && !partial;
@@ -159,7 +198,7 @@
       scan = HexDeep.create(source, quick.keys, next => {
         progress = next;
         if (next.status === 'complete') {
-          complete = next;
+          complete = progress = mergeProofs(next);
           cached = null;
           if (dialog.open && page === 'report') report();
         }
@@ -173,6 +212,16 @@
       }
     }
     id('scanLimit').onchange = scanUI;
+    id('applyReview').onclick = () => {
+      const change = manualChange();
+      if (!change) return;
+      const results = complete.results.slice();
+      results[session.match.cursor] = change;
+      complete = progress = { ...complete, results };
+      cached = null;
+      persist();
+      report();
+    };
     id('runScan').onclick = () => {
       if (progress.status === 'running') return scan.pause();
       scan.start(Number(id('scanLimit').value), id('verifyTurns').checked && id('scanLimit').value !== '2000');
@@ -248,9 +297,18 @@
         HexDashboard.show(result, { name, jump: step => go(null, step), note, toggle,
           deep: !!complete });
       }
+      if (complete && (progress?.status || source.restore?.status) === 'complete') {
+        const merged = mergeProofs(complete);
+        if (merged !== complete) {
+          complete = progress = merged;
+          if (!quick) source.restore = merged;
+          cached = null;
+          persist();
+        }
+      }
       if (cached) return display(cached);
       id('archiveBar').hidden = id('scanBar').hidden = true;
-      const analyses = evidence(session.match) || [];
+      const analyses = complete?.results || evidence(session.match) || [];
       const data = { size, pieRule, moves: source.moves, times: source.times, analyses };
       view.innerHTML = '<div class="processing" role="status">' + t('searching') +
         '<progress max="' + moves.length + '" value="0"></progress></div>';
@@ -392,6 +450,10 @@
     function update({ pending, playback, failure, deepScan }) {
       searchFailed = !!failure;
       remember(insight());
+      // The board worker may finish while the completed report is open.
+      // A stronger estimate is opt-in and does not invalidate the report.
+      if (dialog.open && page === 'report' && progress?.status === 'complete' &&
+          cachedKey === identity(session.match)) storageInfo();
       if (dialog.open && page === 'tree' && id('trials') && (lastInsight !== insight() || searchFailed)) trials();
       if (dialog.open && page === 'compare' && (comparing !== insight() || searchFailed)) compare();
       id('compareTab').disabled = id('compareOpen').disabled = !!session.match.state.winner;
@@ -399,7 +461,7 @@
       id('recheck').disabled = !!(pending || playback || session.match.state.winner || insight()?.deep || insight()?.solved);
       id('recheck').textContent = t(pending && deepScan ? 'scanning' : insight()?.deep ? 'scanned' : 'deeper');
     }
-    return { update, dismiss, lookup, evidence };
+    return { update, dismiss, lookup, evidence, observe };
   }
 
   globalThis.HexDesk = { create };

@@ -6,7 +6,7 @@
 })(globalThis, (rules, engine) => {
   'use strict';
   const limit = 8;
-  const version = '1.8.0';
+  const version = '1.9.0';
   const keyOf = data => [version, data.size, +data.pieRule, ...data.moves].join('.');
   function validate(data, snapshot) {
     if (!snapshot) return null;
@@ -25,11 +25,18 @@
       if (!r && (status !== 'complete' || pieRule && k < 2)) continue;
       const { cells, side } = positions.at(k);
       const empty = i => Number.isInteger(i) && cells[i] === 0;
+      const budget = ms => Number.isFinite(ms) && ms >= 0 && ms <= 2000;
+      if (r?.history != null && (!Array.isArray(r.history) || r.history.length > 8 ||
+          !r.history.every(h => h && empty(h.index) && empty(h.next) &&
+            budget(h.budgetMs) && budget(h.nextBudgetMs) && typeof h.manual === 'boolean' &&
+            Number.isInteger(h.depth) && h.depth >= 0))) return null;
+      if (r?.shared && (!r.proven || r.budgetMs !== 0 || r.depth !== 0 ||
+          !['exact', 'continuation'].includes(r.proofType))) return null;
       if (r?.recheck != null) {
         const { budgetMs, initialBest, finalBest, kept, reason } = r.recheck;
         if (!(Number.isFinite(budgetMs) && budgetMs > 0 && budgetMs <= 2000) ||
             !empty(initialBest) || !empty(finalBest) || typeof kept !== 'boolean' ||
-            !['conflict', 'missing', 'unstable', 'critical', 'close'].includes(reason)) return null;
+            !['conflict', 'missing', 'unstable', 'critical', 'close', 'distance'].includes(reason)) return null;
       }
       const points = a => !a || Array.isArray(a) && a.length <= cells.length && a.every(empty);
       if (r?.pairs && (!Array.isArray(r.pairs) || r.pairs.length > cells.length / 2 ||
@@ -43,7 +50,12 @@
           r.played.proven && ![1, 2].includes(r.played.proven))) return null;
       if (r.stats && !['scouts', 'hits'].every(name => Number.isInteger(r.stats[name]))) return null;
     }
-    return { status, budgetMs, auto, tail, results, checks, checked };
+    // A restored report may be promoted by a late proof before the queue
+    // is rebuilt. Derive counters from verified decisions, excluding the
+    // swap window and the final board, just like HexDeep.snapshot().
+    const decisions = results.slice(pieRule ? 2 : 0, moves.length);
+    const total = decisions.length, count = decisions.filter(Boolean).length;
+    return { status, budgetMs, auto, tail, results, checks, checked, total, count };
   }
 
   function create({ openDatabase = () => indexedDB.open('HexAxis.reviews', 1) } = {}) {

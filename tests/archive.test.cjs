@@ -27,9 +27,19 @@ test('restore only verified snapshots for positions in this game, including its 
   await delay();
   const saved = task.snapshot();
   assert.equal(validate(data, { ...saved, tail: false }).tail, true);
+  const ready = validate(data, { ...saved, count: undefined, total: NaN });
+  assert.deepEqual([ready.count, ready.total], [3, 3]);
   const recheck = { budgetMs: 1050, initialBest: 8, finalBest: 6, kept: false, reason: 'missing' };
   saved.results[2].recheck = recheck;
   assert.deepEqual(validate(data, saved).results[2].recheck, recheck);
+  const edit = { index: 8, next: 6, depth: 3, budgetMs: 350, nextBudgetMs: 2000, manual: true };
+  saved.results[2].history = [edit];
+  assert.deepEqual(validate(data, saved).results[2].history, [edit]);
+  for (const change of [{ next: 2 }, { index: -1 }, { nextBudgetMs: Infinity }, { manual: 42 }, { depth: -1 }]) {
+    const bad = structuredClone(saved);
+    Object.assign(bad.results[2].history[0], change);
+    assert.equal(validate(data, bad), null);
+  }
   for (const edit of [{ budgetMs: 0 }, { budgetMs: 2200 }, { initialBest: 2 },
     { finalBest: -1 }, { reason: 'invalid' }, { kept: 1 }]) {
     const bad = structuredClone(saved);
@@ -48,6 +58,7 @@ test('restore only verified snapshots for positions in this game, including its 
   paused.status = 'running';
   paused.checks = null;
   paused.results[3] = null;
+  assert.equal(validate(data, paused).count, 2);
   const calls = [];
   const restored = create(data, [], () => {}, { resume: validate(data, paused), createEngine: () => ({
     close() {}, async run(cells, size, side, options) {

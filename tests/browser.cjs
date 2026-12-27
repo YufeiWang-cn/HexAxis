@@ -429,6 +429,85 @@ async function main() {
     await click('[data-layer=pv]');
     await shot('middle');
     await click('[data-layer=heat]');
+    await click('#prev');
+    await el('#choices button').first().waitFor();
+    assert.match(await el('#prediction').textContent(), /D2|B5/);
+    assert.match(await el('#searchInfo').textContent(), /蓝方必胜/);
+    await click('[data-layer=pv]');
+    await shot('frontier');
+    await click('[data-layer=heat]');
+
+    // At a fork the previous continuation establishes a winning position
+    // for Red. Only the new branch can supply the actual reply to D1.
+    const fork = base + '#pos=5.0.A2.B2.E5.E3.E4.B4.D2.A3.C2.A4.B1.D5.A1.C1.';
+    for (const move of ['D3', 'D1']) {
+      await page.goto(fork + move);
+      await el(spot(move === 'D3' ? 13 : 3) + '.taken').waitFor();
+      await click('#study');
+      await el('#choices button').first().waitFor();
+      if (move === 'D1') assert.equal(await el('#trend [data-move="15"]').count(), 1);
+      await click('#reportOpen');
+      await el('#runScan:enabled').waitFor();
+      if (move === 'D1') {
+        assert.match(await el('.rating[data-before="15"]').textContent(), /D1.*D3.*败着/);
+        assert.match(await el('#evidence15').textContent(), /98 → -98/);
+      }
+      await page.keyboard.press('Escape');
+    }
+
+    // Compare the on-screen count with the full, script-free download,
+    // including the separate nonterminal tail. Then promote a manual pass.
+    await page.goto(base + '#pos=9.0.E5.D5.F5');
+    await stones(3);
+    await click('#prev');
+    await click('#study');
+    await el('#choices button').first().waitFor();
+    await click('#reportOpen');
+    await el('#runScan:enabled').waitFor();
+    await el('#scanLimit').selectOption('350');
+    await el('#verifyTurns').check();
+    await click('#runScan');
+    await el('#exportReport:enabled').waitFor({ timeout: 30000 });
+    await page.waitForFunction(() => document.getElementById('archiveInfo').textContent.includes('已保存'));
+    await el('.final-board').waitFor();
+    assert.equal(await el('.rating').count(), 3);
+    const count = +(await el('#archiveInfo').textContent()).match(/追加复查 (\d+)/)?.[1] || 0;
+    assert.equal(await el('.check-note').count(), count);
+    const save = page.waitForEvent('download');
+    await click('#exportReport');
+    const file = await readFile(await (await save).path(), 'utf8');
+    assert.ok(file.includes('最终局面 · #3'));
+    assert.equal((file.match(/追加复查/g) || []).length, count);
+    await el('.coverage-filters [data-group]').first().click();
+    assert.equal(await el('.rating').count(), +(await el('.coverage-filters [aria-pressed=true] b').textContent()));
+    await click('[data-filter=allMoves]');
+    await page.keyboard.press('Escape');
+    await click('#recheck');
+    // Keep the report open while the board worker completes. No reopen
+    // or other interaction should be required to expose the new result.
+    await click('#reportOpen');
+    await el('#applyReview').waitFor();
+    assert.match(await el('#applyReview').textContent(), /#3.*2000 ms/);
+    await click('#applyReview');
+    await el('#evidence3 .revision-note').waitFor({ state: 'attached' });
+    await page.waitForFunction(() => document.getElementById('archiveInfo').textContent.includes('已保存'));
+    const manual = await el('#evidence3').textContent();
+    assert.match(manual, /手动深算.*2000 ms/);
+    await click('[data-detail="3"]');
+    await el('.final-board details').evaluate(details => { details.open = true; });
+    await el('.final-board').evaluate(board => board.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await shot('audit');
+    await fit(360, 788);
+    assert.ok(await deskFits(), 'deep review history and final board fit a phone');
+    await fit(1440, 900);
+    await page.reload();
+    await stones(3);
+    await click('#study');
+    await click('#reportOpen');
+    await el('#exportReport:enabled').waitFor();
+    assert.equal(await el('#evidence3').textContent(), manual);
+    await page.keyboard.press('Escape');
+    console.log('PASS 20-cell win, fork consistency, evidence filters, tail export and manual analysis persistence');
     // The local exact result already distinguishes a slow win, before a batch.
     await page.goto(base + '#pos=5.0.A1.A4.C4.A2.B2.E4.E3.C3.D3.E2.C2.D4.B1.C1.B3');
     await stones(15);
@@ -506,7 +585,15 @@ async function main() {
     await click('.readout button');
     await el('#evidence15').waitFor();
     assert.match(await el('.summary-card.s1 .summary-name').textContent(), /已评级 \d+ \/ 8/);
+    await el('.review-plot').evaluate(plot => plot.scrollIntoView({ block: 'center', behavior: 'instant' }));
     await shot('evidence');
+    await page.waitForFunction(() => document.getElementById('archiveInfo').textContent.includes('已保存'));
+    await page.keyboard.press('Escape');
+    await click('#recheck');
+    await page.waitForFunction(() => document.getElementById('searchInfo').textContent.includes('2000 ms'));
+    await click('#reportOpen');
+    await el('#runScan:enabled').waitFor();
+    assert.match(await el('#evidence15').textContent(), /2000 ms/);
     await page.waitForFunction(() => document.getElementById('archiveInfo').textContent.includes('已保存'));
     // A stale tab cannot replace another tab's completed batch on cancel.
     await stale.bringToFront();
@@ -521,9 +608,12 @@ async function main() {
     await click('#study');
     await click('#reportOpen');
     await el('#runScan:enabled').waitFor();
-    assert.match(await el('#scanStatus').textContent(), /深算完成/);
+    await el('#choices button').first().waitFor({ state: 'attached' });
+    await el('#evidence15').waitFor({ state: 'attached' });
+    assert.match(await el('#scanStatus').textContent(), /深算完成.*15\/15/);
     assert.match(await el('#archiveInfo').textContent(), /已核验末局/);
     const previous = await el('#evidence15').textContent();
+    assert.match(previous, /2000 ms/);
     await el('#scanLimit').selectOption('2000');
     await click('#runScan');
     await click('#resetScan');

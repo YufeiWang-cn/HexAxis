@@ -5,6 +5,17 @@
   'use strict';
   const { WIN } = search;
 
+  // Only the position is shared between forks. Reconstruct a single witness,
+  // never a played move, a candidate ranking or a search budget from a sibling.
+  function witness(point) {
+    if (!point?.winner || !Number.isInteger(point.best) || point.pv?.[0] !== point.best) return null;
+    const solved = !!point.solved;
+    const line = { index: point.best, pv: point.pv.slice(), proven: point.winner,
+      proofType: solved ? 'exact' : 'continuation',
+      score: (point.winner === point.side ? 1 : -1) * (solved ? WIN - point.pv.length : 750000) };
+    return { ...line, candidates: [line], solved, shared: true, depth: 0, nodes: 0, ms: 0, budgetMs: 0 };
+  }
+
   // Zero-cost edges through friendly stones, unit cost for each empty cell.
   // The deque holds at most one improvement per incoming edge plus the seeds.
   function distances(cells, n, side, reverse) {
@@ -48,6 +59,7 @@
   // Search scores use the mover's perspective. Keep holes in the curve for
   // unavailable positions, depth-zero ordering scores and unproved bounds.
   function searchScore(point, analysis) {
+    if (analysis?.shared) return null;
     if (analysis?.proven || analysis?.solved) {
       return point.winner && (!analysis.proven || analysis.proven === point.winner) ? point.score : null;
     }
@@ -212,5 +224,5 @@
     return { ...rules.decodeRecord(JSON.stringify(record)), mode: 'local' };
   }
 
-  return { route, timeline, searchScore, share, parse };
+  return { route, timeline, searchScore, share, parse, witness };
 });

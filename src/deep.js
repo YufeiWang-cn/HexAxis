@@ -49,8 +49,14 @@
     // Conversely, a winning root alone cannot grade a different played move.
     function reason(k) {
       const r = results[k], child = results[k + 1], prev = results[k - 1];
-      if (!k || !r || r.solved || r.proven || r.limited) return null;
-      const { side } = cache.at(k);
+      if (!k || !r || r.solved || r.limited) return null;
+      const { side, cells } = cache.at(k);
+      // A solved child establishes a winning continuation but does not
+      // establish whether another first move would end the game sooner.
+      if (child?.solved && child.proven === side && cells.length - k + Number(moves[1] === 'swap') <= 12) {
+        return 'distance';
+      }
+      if (r.proven) return null;
       const outcome = child?.proven || r.played?.proven;
       if (outcome && (outcome === side) !== (moves[k] === r.index)) return 'conflict';
       if (prev?.proven === 3 - side && prev.index !== moves[k - 1] && !prev.played?.proven) return 'missing';
@@ -62,7 +68,7 @@
 
     function shortlist() {
       if (!auto || budgetMs >= 2000) return [];
-      const urgency = { conflict: 5, missing: 4, critical: 3, unstable: 2, close: 1 };
+      const urgency = { conflict: 6, missing: 5, distance: 4, critical: 3, unstable: 2, close: 1 };
       return order.map(k => [k, urgency[reason(k)]]).filter(([, u]) => u)
         .sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k]) => k);
     }

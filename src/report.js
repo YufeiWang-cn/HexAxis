@@ -17,6 +17,11 @@
   // a proof. Even stable searches can miss a winning move beyond the horizon.
   function stable(result) {
     if (!Array.isArray(result?.iterations) || result.depth < 3 || !Number.isInteger(result.depth)) return false;
+    // A, B, A, A is still recovering from a reversal. Require one further
+    // completed iteration before calling the returning leader stable.
+    const prior = result.iterations.at(-4), other = result.iterations.at(-3);
+    if (prior?.depth === result.depth - 3 && other?.depth === result.depth - 2 &&
+        prior.index === result.index && other.index !== result.index) return false;
     const [a, b] = result.iterations.slice(-2);
     return !!a && !!b && b.depth === result.depth && a.depth === b.depth - 1 &&
       Number.isInteger(result.index) && result.index >= 0 && a.index === b.index && b.index === result.index &&
@@ -28,10 +33,12 @@
     const { grade, reason } = rating;
     if (reason === 'estimate') return 'onePly';
     if (reason === 'preferred' || reason === 'unstable' || reason === 'deep') return 'deep';
+    if (reason === 'proven') return 'proof';
+    if (reason === 'alreadyLost') return 'tactical';
     if (grade === null) return 'unrated';
     if (reason === 'onePly' || reason === 'deep' || reason === 'exact') return reason;
     if (reason === 'lostWin') return before.solved && after.solved ? 'exact' : 'proof';
-    return reason === 'proven' ? 'proof' : 'tactical';
+    return 'tactical';
   }
 
   function compare(analysis, cells, move) {
@@ -77,18 +84,21 @@
       if (both && before.winner !== after.winner) return change();
       return tag(4, blocks[0], 'missedBlock');
     }
+    // Every reply loses on the very next turn. Exact equal distances do
+    // not turn a decision with no possible defense into a best-move hit.
+    if (!ours.length && blocks.length > 1) return { grade: null, reason: 'alreadyLost' };
     if (exact) {
       const delay = before.distance - 1 !== after.distance;
       return tag(delay ? 1 : 0, delay ? before.best : move, 'exact');
     }
     if (ours.length) return tag(0, move, 'forced');
     if (blocks.length === 1) return tag(0, move, 'block');
-    // Multiple immediate opposing wins cannot be defended in one move.
-    if (blocks.length > 1) return { grade: null, reason: 'alreadyLost' };
     if (both && before.winner !== after.winner) return change();
-    if (before.solved && before.best !== move) return unknown();
+    if (before.solved && Number.isInteger(before.distance) && before.best === move) return tag(0, move, 'exact');
+    // The continuation may prove a win while leaving the fastest route
+    // unknown. Keep the certificate visible, outside accuracy and hit rate.
     if (after.winner === side || before.winner === side && before.best === move) {
-      return tag(0, move, 'proven');
+      return tag(null, before.solved ? before.best : move, 'proven');
     }
     if (after.winner || before.winner) return unknown();
 
@@ -118,6 +128,38 @@
     }
     const gap = scores[best] - scores[move];
     return estimate(best, 'estimate', gap, gap);
+  }
+
+  function trace(analysis, search) {
+    const candidates = search?.candidates || (Array.isArray(analysis?.candidates) ? analysis.candidates : []);
+    return { depth: search?.depth || 0, candidates,
+      recheck: analysis?.recheck ? { ...analysis.recheck } : null,
+      history: Array.isArray(analysis?.history) ? analysis.history.map(h => ({ ...h })) : [],
+      budgetMs: Number.isFinite(analysis?.budgetMs) ? analysis.budgetMs : null,
+      limited: !!analysis?.limited,
+      iterations: Array.isArray(analysis?.iterations) ? analysis.iterations.map(it => ({ ...it })) : [],
+      carrier: Array.isArray(analysis?.carrier) ? analysis.carrier.slice() : [],
+      mustPlay: Array.isArray(analysis?.mustPlay) ? analysis.mustPlay.slice() : [] };
+  }
+
+  // The final search concerns a position with no subsequent played move.
+  // It can verify the last decision, but never adds a decision of its own.
+  function finalPosition(step, point, analysis) {
+    if (!analysis || point.distance === 0 || !Number.isInteger(analysis.index) ||
+        point.cells[analysis.index] !== 0) return null;
+    // Sharing a winning line alone is not a scan of this position. If the
+    // proof superseded an actual scan, retain that scan's audit trail.
+    if (analysis.shared && !analysis.recheck && !analysis.history?.length) return null;
+    const search = compare(analysis, point.cells);
+    // A prior proof may establish a winner without a continuation. Do not
+    // dress an unrelated heuristic choice up as the proved winning move.
+    const best = point.winner ? point.best : analysis.index;
+    const line = point.winner ? point.pv : analysis.pv;
+    const pv = !Number.isInteger(best) ? [] : line?.[0] === best ? line.slice() : [best];
+    const confidence = point.solved ? 'exact' : point.winner ? 'proof' : search?.stable ? 'stable' : 'uncertain';
+    return { step, side: point.side, score: point.score, winner: point.winner || null,
+      best, confidence, proofType: point.proofType || null, distance: point.distance ?? null, pv,
+      searchScore: review.searchScore(point, analysis), ...trace(analysis, search) };
   }
 
   // analyses[k] describes the position BEFORE moves[k]. Passing it inside
@@ -154,13 +196,13 @@
       const rating = grade(points, size, moves, k, pieRule, search);
       const { best, reason } = rating;
       const source = sourceOf(rating, before, after);
-      const candidates = search?.candidates || (Array.isArray(analysis?.candidates) ? analysis.candidates : []);
+      const details = trace(analysis, search);
       const confidence = source === 'exact' ? 'exact' :
         source === 'proof' || source === 'tactical' ? 'proof' :
         reason === 'exchange' || reason === 'opening' ? 'opening' :
         source === 'deep' ? (search.stable ? 'stable' : 'uncertain') :
         source === 'onePly' ? 'estimate' : 'uncertain';
-      const choice = candidates.find(c => c.index === best) ||
+      const choice = details.candidates.find(c => c.index === best) ||
         (search?.actual?.index === best ? search?.actual : null);
       let pv = best === undefined ? [] : [best];
       if (before.best === best && before.pv?.length) pv = before.pv;
@@ -171,7 +213,7 @@
       const lossOfTempo = beforeDistance !== null && afterDistance !== null && before.winner === after.winner &&
         move !== 'swap' ? Math.abs(1 + afterDistance - beforeDistance) : null;
       const proofType = source === 'tactical' ? 'tactic' : source === 'exact' ? 'exact' :
-        source !== 'proof' ? null : reason === 'proven' && best !== before.best ? 'continuation' :
+        source !== 'proof' ? null : reason === 'proven' && move !== before.best ? 'continuation' :
         before.proofType || after.proofType || null;
       const playedPv = after.winner && Number.isInteger(move)
         ? [move, ...(after.pv || [])] : search?.actual?.proofType === 'exact' ? [] : search?.actual?.pv?.slice() || [];
@@ -179,13 +221,8 @@
         ...rating, source, confidence, before: before.score, after: after.score, pv: pv.slice(),
         flag: reason === 'exchange' ? null : after.flag,
         missedWin: !!after.missedWin, missedBlock: !!after.missedBlock,
-        lostWin: !!after.lostWin || reason === 'lostWin', depth: search?.depth || 0, candidates,
-        proofType, beforeDistance, afterDistance, lossOfTempo, recheck: analysis?.recheck ?? null,
-        budgetMs: Number.isFinite(analysis?.budgetMs) ? analysis.budgetMs : null,
-        limited: !!analysis?.limited,
-        iterations: Array.isArray(analysis?.iterations) ? analysis.iterations.map(it => ({ ...it })) : [],
-        carrier: Array.isArray(analysis?.carrier) ? analysis.carrier.slice() : [],
-        mustPlay: Array.isArray(analysis?.mustPlay) ? analysis.mustPlay.slice() : [],
+        lostWin: !!after.lostWin || reason === 'lostWin', ...details,
+        proofType, beforeDistance, afterDistance, lossOfTempo,
         playedPv,
         bestScore: source === 'deep' ? search.best.score : null,
         playedScore: source === 'deep' ? search.actual.score : null };
@@ -212,7 +249,16 @@
       const impact = row => row.source === 'deep' ? searchGap(row.gap) : row.gap || 0;
       const byImpact = keys.slice().sort((a, b) =>
         (b.grade ?? -1) - (a.grade ?? -1) || tactical(b) - tactical(a) || impact(b) - impact(a));
-      return { players, phases, rows, swap, scores: points.map(p => p.score),
+      // Bucket each row exactly once. Rated and preserved are cross-cuts:
+      // a preserved win is part of proof, never an additional scored move.
+      const coverage = { total: rows.length, rated: players[1].n + players[2].n, exact: 0, proof: 0,
+        stable: 0, estimate: 0, uncertain: 0, opening: 0, noChoice: 0, preserved: 0 };
+      for (const row of rows) {
+        coverage[row.reason === 'alreadyLost' ? 'noChoice' : row.confidence]++;
+        if (row.reason === 'proven') coverage.preserved++;
+      }
+      const tail = finalPosition(moves.length, points[moves.length], analyses[moves.length]);
+      return { players, phases, rows, swap, coverage, tail, scores: points.map(p => p.score),
         staticScores: points.map(p => p.staticScore),
         proofScores: points.map(p => p.winner ? p.score : null),
         searchScores: points.map((point, i) => review.searchScore(point, analyses[i])),

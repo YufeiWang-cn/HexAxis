@@ -127,6 +127,25 @@
 #deskDialog .grade { padding: 3px 6px }
 #deskDialog .gnull { --tone: var(--sub) }
 #reportView .overview { min-width: 0 }
+.coverage, .final-board { font-size: 13px; margin: 14px 0; padding: 12px 14px; border-radius: 12px; background: var(--soft) }
+.coverage > div:first-child, .final-board > div { display: flex; justify-content: space-between; align-items: center; gap: 5px; flex-wrap: wrap }
+.coverage small { color: var(--sub) }
+.coverage-bar { display: flex; gap: 2px; margin: 9px 0 6px; border-radius: 4px; overflow: hidden }
+.coverage-bar i { height: 7px; background: var(--evidence) }
+.cat-exact { --evidence: #0c8b73 }.cat-proof { --evidence: #3677cc }.cat-stable { --evidence: #8671c8 }
+.cat-estimate { --evidence: #8395ab }.cat-uncertain { --evidence: #d98a20 }.cat-opening { --evidence: #adb6c0 }
+.cat-noChoice { --evidence: #af5966 }
+.coverage-filters { display: flex; gap: 3px 6px; flex-wrap: wrap }
+.coverage-filters button { padding: 3px 5px; height: auto; gap: 5px; font-size: 12px; font-weight: 400; border-radius: 5px }
+.coverage-filters button:before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--evidence) }
+.coverage-filters [data-group=preserved]:before { content: '↳'; height: auto; color: var(--blue) }
+.coverage-filters button[aria-pressed=true] { background: var(--active); color: var(--on) }
+.final-board button { color: var(--blue); font-size: 12px; height: auto; padding: 0 }
+.final-board .icon { width: 14px; height: 14px }
+#deskDialog .final-board p { margin: 5px 0 0 }
+.final-board details { margin-top: 8px; padding-top: 7px }
+#deskDialog .revision-note { color: var(--ink); font-size: 12px }
+#archiveBar #applyReview { color: var(--blue); background: var(--soft); text-decoration: none; font-weight: 600; padding: 0 10px }
 @media (min-width: 841px) {
   #reportView:has(.review-plot) .overview { max-height: clamp(460px, 67svh, 740px); overflow-y: auto; scrollbar-width: thin; padding-right: 5px }
   #reportView:has(.review-plot) #ratedRows { height: clamp(350px, 56svh, 625px) }

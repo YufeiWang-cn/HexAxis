@@ -91,7 +91,7 @@
   // Solve to physical connection, with no width
   // cutoffs or static scores. Distances are relative to each cached position.
   // A move that leaves an immediate win loses in two plies at best.
-  function solve(cells, side, views, table, remaining, tick, analysis, played = -1) {
+  function solve(cells, side, views, table, remaining, tick, analysis, played = -1, onChild) {
     let count = 0;
     const rootKey = keyOf(cells, side);
     const prior = exactRoot(cells, side, table, remaining, analysis, rootKey);
@@ -137,6 +137,7 @@
           }
           if (!child) return null; // Never publish an unfinished node.
           const score = -child.score + Math.sign(child.score);
+          if (root && onChild) onChild(i, score > 0 ? player : 3 - player, child.pv);
           consider(i, score, [i, ...child.pv]);
           if (score === WIN - 3 && !root) break;
         }
@@ -312,20 +313,27 @@
       return edge;
     }
     // Opponent placements only restrict which connections are still free.
-    // The two cached bitsets together require at most 4 MiB at 19 empties.
-    const cache = new Int32Array(1 << order.length);
+    // Keep both caches within 4 MiB even at 22 empties. The low 19 bits
+    // select a slot. Store the rest of the key above the 22-bit result so
+    // collisions only cost a recomputation, never a false connection.
+    const cache = new Int32Array(1 << Math.min(19, order.length));
+    const mask = cache.length - 1, valueMask = (1 << 22) - 1;
     return stones => {
-      if (!cache[stones]) cache[stones] = 1 + (reach(a, stones) & reach(b, stones));
-      return cache[stones] - 1;
+      const slot = stones & mask, tag = stones >>> 19;
+      const hit = cache[slot] - 1;
+      if (hit >>> 22 === tag) return hit & valueMask;
+      const result = reach(a, stones) & reach(b, stones);
+      cache[slot] = 1 + ((tag << 22) | result);
+      return result;
     };
   }
 
   // Solve outcomes, not distances. Search root moves in independent slices
   // with a shared table of completed subtrees. A refutation survives a later
   // timeout, but only a winning child or a full set of losses settles root.
-  function proveFrontier(cells, side, played, tick, onProof) {
+  function proveFrontier(cells, side, played, tick, onProof, preferred) {
     const order = Array.from(cells.keys()).filter(i => !cells[i]);
-    if (!order.length || order.length > 19 || !tick(1)) return null;
+    if (!order.length || order.length > 22 || !tick(1)) return null;
     const size = Math.sqrt(cells.length), mid = (size - 1) / 2;
     const center = i => Math.abs(i % size - mid) + Math.abs(Math.floor(i / size) - mid);
     const transpose = i => side === 1 ? i : i % size * size + Math.floor(i / size);
@@ -349,7 +357,7 @@
     // records one continuation of a proven loss. A position's side to move
     // follows from the number of placements since this fixed root.
     // The low bits store the complete set of cells the eventual winner
-    // may use, over all replies. Both packed integers fit in 38 bits.
+    // may use, over all replies. Both packed integers fit in 44 bits.
     let carrier;
     function remember(key, move, mask) {
       carrier = mask;
@@ -422,8 +430,17 @@
       if (!(wins[side](0) & bit)) {
         let us = 0, them = bit, player = 3 - side;
         proven = visit(us, them, player) > 0 ? player : side;
+        // The outcome is final. Trace at most one move per remaining
+        // cell without starting a new search or crossing a clock tick.
+        // Only direct wins and double threats bypass the memo in visit().
         while ((us | them) !== full) {
-          const next = Math.abs(visit(us, them, player));
+          const entry = memo.get(us * base + them);
+          const free = full ^ (us | them);
+          const replies = entry === undefined
+            ? (wins[player](us) & free) || (wins[3 - player](them) & free)
+            : Math.abs(Math.trunc(entry / base));
+          const next = replies & -replies;
+          if (!next) break;
           pv.push(order[31 - Math.clz32(next)]);
           if (wins[player](us) & next) break;
           [us, them] = [them, us | next];
@@ -437,9 +454,21 @@
     }
     let best;
     const recorded = order.indexOf(played);
+    // For a wider root, probe likely moves and the recorded move early,
+    // sharing the contracted graph and solved children across candidates.
+    // Never use preferred moves to exclude another possible defense.
+    const queue = Array.from(order.keys());
+    if (preferred?.length || order.length > 19) {
+      const priority = [...new Set([...(preferred || []).slice(0, 3), played, ...(preferred || [])])];
+      const rank = k => {
+        const i = priority.indexOf(order[k]);
+        return i < 0 ? priority.length : i;
+      };
+      queue.sort((a, b) => rank(a) - rank(b));
+    }
     try {
-      for (const slice of [8192, 131072, 262144]) {
-        for (let k = 0; k < order.length; k++) {
+      for (const slice of [order.length > 19 ? 32768 : 8192, 131072, 262144]) {
+        for (const k of queue) {
           if (evidence.has(order[k]) || best?.proven === side && k !== recorded) continue;
           if (!tick(visits)) throw expired;
           if (memo.size >= 150000) memo.clear();

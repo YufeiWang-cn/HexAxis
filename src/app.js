@@ -215,7 +215,7 @@
       id('parent').innerHTML = icon('branch') + t('origin') + ' · ' + source.branchAt;
     }
     const overlay = studying ? studio.render(match, insight,
-      { pending, failure, playback, evidence: desk.evidence(match) }) : null;
+      { pending, failure, playback, evidence: desk.evidence(match), observe: desk.observe }) : null;
     draw(match.state, match.options.size, {
       moves: match.moves.slice(0, match.cursor), hint: picked ?? hint, numbers, fresh, overlay,
       playable: match.running && !match.computer && !studying,
