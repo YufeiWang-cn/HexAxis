@@ -11,8 +11,12 @@
   function witness(point) {
     if (!point?.winner || point.conflict || !Number.isInteger(point.best) || point.pv?.[0] !== point.best) return null;
     const solved = !!point.solved;
+    const direct = !point.fromChild && point.inferredFrom == null &&
+      ['search', 'dfpn', 'tactic', 'virtual'].includes(point.proofType);
     const line = { index: point.best, pv: point.pv.slice(), proven: point.winner,
-      proofType: solved ? 'exact' : 'continuation',
+      proofType: solved ? 'exact' : direct ? point.proofType : 'continuation',
+      ...(point.virtualWitness ? { virtualWitness: point.virtualWitness } : {}),
+      ...(point.reusedProof ? { reusedProof: true } : {}),
       ...(point.fromChild ? { fromChild: true, childSource: point.childSource } : {}),
       score: (point.winner === point.side ? 1 : -1) * (solved ? WIN - point.pv.length : 750000) };
     return { ...line, candidates: [line], solved, shared: true, depth: 0, nodes: 0, ms: 0, budgetMs: 0 };
@@ -100,6 +104,8 @@
     const fact = { winner: line.proven, best: offset ? pv[0] : line.index, pv, solved,
       proofType: solved ? 'exact' : line.proofType || 'search' };
     if (solved) fact.distance = pv.length;
+    if (!offset && line.virtualWitness) fact.virtualWitness = line.virtualWitness;
+    if (line.reusedProof) fact.reusedProof = true;
     if (line.fromChild) Object.assign(fact, { fromChild: true, childSource: line.childSource });
     if (Number.isInteger(line.inferredFrom)) fact.inferredFrom = line.inferredFrom;
     return fact;
@@ -109,9 +115,10 @@
   // gives a distance only for its child, never for the whole position.
   function facts(point, result, move) {
     if (!result) return {};
-    if (result.conflict) return { conflict: result.conflictReason === 'distance' ? 'distance' : 'winner' };
+    if (result.conflict) return { conflict: result.conflictReason === 'distance' ? 'distance' : 'winner',
+      agreedWinner: result.agreedWinner };
     const reason = evidence.evidenceConflict(result);
-    if (reason) return { conflict: reason };
+    if (reason) return { conflict: reason, agreedWinner: result.proven || result.raw?.proven };
     const valid = p => (p?.proven === 1 || p?.proven === 2) &&
       (!(p.solved || p.proofType === 'exact') || evidence.validExact(p, point.cells, point.side));
     // A reference is never itself a certificate. Rebuild inherited outcomes
@@ -151,11 +158,40 @@
     return { root, played, supplement };
   }
 
+  // Follow each dependency along the actual moves. After a fork only the
+  // independent, replay-checked source inside the certificate applies.
+  function traceSource(line, k, moves, cells, side, accepts) {
+    if (!evidence.validChild(line, cells, side)) return false;
+    while (line.fromChild && line.index === moves[k]) {
+      line = line.childSource;
+      if (!accepts(++k, line)) return false;
+    }
+    return true;
+  }
+
+  function supportedLine(line, k, moves, points) {
+    if (!line?.fromChild) return true;
+    const root = points[k];
+    if (!root?.cells || root.conflict) return false;
+    return traceSource(line, k, moves, root.cells, root.side, (j, child) => {
+      const after = points[j];
+      return after?.winner === child.proven && !after.conflict &&
+        (!child.solved || after.distance === child.pv.length);
+    });
+  }
+
   // Validate source chains without relying on a timeline built from those
   // same claims. An independently recorded child may be stronger than the
   // estimate saved for that step, or belong to an entirely different fork.
   function validSources(size, moves, results) {
     let positions;
+    const submitted = new Map();
+    function accepts(j, source) {
+      const child = results[j];
+      if (child?.conflict || evidence.evidenceConflict(source, child, submitted.get(j))) return false;
+      if (!submitted.has(j) || source.solved) submitted.set(j, source);
+      return true;
+    }
     for (const [k, r] of results.entries()) {
       if (!r) continue;
       for (const item of [r, r.raw]) {
@@ -165,11 +201,7 @@
           if (item === r.raw || line.fromChild !== true) return false;
           positions ??= rules.replayCache(size, moves, moves[1] === 'swap');
           const { cells, side } = positions.at(k);
-          if (!evidence.validChild(line, cells, side)) return false;
-          if (line.index === moves[k]) {
-            const child = results[k + 1];
-            if (child?.conflict || evidence.evidenceConflict(line.childSource, child)) return false;
-          }
+          if (!traceSource(line, k, moves, cells, side, accepts)) return false;
         }
       }
     }
@@ -205,7 +237,10 @@
       const source = sources[i], incoming = facts(points[i], result, move);
       const conflict = incoming.conflict || disagreement(source.root, incoming.root) ||
         disagreement(source.played, incoming.played);
-      if (conflict) source.conflict = conflict;
+      if (conflict) {
+        source.conflict = conflict;
+        if (conflict === 'distance') source.agreedWinner = incoming.agreedWinner || incoming.root?.winner;
+      }
       for (const key of ['root', 'played', 'supplement']) {
         const old = source[key], next = incoming[key];
         if (next && (!old || next.solved && !old.solved ||
@@ -215,12 +250,27 @@
 
     function resolve(moves) {
       const conflicts = sources.map(s => s.conflict);
+      const supplements = [];
+      // Import only the final source on the shared prefix. All intermediate
+      // positions must earn their conclusions again in the propagation pass.
+      // In particular a revoked grandchild cannot come back via its parent.
+      for (let k = 0; k < moves.length; k++) {
+        let next = sources[k].supplement, j = k + 1;
+        if (!next) continue;
+        while (next.fromChild && next.best === moves[j]) {
+          next = claim(next.childSource);
+          j++;
+        }
+        const old = supplements[j], reason = disagreement(old, next);
+        if (reason) conflicts[j] = reason;
+        else if (!old || next.solved && !old.solved) supplements[j] = next;
+      }
       const independent = sources.map((s, i) => {
         if (s.local?.proofType === 'terminal') {
           conflicts[i] = null;
           return s.local;
         }
-        const source = sources[i - 1]?.supplement;
+        const source = supplements[i];
         const conflict = disagreement(s.local, s.root) || disagreement(source, s.root) || disagreement(source, s.local);
         if (conflict) conflicts[i] = conflict;
         const direct = s.root?.solved ? s.root : s.local || s.root;
@@ -262,12 +312,15 @@
       }
       for (const [i, point] of points.entries()) {
         for (const key of ['winner', 'solved', 'distance', 'proofType', 'best', 'pv', 'inferredFrom',
-          'conflict', 'conflictReason', 'lostWin', 'fromChild', 'childSource', 'supplemental']) delete point[key];
+          'conflict', 'conflictReason', 'lostWin', 'fromChild', 'childSource', 'supplemental',
+          'agreedWinner', 'virtualWitness', 'reusedProof']) delete point[key];
         point.score = point.staticScore;
         point.flag = sources[i].flag;
         if (conflicts[i]) {
           point.conflict = true;
           point.conflictReason = conflicts[i];
+          const agreed = sources[i].agreedWinner || independent[i]?.winner;
+          if (conflicts[i] === 'distance' && agreed) point.agreedWinner = agreed;
         } else if (proofs[i]) {
           Object.assign(point, proofs[i]);
           // Reserve the endpoints for physical connections.
@@ -375,5 +428,5 @@
     return { ...rules.decodeRecord(JSON.stringify(record)), mode: 'local' };
   }
 
-  return { route, timeline, searchScore, share, parse, witness, edgeConflict, analysisConflict, validSources };
+  return { route, timeline, searchScore, share, parse, witness, edgeConflict, analysisConflict, validSources, supportedLine };
 });

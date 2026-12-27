@@ -32,10 +32,17 @@ test('restore only verified snapshots for positions in this game, including its 
   const plan = { step: 2, initialBest: 8, initialDepth: 1, initialScore: 0, initialBudgetMs: 350,
     initialWinner: 0, previousWinner: 0, childWinner: 0, reason: 'missing' };
   const recheck = { ...plan, budgetMs: 1050, finalBest: 6, finalDepth: 2, finalScore: 5, finalWinner: 0, kept: false };
-  Object.assign(saved, { auto: true, checks: [2], checkPlan: [plan], checked: [2] });
+  const receipt = { kept: false,
+    first: { index: 8, score: 0, depth: 1, budgetMs: 350, limited: false, winner: 0 },
+    attempt: { index: 6, score: 5, depth: 2, budgetMs: 1050, limited: false, winner: 0 } };
+  Object.assign(saved, { auto: true, checks: [2], checkPlan: [{ ...plan, receipt }], checked: [2] });
+  const selected = { index: 6, score: 5, pv: [6] };
+  saved.results[2] = { ...selected, candidates: [selected], depth: 2, nodes: 1, ms: 1, budgetMs: 1050 };
   saved.results[2].recheck = recheck;
   assert.deepEqual(validate(data, saved).results[2].recheck, recheck);
-  const edit = { index: 8, next: 6, depth: 3, budgetMs: 350, nextBudgetMs: 2000, manual: true };
+  const edit = { index: 6, next: 6, depth: 2, nextDepth: 2, budgetMs: 1050, nextBudgetMs: 2000,
+    score: 5, nextScore: 5, winner: 0, nextWinner: 0, manual: true };
+  saved.results[2].budgetMs = edit.nextBudgetMs;
   saved.results[2].history = [edit];
   assert.deepEqual(validate(data, saved).results[2].history, [edit]);
   for (const change of [{ next: 2 }, { index: -1 }, { nextBudgetMs: Infinity }, { manual: 42 }, { depth: -1 }]) {

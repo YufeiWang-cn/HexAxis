@@ -217,7 +217,8 @@ footer{padding-top:15px}
     }
 
     function ledger(row) {
-      if (row.conflict) return '<small>' + (row.conflictReason === 'distance' ?
+      if (row.conflict) return '<small>' +
+        (row.agreedWinner ? t('胜方一致 · ', 'Winner agreed · ') + player(row.agreedWinner) + ' · ' : '') + (row.conflictReason === 'distance' ?
         t('精解手数冲突，暂停评级', 'Conflicting distances · grading withheld') : t('胜负证据冲突，暂停评级', 'Conflicting evidence · grading withheld')) + '</small>';
       const origin = from => Number.isInteger(from) ? ' · ' + t('依据局面', 'From position') + ' #' + from : '';
       const label = (winner, type) => player(winner) + t('必胜', ' wins with best play') +
@@ -245,10 +246,12 @@ footer{padding-top:15px}
         ' · ' + t('最终推荐', 'Final choice') + ' ' + coord(row.best));
       if (Array.isArray(row.proofs) && row.proofs.length) {
         out.push(t('已证着法', 'Proven moves') + ' · ' + row.proofs.length +
-          (row.added ? t(' · 本轮搜索 ', ' · This search ') + number(row.proofs.length - row.added) +
-            t(' · 补证 ', ' · Added ') + number(row.added) : ''));
+          (row.added || row.cachedProofs ? t(' · 本轮搜索 ', ' · This search ') +
+            number(row.proofs.length - (row.added || 0) - (row.cachedProofs || 0)) : '') +
+          (row.cachedProofs ? t(' · 复用证明 ', ' · Cached proof ') + count(row.cachedProofs) : '') +
+          (row.added ? t(' · 补证 ', ' · Added ') + count(row.added) : ''));
         const sources = { proofDirect: t('本轮搜索', 'This search'), proofChild: t('子局回推', 'From child'),
-          proofExtra: t('合并补证', 'Merged proof') };
+          proofExtra: t('合并补证', 'Merged proof'), proofCached: t('复用证明', 'Cached proof') };
         for (const p of row.proofs) {
           const key = row.origins?.[p.index];
           if (p?.proven && Object.hasOwn(proofs, p.proofType)) out.push(coord(p.index) + ' · ' +
@@ -257,7 +260,9 @@ footer{padding-top:15px}
             (Object.hasOwn(sources, key) ? ' · ' + sources[key] : '') +
             (Object.hasOwn(proofs, p.childType) && p.pv?.length > 1 ?
               t(' · 子局应手 ', ' · Child reply ') + coord(p.pv[1]) + ' · ' + proofs[p.childType] : '') +
-            (Array.isArray(p.pv) ? '　' + p.pv.map(coord).join(' → ') : ''));
+            (Array.isArray(p.pv) ? '　' + p.pv.map(coord).join(' → ') : '') +
+            (Array.isArray(p.virtualWitness?.pv) ? t(' · 虚连接示例 ', ' · Virtual connection example ') +
+              p.virtualWitness.pv.map(coord).join(' → ') : ''));
         }
       }
       return out.map(item => '<small>' + item + '</small>').join('');
@@ -392,7 +397,7 @@ footer{padding-top:15px}
   <header>
     <div><b class="brand"><svg aria-hidden="true" width="31" height="22" viewBox="0 0 31 22">
       <path d="M5 0H14L19 8L14 16H5L0 8Z" fill="#cf432e"/>
-      <path d="M17 6H26L31 14L26 22H17L12 14Z" fill="#285ecc"/></svg>HexAxis v2.3.0</b>
+      <path d="M17 6H26L31 14L26 22H17L12 14Z" fill="#285ecc"/></svg>HexAxis v2.4.0</b>
       <h1>${title}</h1></div>
     <p>${size} × ${size}　·　${rows.length} ${t('手', 'moves')}　·　${rules}<br>
       ${deep ? t('深度复盘', 'Deep review') : t('快速复盘', 'Quick review')}</p>

@@ -362,6 +362,52 @@ for (const row of scan23) {
   }
 }
 
+// Same-budget continuation searches. Count only labeled, cold calls in
+// the comparison. A timing improvement cannot offset a missed win.
+const strength24 = require('./strength24.cjs');
+const scan24 = strength24.measure(), counts24 = strength24.totals(scan24.rows);
+console.table(scan24.rows);
+console.log({ counts24, pressure: scan24.pressure, cache: scan24.cache });
+assert.equal(counts24.calls, 344);
+assert.equal(counts24.winnable, 241);
+assert.equal(counts24.requested, 275);
+assert.ok(counts24.rootProofs >= 334);
+assert.ok(counts24.playedProofs >= 263);
+for (const row of scan24.rows) {
+  const label = [row.group, row.mode, row.timeMs, row.cap].join('/');
+  assert.equal(row.regressions, 0, label);
+  assert.equal(row.winningPicks, row.winnable, label);
+  if (row.group === 'played27') {
+    assert.equal(row.rootProofs, 131, label);
+    assert.ok(row.playedProofs >= 125, label);
+  } else if (row.group === 'retried') {
+    assert.equal(row.calls, 25, label);
+    assert.ok(row.rootProofs >= 23, label);
+    assert.ok(row.playedProofs >= 24, label);
+  } else if (row.group === 'holdout31') {
+    const minProofs = row.mode === 'analysis' ? 27 : 29;
+    assert.ok(row.rootProofs >= (row.cap === 4096 ? minProofs : 30), label);
+    if (row.mode === 'analysis') assert.equal(row.playedProofs, 30, label);
+  } else {
+    assert.equal(row.group, 'audit');
+    assert.equal(row.rootProofs, 3, label);
+  }
+}
+// A healthy total can hide a clock-starved position. Require at least
+// one probe on each of the three challenges and the slow 29-cell board.
+assert.equal(scan24.trace.length, 21);
+for (const turn of scan24.trace) {
+  assert.ok(turn.probes > 0 && turn.wins && turn.proven,
+    [turn.seed, turn.mode, turn.timeMs].join('/'));
+}
+assert.equal(scan24.excluded31, 34);
+assert.equal(scan24.pressure.positions, 47);
+assert.equal(scan24.cache.long.index, 19);
+assert.equal(scan24.cache.warm.index, 19);
+assert.equal(scan24.cache.warm.proven, 2);
+assert.equal(scan24.cache.warm.played, 1);
+assert.ok(scan24.cache.warm.reusedProofs >= 2);
+
 // Timed runs report actual proof coverage separately. Wall-clock pressure
 // may leave a result unproved, but a claimed win must always be correct.
 // The two 5x5 winning sets were computed by independent exhaustive search.

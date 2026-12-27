@@ -13,6 +13,7 @@ function setup(overrides = {}) {
   }
   const page = {
     HexUI: { id, t: key => key },
+    HexRules: require('../src/rules.js'),
     HexEngine: require('../src/engine.js'),
     HexReview: require('../src/review.js'),
     HexArchive: { create: () => ({ read: async () => ({}) }) },
@@ -58,6 +59,40 @@ test('switching directly from a completed or restored scan uses its fresh assess
     assert.equal(seen.budgetMs, 350);
     assert.equal(seen.score, 17);
   }
+});
+
+test('report ranking persists on entry, previewing another budget never changes the saved assessment', async () => {
+  function estimate(index, depth, budgetMs) {
+    return { index, depth, budgetMs, score: 5, candidates: [{ index, score: 5, pv: [index] }] };
+  }
+  const batch = { status: 'complete', total: 3, count: 3, checked: [],
+    results: [null, null, estimate(4, 2, 350)], budgetMs: 350 };
+  const initial = structuredClone(batch), seen = [];
+  const { id, remember } = setup({
+    HexArchive: { create: () => ({ read: async () => ({ complete: batch }) }) },
+    HexReport: { run(data, update, done) { done({ keys: [] }); } },
+    HexDashboard: { show() {} },
+    HexCompare: { show(view, match, r) { seen.push(r.index); } },
+    HexDeep: { create(data, priorities, notify, { resume }) {
+      return { snapshot: () => resume, pause() {} };
+    } }
+  });
+  remember(estimate(5, 3, 800));
+  id('reportOpen').onclick();
+  await new Promise(resolve => setImmediate(resolve));
+  id('compareTab').onclick();
+  assert.equal(id('searchSources').hidden, false);
+  assert.match(id('batchPick').textContent, /E1.*350 ms/);
+  assert.match(id('livePick').textContent, /A2.*800 ms/);
+  assert.match(id('sourceMessage').textContent, /pickChanged/);
+  id('useBatch').onclick();
+  id('useLive').onclick();
+  id('useLive').onclick();
+  id('reportTab').onclick();
+  assert.equal(id('searchSources').hidden, true);
+  id('compareTab').onclick();
+  assert.deepEqual(seen, [4, 5, 4]);
+  assert.deepEqual(batch, initial);
 });
 
 test('a late position proof cannot disable pause and resume on a batch', async () => {

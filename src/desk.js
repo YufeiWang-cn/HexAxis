@@ -46,7 +46,7 @@
     const name = i => i === 'swap' ? t('swap') : HexRules.coord(i, session.match.options.size);
     const note = step => notes.get(session.match, step);
     let cancelReport, cachedKey, cached, page, lastInsight, searchFailed;
-    let scan, progress, source, quick, comparing;
+    let scan, progress, source, quick, comparing, selection, reportJump;
     const archive = HexArchive.create();
     let complete = null, available = true, saved = false, conflict = false, revision = 0;
     const identity = match => JSON.stringify([match.options.size, match.options.pieRule, match.moves, match.times]);
@@ -106,6 +106,7 @@
     function go(line, step) {
       stop();
       dialog.close();
+      reportJump = page === 'report' ? [identity(session.match), step] : null;
       navigate(line, step);
     }
     function save(step, edit) {
@@ -373,9 +374,38 @@
     // Resolve once on entering each view. Keep the live reference separately
     // so unrelated redraws do not reset an edited comparison.
     function current(live) {
-      const match = session.match;
-      const result = book.resolve(match, match.cursor, HexEngine.prefer(live, lookup(match)));
-      return HexEngine.measurement(result) ? result : null;
+      const match = session.match, k = match.cursor;
+      const best = book.resolve(match, k, HexEngine.prefer(live, lookup(match)));
+      const batch = complete && cachedKey === identity(match) && complete.results[k];
+      const bar = id('searchSources');
+      bar.hidden = true;
+      if (!HexEngine.measurement(best)) return null;
+      if (!batch || !HexEngine.measurement(batch) || !HexEngine.measurement(live) || best.conflict) return best;
+
+      // Keep each ranking tied to its own search. Both views must still
+      // respect the same proven replies, refutations and withdrawals.
+      const resolve = r => book.resolve(match, k, HexEngine.promote(r, best));
+      const a = resolve(batch), b = resolve(live);
+      const left = HexEngine.measurement(a), right = HexEngine.measurement(b);
+      if (!left || !right || a.conflict || b.conflict || left === right) return best;
+      if (left.budgetMs === right.budgetMs && left.depth === right.depth &&
+          JSON.stringify(a.candidates) === JSON.stringify(b.candidates)) return best;
+      const useBatch = selection ? selection === 'batch' :
+        HexEngine.measurement(best).candidates === left.candidates;
+      for (const [key, result, raw, active] of [['Batch', a, left, useBatch], ['Live', b, right, !useBatch]]) {
+        const button = id('use' + key);
+        button.setAttribute('aria-pressed', String(active));
+        button.onclick = () => {
+          if (active) return;
+          selection = key.toLowerCase();
+          if (page === 'compare') compare();
+          else trials();
+        };
+        id(key.toLowerCase() + 'Pick').textContent = name(result.index) + ' · ' + raw.budgetMs + ' ms · ' + t('depth') + ' ' + raw.depth;
+      }
+      id('sourceMessage').textContent = (a.index !== b.index ? t('pickChanged') + ' · ' : '') + t('sourceHelp');
+      bar.hidden = false;
+      return useBatch ? a : b;
     }
     function trials() {
       lastInsight = insight();
@@ -408,6 +438,11 @@
     }
     function open(which) {
       stop();
+      if (!dialog.open) {
+        selection = reportJump?.[0] === identity(session.match) && reportJump[1] === session.match.cursor ? 'batch' : null;
+        reportJump = null;
+      } else if (page === 'report') selection = 'batch';
+      id('searchSources').hidden = true;
       page = which;
       id('verifyTurns').parentElement.title = t('verifyHelp');
       if (!dialog.open) {

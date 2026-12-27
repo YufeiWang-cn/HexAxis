@@ -56,6 +56,20 @@
 .explain[aria-expanded=true] .icon { transform: rotate(90deg) }
 .evidence { text-align: left; background: var(--soft); padding: 10px 14px; border-radius: 9px; margin: 2px 0 5px; font-size: 13px; overflow-wrap: anywhere }
 #deskDialog .evidence p { margin: 3px 0 }
+#searchSources { display: grid; grid-template-columns: auto auto 1fr; gap: 8px; align-items: center;
+  font-size: 13px; padding: 8px; margin-bottom: 14px; background: var(--soft); border-radius: 12px; color: var(--sub) }
+#searchSources button { display: grid; gap: 3px; justify-items: start; text-align: left; height: auto;
+  padding: 8px 14px; font-size: 12px; background: transparent; color: inherit; border-radius: 8px }
+#searchSources button[aria-pressed=true] { background: var(--card); color: var(--ink); box-shadow: inset 0 0 0 1px var(--stroke) }
+#searchSources button:hover { color: var(--ink) }
+#searchSources b { font-size: 13px; font-variant-numeric: tabular-nums }
+#sourceMessage { padding: 0 10px; line-height: 1.5 }
+@media (max-width: 840px) {
+  #searchSources { grid-template-columns: repeat(2, minmax(0, 1fr)); font-size: 12px }
+  #sourceMessage { grid-column: 1 / -1; padding: 0 4px }
+  #searchSources button { padding: 6px; height: 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere }
+  #searchSources b { font-size: 12px }
+}
 .compare-head { justify-content: space-between; flex-wrap: wrap; font-size: 14px }
 .boards { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; margin-top: 12px }
 .explorer { border: 1px solid var(--stroke); padding: 14px; border-radius: 16px; background: var(--base); min-width: 0 }

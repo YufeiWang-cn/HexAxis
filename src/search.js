@@ -11,15 +11,55 @@
   const MAX_EXACT = 12;
   const keyOf = (cells, side) => String.fromCharCode(side) + String.fromCharCode.apply(null, cells);
 
+  // An outcome is independent of the window, iteration and move requested
+  // for review. Whitelist its fields and detach every published array.
+  function copyLine({ pv, carrier, pairs }) {
+    const line = { pv: pv.slice() };
+    if (carrier) line.carrier = carrier.slice();
+    if (pairs) line.pairs = pairs.map(pair => pair.slice());
+    return line;
+  }
+  function copyOutcome(proof) {
+    const { index, proven, proofType, virtualWitness } = proof;
+    const copy = { index, proven, proofType, ...copyLine(proof) };
+    if (virtualWitness) copy.virtualWitness = copyLine(virtualWitness);
+    return copy;
+  }
+
   class Table {
     constructor(capacity = 16384) {
       this.capacity = capacity;
       this.entries = new Map();
+      this.outcomes = new Map();
       this.generation = 0;
     }
     start() {
       this.generation++;
       this.hits = this.reused = 0;
+    }
+    recall(key) {
+      const entry = this.outcomes.get(key);
+      if (!entry) return null;
+      return { proofs: entry.proofs.map(copyOutcome), loss: entry.loss };
+    }
+    remember(key, proofs, loss) {
+      if (!this.capacity || !proofs.size) return;
+      // Only local, completed child verdicts enter this small worker cache.
+      // Exact distances stay in the separately validated endgame table.
+      const saved = [];
+      for (const proof of proofs.values()) {
+        if (proof.proven && ['search', 'tactic', 'virtual', 'dfpn'].includes(proof.proofType)) {
+          saved.push(copyOutcome(proof));
+        }
+      }
+      if (!saved.length) return;
+      this.outcomes.delete(key);
+      if (this.outcomes.size >= Math.min(this.capacity, 128)) {
+        this.outcomes.delete(this.outcomes.keys().next().value);
+      }
+      // Only a completed losing root authorizes this marker. A list of
+      // losing children, even a long one, cannot establish it by itself.
+      this.outcomes.set(key, { proofs: saved, loss });
     }
     get(key) {
       const entry = this.entries.get(key);
@@ -391,7 +431,8 @@
 
   // Two 27-bit masks would exceed the integer precision of a Number.
   // Encode the disjoint masks as trits (empty / us / them) in two chunks.
-  // Even 29 cells fit in 46 bits. This table is shared by all child probes.
+  // Two 15-cell chunks cover 30 cells in 48 bits. This table is shared
+  // by all child probes. The remaining-cell mask stays below the sign bit.
   let trits;
   function ternary(mask) {
     return trits[mask & 32767] + trits[mask >>> 15] * (3 ** 15);
@@ -402,7 +443,7 @@
   // timeout, but only a winning child or a full set of losses settles root.
   function proveFrontier(cells, side, played, tick, onProof, preferred, child = false) {
     const order = Array.from(cells.keys()).filter(i => !cells[i]);
-    if (!order.length || order.length > (child ? 29 : 26) || !tick(1)) return null;
+    if (!order.length || order.length > (child ? 30 : 26) || !tick(1)) return null;
     const extended = order.length > 26;
     if (extended && !trits) {
       trits = new Uint32Array(1 << 15);

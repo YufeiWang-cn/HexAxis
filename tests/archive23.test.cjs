@@ -31,7 +31,9 @@ test('out-of-order completion preserves the original neighbouring result at resu
   const state = pending();
   const second = { ...state.checkPlan[0], step: 2, initialBest: 2 };
   state.checks.push(2);
-  state.checkPlan.push(second);
+  state.checkPlan.push({ ...second, receipt: { kept: false,
+    first: { index: 2, score: 9, depth: 2, budgetMs: 350, limited: false, winner: 0 },
+    attempt: { index: 2, score: 750000, depth: 3, budgetMs: 1050, limited: false, winner: 1 } } });
   state.checked.push(2);
   const win = { index: 2, score: 750000, proven: 1, proofType: 'search', pv: [2] };
   state.results[2] = { ...initial(2), ...win, candidates: [win], budgetMs: 1050, depth: 3,

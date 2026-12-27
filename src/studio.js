@@ -160,6 +160,9 @@
         }
         const infoParts = [detail.textContent];
         if (result.shared) infoParts.push(t('sharedProof'));
+        if (choice?.reusedProof) infoParts.push(t('proofCached'));
+        if (choice?.virtualWitness) infoParts.push(t('virtualExample') + ' ' +
+          choice.virtualWitness.pv.map(name).join(' → '));
         if (raw.reusedPosition) infoParts.push(t('reusedPosition'));
         if (result.raw && !result.fallback && raw.index !== result.index) infoParts.push(t('rawDecision') + ' ' + name(raw.index) + ' → ' + t('finalDecision') + ' ' + name(result.index));
         if (raw.budgetMs) infoParts.push(t('budget') + ' ' + raw.budgetMs + ' ms');

@@ -80,11 +80,14 @@
     return '<strong>' + name(p.index) + ' · ' + t('proven' + p.proven) + '</strong> · ' +
       t('proof_' + p.proofType) + distance + ' · ' + t(row.origins[p.index]) +
       (p.childType && p.pv?.length > 1 ? ' · ' + t('childReply') + ' ' + name(p.pv[1]) + ' · ' + t('proof_' + p.childType) : '') +
-      '<span>' + (p.pv || [p.index]).map(name).join(' → ') + '</span>';
+      '<span>' + (p.pv || [p.index]).map(name).join(' → ') + '</span>' +
+      (p.virtualWitness ? '<span class="virtual-example">' + t('virtualExample') + ' · ' +
+        p.virtualWitness.pv.map(name).join(' → ') + '</span>' : '');
   }
 
   function ledger(row, name) {
     if (row.conflict) return '<p class="proof-alert">' +
+      (row.agreedWinner ? t('agreedOutcome') + ' · ' + t('proven' + row.agreedWinner) + ' · ' : '') +
       t(row.conflictReason === 'distance' ? 'distanceConflict' : 'proofConflict') + '</p>';
     const lines = [];
     const result = (winner, type, from) => t('proven' + winner) + (type ? ' · ' + t('proof_' + type) : '') +
@@ -124,7 +127,9 @@
     return '<section class="proof-ledger" data-record="' + (row.move == null ? 'tail' : row.step) +
       '"><dl>' + lines.join('') + '</dl>' + (focus ? '<div class="proof-inspector">' +
       '<small>' + t('proofChoices') + ' · ' + proofs.length +
-      (row.added ? '　' + t('proofDirect') + ' ' + (proofs.length - row.added) + ' · ' + t('addedProofs') + ' ' + row.added : '') + '</small><div aria-live="polite">' +
+      (row.added || row.cachedProofs ? '　' + t('proofDirect') + ' ' + (proofs.length - row.added - row.cachedProofs) +
+        (row.cachedProofs ? ' · ' + t('proofCached') + ' ' + row.cachedProofs : '') +
+        (row.added ? ' · ' + t('addedProofs') + ' ' + row.added : '') : '') + '</small><div aria-live="polite">' +
       proofLine(focus, name, row) + '</div></div>' : '') + '</section>';
   }
 
@@ -145,7 +150,7 @@
   }
   function research(row, name) {
     if (!row.depth && row.budgetMs == null) return ledger(row, name);
-    if (!row.depth && row.budgetMs === 0) return '<p>' + t('sharedProof') + '</p>';
+    if (!row.depth && row.budgetMs === 0) return ledger(row, name) || '<p>' + t('sharedProof') + '</p>';
     const leaders = row.iterations.map(it => '<span title="' + t('depth') + ' ' + it.depth + '">' +
       '<small>' + it.depth + '</small> ' + name(it.index) + '</span>').join('');
     const list = row.candidates.slice(0, 5).map((c, i) => {

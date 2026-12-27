@@ -17,8 +17,58 @@
       previousWinner: winner(results[k - 1]) };
   }
   function matchesPending(plan, results, k, budgetMs) {
-    return !!plan && !!results[k] && !results[k].recheck &&
+    return !!plan && plan.receipt == null && !!results[k] && !results[k].recheck &&
       Object.entries(initial(results, k, budgetMs)).every(([key, value]) => plan[key] === value);
+  }
+
+  // A frozen plan describes why we checked a turn. Save the two actual
+  // measurements separately from the human-readable revision event. This
+  // lets us verify a discarded attempt even after a later manual review.
+  function reading(r, budgetMs) {
+    return { index: r.index, depth: r.depth ?? 0, score: r.score ?? null,
+      winner: r.proven || 0, budgetMs: r.budgetMs ?? budgetMs, limited: !!r.limited };
+  }
+  function copyPlan(p) {
+    if (!p?.receipt) return { ...p };
+    const { first, attempt, kept } = p.receipt;
+    return { ...p, receipt: { first: { ...first }, attempt: { ...attempt }, kept } };
+  }
+  function matchesCompleted(plan, result, k, budgetMs) {
+    const event = result?.recheck;
+    if (!event || !plan?.receipt || plan.step !== k) return false;
+    const { first, attempt, kept } = plan.receipt;
+    const matches = (entry, limit, index, depth, score, winner, ms) =>
+      entry && entry.index === index && entry.depth === depth && entry.score === score &&
+      entry.winner === winner && entry.budgetMs === ms && typeof entry.limited === 'boolean' &&
+      ms === (entry.limited ? Math.min(650, limit) : limit);
+    if (!['step', 'reason', 'previousWinner', 'childWinner', 'initialBest', 'initialBudgetMs',
+      'initialDepth', 'initialScore', 'initialWinner'].every(key => event[key] === plan[key]) ||
+        typeof kept !== 'boolean' || event.kept !== kept ||
+        !matches(first, budgetMs, event.initialBest, event.initialDepth, event.initialScore,
+          event.initialWinner, event.initialBudgetMs) ||
+        !matches(attempt, Math.min(2000, budgetMs * 3), event.finalBest, event.finalDepth, event.finalScore,
+          event.finalWinner, event.budgetMs)) return false;
+    const measured = engine.measurement(result);
+    const latest = Array.isArray(result.history) && result.history.findLast(h => h?.manual);
+    if (result.conflict) return true; // quarantine removes the measured winner
+    if (!measured) return false;
+    const selected = kept ? first : attempt;
+    if (latest) {
+      // Manual adoption replaces the measurement. Check both ends of a
+      // complete history, allowing later proof-only revisions to adjust
+      // the visible decision without changing the recorded search.
+      const history = result.history, start = history[0];
+      if (history.length < 8 && start?.nextDepth != null &&
+          (start.depth !== selected.depth || start.budgetMs !== selected.budgetMs ||
+            start.winner !== selected.winner)) return false;
+      if (measured.budgetMs !== latest.nextBudgetMs || measured.depth !== latest.nextDepth) return false;
+      return latest !== history.at(-1) || result.shared || result.adjusted ||
+        latest.next === measured.index && latest.nextScore === measured.score &&
+        latest.nextWinner === (measured.proven || 0);
+    }
+    return matches(selected, kept ? budgetMs : Math.min(2000, budgetMs * 3),
+      measured.index, measured.depth, measured.score, measured.proven || 0, measured.budgetMs) &&
+      selected.limited === !!measured.limited;
   }
 
   function create(data, priorities, notify, {
@@ -40,12 +90,13 @@
       auto = resume.auto;
       for (const k of order) results[k] = resume.results[k] || null;
       checks = resume.checks?.slice() || null;
-      checkPlan = resume.checkPlan?.map(plan => ({ ...plan })) || null;
+      checkPlan = resume.checkPlan?.map(copyPlan) || null;
       if (checks?.length && checks.length !== checkPlan?.length) throw Error('Incomplete recheck plan');
       for (const k of resume.checked) checked.add(k);
       for (const [i, k] of (checks || []).entries()) {
-        if (!checked.has(k) && !matchesPending(checkPlan[i], results, k, budgetMs)) {
-          throw Error('Recheck does not match the first pass');
+        if (checked.has(k) ? !matchesCompleted(checkPlan[i], results[k], k, budgetMs) :
+            !matchesPending(checkPlan[i], results, k, budgetMs)) {
+          throw Error('Recheck does not match the saved measurements');
         }
       }
       status = resume.status === 'complete' ? 'complete' : 'paused';
@@ -54,7 +105,7 @@
       const count = order.reduce((sum, k) => sum + Number(k < end && !!results[k]), 0);
       return { status, budgetMs, count, total, tail, auto, results: results.slice(),
         checks: checks?.slice() || null, checked: [...checked],
-        checkPlan: checkPlan?.map(plan => ({ ...plan })) || null };
+        checkPlan: checkPlan?.map(copyPlan) || null };
     }
     function emit() { notify(snapshot()); }
     function halt(next) {
@@ -147,11 +198,15 @@
               if (!result) throw Error('Interrupted search');
               const prior = results[k], chosen = engine.prefer(prior, result);
               if (repeat) {
+                const j = checks.indexOf(k), plan = checkPlan[j];
+                const kept = engine.measurement(chosen)?.candidates !== result.candidates;
+                checkPlan[j] = { ...plan, receipt: { kept, first: reading(prior, budgetMs),
+                  attempt: reading(result, Math.min(2000, budgetMs * 3)) } };
                 results[k] = { ...chosen, recheck: {
-                  ...checkPlan[checks.indexOf(k)], finalBest: result.index,
+                  ...plan, finalBest: result.index,
                   finalDepth: result.depth ?? 0, finalScore: result.score ?? null, finalWinner: result.proven || 0,
                   budgetMs: result.budgetMs ?? Math.min(2000, budgetMs * 3),
-                  kept: engine.measurement(chosen)?.candidates !== result.candidates
+                  kept
                 } };
                 checked.add(k);
               } else results[k] = chosen;
@@ -184,5 +239,5 @@
     }
     return Object.freeze({ start, pause, snapshot, dispose: () => halt('disposed') });
   }
-  return { create, matchesPending };
+  return { create, matchesPending, matchesCompleted };
 });

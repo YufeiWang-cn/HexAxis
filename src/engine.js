@@ -16,6 +16,8 @@
   const proofs = new Set(['exact', 'tactic', 'search', 'virtual', 'dfpn', 'continuation']);
   function validAnalysis(result, cells, side, requested) {
     const { index, score, candidates, pv, played, proven, proofType, solved, proofs: lines, conflict } = result;
+    if (result.agreedWinner !== undefined && (!conflict || result.conflictReason !== 'distance' ||
+        ![1, 2].includes(result.agreedWinner))) return false;
     if (!Array.isArray(candidates) || !candidates.length || candidates.length > 5 ||
         candidates[0]?.index !== index || candidates[0].score !== score ||
         !validLine(pv, index, cells)) return false;
@@ -55,11 +57,12 @@
     const records = [result, played, ...candidates, ...(lines || [])];
     // The standalone classic worker bridge can validate plain estimates
     // without the evidence module. Never accept certificates in that mode.
-    if (!evidence) return !result.raw && !records.some(c => c?.proven || c?.proofType || c?.fromChild || c?.childSource);
+    if (!evidence) return !result.raw && !records.some(c => c?.proven || c?.proofType || c?.fromChild ||
+      c?.childSource || c?.virtualWitness || c?.reusedProof);
     for (const line of records) {
       if (!line) continue;
       if (line.proofType === 'exact' && !evidence.validExact(line, cells, side) ||
-          !evidence.validChild(line, cells, side)) return false;
+          !evidence.validChild(line, cells, side) || !evidence.validWitness(line, cells, side)) return false;
     }
     return !evidence.evidenceConflict(result);
   }

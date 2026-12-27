@@ -159,12 +159,17 @@
   }
 
   function copyLine(line) {
-    const result = { ...line };
+    const result = {};
+    for (const key of ['index', 'score', 'depth', 'proven', 'proofType', 'solved', 'fromChild', 'reusedProof']) {
+      if (line[key] !== undefined) result[key] = line[key];
+    }
+    const example = line.virtualWitness;
+    if (example?.pv?.length) result.virtualWitness = { pv: example.pv.slice(),
+      carrier: example.carrier?.slice() || [], pairs: example.pairs?.map(p => p.slice()) || [] };
     // Report data is read-only. Expose only the evidence needed to display
     // this line, never a reference into a live child record.
     if (line.childSource) {
       result.childType = line.childSource.proofType;
-      delete result.childSource;
     }
     for (const key of ['pv', 'carrier', 'mustPlay']) {
       if (Array.isArray(line[key])) result[key] = line[key].slice();
@@ -174,25 +179,75 @@
   }
   // Keep the search trace bound to the scan that produced it. A promoted
   // certificate may have a different leader, depth and scale of scores.
-  function trace(analysis, search, point, conflict = point.conflict, move) {
+  // A promoted root and a separately verified played move need not occur
+  // in proofs[]. Keep one supported line per move, even outside the ranking.
+  function channels(r) {
+    return r ? [...(r.proofs || []), r, r.played, ...(r.candidates || [])].filter(p => p?.proven) : [];
+  }
+
+  // A later position may have withdrawn a child that justified an earlier
+  // adjustment. Rebuild only affected decisions against the final timeline,
+  // retaining the original measurement and any independent certificates.
+  function supportedAnalysis(analysis, points, moves, k) {
+    const supported = p => review.supportedLine(p, k, moves, points);
+    if (!analysis || channels(analysis).every(supported)) return analysis;
+    const raw = evidence.measurement(analysis);
+    const base = supported(analysis) ? analysis : raw;
+    if (!base) return null;
+    const current = { ...base, raw, history: analysis.history, recheck: analysis.recheck,
+      played: supported(analysis.played) ? analysis.played : raw?.played,
+      candidates: base.candidates?.filter(supported), proofs: analysis.proofs?.filter(supported) || [] };
+    for (const p of raw?.proofs || []) {
+      if (supported(p) && !current.proofs.some(c => c.index === p.index)) current.proofs.push(p);
+    }
+    if (analysis.adjusted && raw?.candidates) {
+      const candidates = raw.candidates.filter(c => !rejected(current, points[k], c.index));
+      if (candidates.length) {
+        const { index, score, pv } = candidates[0];
+        Object.assign(current, { index, score, pv: pv || [index], candidates, fallback: false });
+      }
+    }
+    return current;
+  }
+
+  function sameWitness(a, b) {
+    return ['pv', 'carrier', 'pairs'].every(key =>
+      JSON.stringify(a?.[key] || []) === JSON.stringify(b?.[key] || []));
+  }
+
+  function trace(analysis, search, points, moves, k, conflict = points[k].conflict) {
+    const point = points[k], move = moves[k];
     const raw = evidence.measurement(analysis);
     const candidates = conflict ? [] : search?.candidates ||
       (Array.isArray(raw?.candidates) ? raw.candidates.filter(c => verifiedLine(c, point)) : []);
-    const proofs = !conflict && Array.isArray(analysis?.proofs) ?
-      analysis.proofs.filter(p => verifiedLine(p, point) &&
-        (!p.fromChild || evidence.validChild(p, point.cells, point.side))).map(copyLine) : [];
+    const directLines = channels(raw);
+    const proofs = [];
+    if (!conflict && analysis) {
+      const byIndex = new Map();
+      for (const p of channels(analysis)) {
+        if (!Number.isInteger(p.index) || point.cells[p.index] !== 0 || !p.proofType ||
+            p.pv?.[0] !== p.index || !verifiedLine(p, point) ||
+            p.fromChild && (!evidence.validChild(p, point.cells, point.side) ||
+              !review.supportedLine(p, k, moves, points))) continue;
+        const best = evidence.certified(analysis, p.index);
+        if (!byIndex.has(p.index) || p === best) byIndex.set(p.index, p);
+      }
+      for (const p of byIndex.values()) proofs.push(copyLine(p));
+    }
     const refuted = analysis?.proven === 3 - point.side ? [] :
       candidates.filter(c => rejected(analysis, point, c.index)).map(c => c.index);
     // A later search can upgrade the same move. Match the actual line,
     // including the witness, rather than crediting it to the old budget.
     const origins = {};
-    let added = 0;
+    let added = 0, cachedProofs = 0;
     for (const p of proofs) {
-      const direct = raw?.proofs?.some(q => p.index === q.index && p.proven === q.proven &&
-        p.proofType === q.proofType && ['pv', 'carrier', 'pairs'].every(key =>
-          JSON.stringify(p[key] || []) === JSON.stringify(q[key] || [])));
-      origins[p.index] = direct ? 'proofDirect' : p.fromChild ? 'proofChild' : 'proofExtra';
-      if (!direct) added++;
+      const direct = directLines.some(q => p.index === q.index && p.proven === q.proven &&
+        p.proofType === q.proofType && sameWitness(p, q) && sameWitness(p.virtualWitness, q.virtualWitness));
+      const origin = p.fromChild ? 'proofChild' : p.reusedProof ? 'proofCached' :
+        direct ? 'proofDirect' : 'proofExtra';
+      origins[p.index] = origin;
+      if (origin === 'proofCached') cachedProofs++;
+      else if (origin !== 'proofDirect') added++;
     }
     const original = raw?.played?.index === move ? raw?.played : raw?.candidates?.find(c => c.index === move);
     const rawPlayedScore = !conflict && raw?.depth > 0 && !original?.proven && isEstimate(original?.score) &&
@@ -202,7 +257,7 @@
       nodes: raw?.nodes ?? null, searchMs: raw?.ms ?? null,
       shared: !!analysis?.shared, conflict: !!conflict,
       refuted, fallback: !conflict && !!analysis?.fallback && !analysis.proven,
-      proofs, origins, added, rawPlayedScore, reusedPosition: raw?.reusedPosition === true,
+      proofs, origins, added, cachedProofs, rawPlayedScore, reusedPosition: raw?.reusedPosition === true,
       recheck: analysis?.recheck ? { ...analysis.recheck } : null,
       history: Array.isArray(analysis?.history) ? analysis.history.map(h => ({ ...h })) : [],
       budgetMs: Number.isFinite(raw?.budgetMs) ? raw.budgetMs : null,
@@ -214,7 +269,9 @@
 
   // The final search concerns a position with no subsequent played move.
   // It can verify the last decision, but never adds a decision of its own.
-  function finalPosition(step, point, analysis) {
+  function finalPosition(step, points, moves, analysis) {
+    const point = points[step];
+    analysis = supportedAnalysis(analysis, points, moves, step);
     if (!analysis || point.distance === 0 || !Number.isInteger(analysis.index) ||
         point.cells[analysis.index] !== 0) return null;
     // Sharing a winning line alone is not a scan of this position. If the
@@ -224,14 +281,15 @@
     // A prior proof may establish a winner without a continuation. Do not
     // dress an unrelated heuristic choice up as the proved winning move.
     const best = point.conflict ? undefined : point.winner ? point.best :
-      !search?.withdrawn && verifiedLine(analysis, point) ? analysis.index : undefined;
+      !search?.withdrawn && !analysis.fromChild && verifiedLine(analysis, point) ? analysis.index : undefined;
     const line = point.winner ? point.pv : analysis.pv;
     const pv = !Number.isInteger(best) ? [] : line?.[0] === best ? line.slice() : [best];
     const confidence = point.conflict ? 'uncertain' :
       point.solved ? 'exact' : point.winner ? 'proof' : search?.stable ? 'stable' : 'uncertain';
     return { step, side: point.side, score: point.score, winner: point.winner || null,
       best, confidence, proofType: point.proofType || null, distance: point.distance ?? null, pv,
-      searchScore: review.searchScore(point, analysis), ...trace(analysis, search, point),
+      searchScore: review.searchScore(point, analysis), ...trace(analysis, search, points, moves, step),
+      agreedWinner: point.agreedWinner ?? null,
       conflictReason: point.conflictReason ?? null, inferredFrom: point.inferredFrom ?? null };
   }
 
@@ -264,14 +322,14 @@
       const before = points[k], after = points[k + 1], move = moves[k];
       const seat = 1 + k % 2, color = swap ? 3 - seat : seat;
       const phase = move === 'swap' ? 0 : Math.min(2, Math.floor(stones * 3 / Math.max(1, total)));
-      const analysis = analyses[k];
-      const search = comparisons[k];
+      const analysis = supportedAnalysis(analyses[k], points, moves, k);
+      const search = analysis === analyses[k] ? comparisons[k] : compare(analysis, before, move);
       const rating = grade(points, size, moves, k, pieRule, search, estimates[k]);
       const { best, reason } = rating;
       const source = sourceOf(rating, before, after);
       const conflictReason = before.conflictReason || after.conflictReason || review.edgeConflict(before, after, move);
       const conflict = !!conflictReason;
-      const details = trace(analysis, search, before, conflict, move);
+      const details = trace(analysis, search, points, moves, k, conflict);
       const confidence = source === 'exact' ? 'exact' :
         source === 'proof' || source === 'tactical' ? 'proof' :
         reason === 'exchange' || reason === 'opening' ? 'opening' :
@@ -302,6 +360,7 @@
         flag: reason === 'exchange' || conflict ? null : after.flag,
         missedWin: !conflict && !!after.missedWin, missedBlock: !conflict && !!after.missedBlock,
         lostWin: !conflict && (!!after.lostWin || reason === 'lostWin'), ...details, conflictReason,
+        agreedWinner: conflictReason === 'distance' ? before.agreedWinner ?? after.agreedWinner ?? null : null,
         beforeFrom: before.inferredFrom ?? null, afterFrom: after.inferredFrom ?? null,
         beforeWinner: before.winner || null, afterWinner: after.winner || null,
         beforeProofType: before.proofType || null, afterProofType: after.proofType || null,
@@ -346,7 +405,7 @@
         coverage[row.reason === 'alreadyLost' ? 'noChoice' : row.confidence]++;
         if (row.reason === 'proven') coverage.preserved++;
       }
-      const tail = finalPosition(moves.length, points[moves.length], analyses[moves.length]);
+      const tail = finalPosition(moves.length, points, moves, analyses[moves.length]);
       return { players, phases, rows, swap, coverage, audit, tail, scores: points.map(p => p.score),
         staticScores: points.map(p => p.staticScore),
         proofScores: points.map(p => p.winner ? p.score : null),

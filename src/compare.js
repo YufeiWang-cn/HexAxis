@@ -163,6 +163,9 @@
         } else if (cursor) text.textContent = t(result.proven ? 'unverified' : 'noScore');
         const meta = [];
         if (info?.type) meta.push(t('proof_' + info.type));
+        const proof = info?.winner && evidence.certified(result, first);
+        if (proof?.reusedProof) meta.push(t('proofCached'));
+        if (proof?.virtualWitness) meta.push(t('virtualExample') + ' ' + proof.virtualWitness.pv.map(name).join(' → '));
         if (info?.total) meta.push(t('leadCount') + ' ' + info.leads + '/' + info.total);
         if (result.mustPlay?.includes(first)) meta.push(t('proof_mustplay') + ' ' + name(first));
         if (board.canSwap) meta.push(t('exchange'));
@@ -178,7 +181,7 @@
         if (first === result.index && result.proofType === 'virtual' && result.proven === side) {
           messages.unshift(t('virtualKey'));
         }
-        if (moves.length && !messages.length) messages.push(t('lineValue'));
+        if (moves.length && !messages.length) messages.push(t(info?.winner ? 'lineProven' : 'lineValue'));
         copy.textContent = (cursor ? t('firstMove') + ' ' + name(first) + ' · ' : '') + messages.slice(0, 2).join(' · ');
       }
       for (const step of section.querySelectorAll('[data-dir]')) {

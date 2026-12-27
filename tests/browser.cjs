@@ -254,6 +254,78 @@ async function evidenceChecks(browser, base) {
     await page.click('#applyReview');
     await el('#exportReport:enabled').waitFor();
     assert.match(await el('#evidence5').textContent(), /手动深算.*复用同局面分析/);
+    await close();
+
+    // Fix only the clock. Both rankings and the two independent lines for
+    // the played move are produced by the real engine in fresh workers.
+    const fixture = async (position, step) => {
+      await ctx.unroute('**/src/worker.js');
+      await ctx.route('**/src/worker.js', async route => {
+        const worker = await readFile(join(root, 'src', 'worker.js'), 'utf8');
+        await route.fulfill({ contentType: 'text/javascript', body: worker.replace('const result = search', `
+          let t = 0;
+          Object.defineProperty(performance, 'now', { configurable: true, value: () => t += ${step} });
+          const result = search`) });
+      });
+      await open(position);
+      await page.reload();
+      await page.click('#prev');
+      await study();
+      await report();
+      await scan();
+    };
+    await fixture('7.0.E2.A2.A3.C2.E3.F3.A5.F4.E5.G4.B6.B7.G6.F7.D7.A1', .5);
+    for (const en of [false, true]) {
+      if (en) await report();
+      const original = await el('#evidence16').textContent();
+      assert.match(original, /E1.*350 ms/);
+      await page.click('#compareTab');
+      assert.equal(await el('#useBatch').getAttribute('aria-pressed'), 'true');
+      assert.match(await el('#sourceMessage').textContent(), en ? /Different picks/ : /首选不同/);
+      assert.match(await el('#batchPick').textContent(), /E1.*350 ms/);
+      assert.match(await el('#livePick').textContent(), /D6.*800 ms/);
+      const first = el('.explorer select').first().locator('option').first();
+      assert.match(await first.textContent(), /#1\s+E1/);
+      await sourceShot(en ? 'search-source-en' : 'search-source');
+      await page.click('#useLive');
+      assert.match(await first.textContent(), /#1\s+D6/);
+      await page.click('#treeTab');
+      assert.match(await el('#trials button').first().textContent(), /D6/);
+      await page.click('#useBatch');
+      assert.match(await el('#trials button').first().textContent(), /E1/);
+      await page.click('#compareTab');
+      await page.setViewportSize({ width: 320, height: 730 });
+      assert.ok(await el('#searchSources').evaluate(n => n.scrollWidth <= n.clientWidth + 1));
+      await page.setViewportSize(desktop);
+      await page.click('#reportTab');
+      await el('#runScan:enabled').waitFor();
+      assert.equal(await el('#evidence16').textContent(), original);
+      assert.ok(await el('#searchSources').isHidden());
+      await close();
+      await page.click('#lang');
+    }
+    await fixture('7.0.B1.A1.D2.A2.F2.A3.G3.B4.A4.D4.A5.F4.B5.D5.G5.E5.C6.F5.D6.F7.G6.C1', .1);
+    const line = 'C1 → D3 → C4 → E4 → B3 → G4 → F3 → G2 → F6 → G7 → F1 → G1';
+    for (const en of [false, true]) {
+      if (en) await report();
+      await page.click('[data-detail="22"]');
+      await page.click('#evidence22 [data-proof="2"]');
+      const detail = await el('#evidence22 .proof-inspector').textContent();
+      const virtual = en ? 'Virtual connection example' : '虚连接示例';
+      assert.ok(detail.includes(line) && detail.includes(virtual + ' · C1 → B3'));
+      await el('.rating[data-before="22"]').evaluate(n => {
+        const list = n.closest('#ratedRows');
+        list.scrollTop += n.getBoundingClientRect().top - list.getBoundingClientRect().top;
+      });
+      await sourceShot(en ? 'dual-proof-en' : 'dual-proof');
+      const saved = page.waitForEvent('download');
+      await page.click('#exportReport');
+      const html = await readFile(await (await saved).path(), 'utf8');
+      assert.ok(html.includes(line) && html.includes(virtual) && html.includes('C1 → B3'));
+      await close();
+      await page.click('#lang');
+    }
+    console.log('PASS report and live rankings, variation tree, dual proofs, bilingual export and narrow screens');
     assert.deepEqual(errors, []);
     console.log('PASS shortest win, played-move audit, child evidence, source filters, scan-to-compare, hints and position reuse');
   } finally { await ctx.close(); }

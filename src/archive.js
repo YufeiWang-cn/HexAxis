@@ -6,7 +6,7 @@
 })(globalThis, (rules, engine, review, deep) => {
   'use strict';
   const limit = 8;
-  const version = '2.3.0';
+  const version = '2.4.0';
   const keyOf = data => [version, data.size, +data.pieRule, ...data.moves].join('.');
   function validate(data, snapshot) {
     if (!snapshot) return null;
@@ -39,7 +39,8 @@
           ![p.initialWinner, p.previousWinner, p.childWinner].every(winner) ||
           !r && !deep.matchesPending(p, results, k, budgetMs) ||
           checked.includes(k) !== !!r || r && (fields.some(key => p[key] !== r[key]) ||
-          !depth(r.finalDepth) || !score(r.finalScore) || !winner(r.finalWinner))) return null;
+          !depth(r.finalDepth) || !score(r.finalScore) || !winner(r.finalWinner) ||
+          !deep.matchesCompleted(p, results[k], k, budgetMs))) return null;
     }
     if (status === 'complete' && (!checks || checks.some(i => !checked.includes(i)))) return null;
     for (const [k, r] of results.entries()) {
