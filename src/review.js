@@ -13,6 +13,7 @@
     const solved = !!point.solved;
     const line = { index: point.best, pv: point.pv.slice(), proven: point.winner,
       proofType: solved ? 'exact' : 'continuation',
+      ...(point.fromChild ? { fromChild: true, childSource: point.childSource } : {}),
       score: (point.winner === point.side ? 1 : -1) * (solved ? WIN - point.pv.length : 750000) };
     return { ...line, candidates: [line], solved, shared: true, depth: 0, nodes: 0, ms: 0, budgetMs: 0 };
   }
@@ -99,6 +100,7 @@
     const fact = { winner: line.proven, best: offset ? pv[0] : line.index, pv, solved,
       proofType: solved ? 'exact' : line.proofType || 'search' };
     if (solved) fact.distance = pv.length;
+    if (line.fromChild) Object.assign(fact, { fromChild: true, childSource: line.childSource });
     if (Number.isInteger(line.inferredFrom)) fact.inferredFrom = line.inferredFrom;
     return fact;
   }
@@ -108,17 +110,32 @@
   function facts(point, result, move) {
     if (!result) return {};
     if (result.conflict) return { conflict: result.conflictReason === 'distance' ? 'distance' : 'winner' };
+    const reason = evidence.evidenceConflict(result);
+    if (reason) return { conflict: reason };
     const valid = p => (p?.proven === 1 || p?.proven === 2) &&
       (!(p.solved || p.proofType === 'exact') || evidence.validExact(p, point.cells, point.side));
     // A reference is never itself a certificate. Rebuild inherited outcomes
     // from their sources below, including independent proofs of played moves.
     // This also drops references to a branch that has since been replaced.
-    const inherited = result.inferredFrom != null;
+    const inherited = result.inferredFrom != null || result.fromChild;
     let root = !inherited && valid(result) && (result.proofType !== 'exact' || result.solved) ? claim(result) : null;
-    let played;
-    for (const p of [result.played, ...(result.proofs || []), ...(result.candidates || [])]) {
+    let played, supplement;
+    for (const p of [result.fromChild && result, result.played, ...(result.proofs || []), ...(result.candidates || [])]) {
+      if (p?.fromChild) {
+        if (!evidence.validChild(p, point.cells, point.side)) continue;
+        // A child-derived line must never count as a direct played proof.
+        // Import its source on the child board instead. Across forks only
+        // its winning choice is relevant and still owns the original edge.
+        if (p.index === move) {
+          const source = claim(p.childSource);
+          if (!supplement || source.solved) supplement = source;
+        } else if (!root && p.proven === point.side) {
+          root = claim({ ...p, solved: false, proofType: 'continuation' });
+        }
+        continue;
+      }
       if (p?.inferredFrom != null || inherited && p?.index === result.index &&
-          (p.fromChild || result.candidates?.includes(p) || p.proofType === result.proofType)) continue;
+          (result.candidates?.includes(p) || p.proofType === result.proofType)) continue;
       if (p?.index !== move && (root || p?.proven !== point.side)) continue;
       if (!Number.isInteger(p?.index) || point.cells[p.index] !== 0 ||
           p.pv != null && p.pv[0] !== p.index || !valid(p)) continue;
@@ -131,7 +148,32 @@
       if (conflict) return { conflict };
       if (!played || child.solved && !played.solved) played = child;
     }
-    return { root, played };
+    return { root, played, supplement };
+  }
+
+  // Validate source chains without relying on a timeline built from those
+  // same claims. An independently recorded child may be stronger than the
+  // estimate saved for that step, or belong to an entirely different fork.
+  function validSources(size, moves, results) {
+    let positions;
+    for (const [k, r] of results.entries()) {
+      if (!r) continue;
+      for (const item of [r, r.raw]) {
+        if (!item) continue;
+        for (const line of [item, item.played, ...(item.proofs || []), ...(item.candidates || [])]) {
+          if (!line || !line.fromChild && line.childSource == null) continue;
+          if (item === r.raw || line.fromChild !== true) return false;
+          positions ??= rules.replayCache(size, moves, moves[1] === 'swap');
+          const { cells, side } = positions.at(k);
+          if (!evidence.validChild(line, cells, side)) return false;
+          if (line.index === moves[k]) {
+            const child = results[k + 1];
+            if (child?.conflict || evidence.evidenceConflict(line.childSource, child)) return false;
+          }
+        }
+      }
+    }
+    return true;
   }
 
   function conflictOnMove(side, root, played, after, move) {
@@ -143,9 +185,12 @@
   // The deep queue must also consider a proved root. A different winning
   // move by itself is fully compatible with the played move losing.
   function analysisConflict(point, result, move, next, child) {
-    const { root, played, conflict } = facts(point, result, move);
+    const { root, played, conflict, supplement } = facts(point, result, move);
     if (conflict) return { local: conflict };
-    return conflictOnMove(point.side, root, played, facts(next, child).root, move);
+    const after = facts(next, child).root;
+    const reason = disagreement(supplement, after);
+    if (reason) return { adjacent: reason };
+    return conflictOnMove(point.side, root, played, after || supplement, move);
   }
 
   // Cache board geometry, static scores and independent evidence only.
@@ -161,7 +206,7 @@
       const conflict = incoming.conflict || disagreement(source.root, incoming.root) ||
         disagreement(source.played, incoming.played);
       if (conflict) source.conflict = conflict;
-      for (const key of ['root', 'played']) {
+      for (const key of ['root', 'played', 'supplement']) {
         const old = source[key], next = incoming[key];
         if (next && (!old || next.solved && !old.solved ||
             next.solved === old.solved && (old.inferredFrom != null || next.inferredFrom == null))) source[key] = next;
@@ -175,9 +220,11 @@
           conflicts[i] = null;
           return s.local;
         }
-        const conflict = disagreement(s.local, s.root);
+        const source = sources[i - 1]?.supplement;
+        const conflict = disagreement(s.local, s.root) || disagreement(source, s.root) || disagreement(source, s.local);
         if (conflict) conflicts[i] = conflict;
-        return s.root?.solved ? s.root : s.local || s.root;
+        const direct = s.root?.solved ? s.root : s.local || s.root;
+        return source && (!direct || source.solved && !direct.solved) ? { ...source, supplemental: true } : direct;
       });
 
       // Resolve all direct claims before propagating anything. A played
@@ -215,7 +262,7 @@
       }
       for (const [i, point] of points.entries()) {
         for (const key of ['winner', 'solved', 'distance', 'proofType', 'best', 'pv', 'inferredFrom',
-          'conflict', 'conflictReason', 'lostWin']) delete point[key];
+          'conflict', 'conflictReason', 'lostWin', 'fromChild', 'childSource', 'supplemental']) delete point[key];
         point.score = point.staticScore;
         point.flag = sources[i].flag;
         if (conflicts[i]) {
@@ -247,7 +294,11 @@
       let start = 0;
       while (start < moves.length && moves[start] === sequence[start]) start++;
       points.length = sources.length = start + 1;
-      if (moves[start] !== sequence[start]) delete sources[start].played;
+      if (moves[start] !== sequence[start]) {
+        delete sources[start].played;
+        delete sources[start].supplement;
+        if (sources[start].root?.fromChild) delete sources[start].root;
+      }
       for (let k = start; k < moves.length; k++) {
         const prev = points[k], side = prev.side, move = moves[k];
         if (move === 'swap') {
@@ -324,5 +375,5 @@
     return { ...rules.decodeRecord(JSON.stringify(record)), mode: 'local' };
   }
 
-  return { route, timeline, searchScore, share, parse, witness, edgeConflict, analysisConflict };
+  return { route, timeline, searchScore, share, parse, witness, edgeConflict, analysisConflict, validSources };
 });

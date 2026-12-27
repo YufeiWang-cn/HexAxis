@@ -6,7 +6,6 @@ const assert = require('node:assert/strict');
 const { geometry, holdoutPositions } = require('./corpus.cjs');
 
 const seven = geometry(7);
-const { bits } = seven;
 const several = mask => !!(mask & (mask - 1n));
 function two(mask) {
   const first = mask & -mask, rest = mask ^ first;
@@ -18,19 +17,26 @@ function two(mask) {
 // shared with frontier search: a losing stone played outside every cell
 // required by the opponent's strategy cannot stop that strategy.
 // A signed set represents a win (+) or a loss (-) for the side to move.
-function solve({ free, mine, rival, side }) {
+// Optional work bound counts every decide() entry, including memo hits.
+// null denotes an unfinished computation. [] is reserved for a proved loss.
+function solve({ free, mine, rival, side, size = 7 }, limit = Infinity) {
+  const board = size === 7 ? seven : geometry(size);
+  const { bits } = board;
+  const shift = BigInt(size * size), middle = (size - 1) / 2;
+  let visits = 0;
   const memo = new Map(), cache = [null, new Map(), new Map()];
   function threats(stones, player, space) {
     const t = cache[player];
-    if (!t.has(stones)) t.set(stones, seven.threats(stones, player, free));
+    if (!t.has(stones)) t.set(stones, board.threats(stones, player, free));
     return t.get(stones) & space;
   }
-  const center = i => Math.abs(i % 7 - 3) + Math.abs(Math.floor(i / 7) - 3);
+  const center = i => Math.abs(i % size - middle) + Math.abs(Math.floor(i / size) - middle);
   const order = Array.from(bits.keys()).filter(i => free & bits[i])
-    .sort((a, b) => center(a) - center(b) || b % 7 - a % 7 || b - a).map(i => bits[i]);
+    .sort((a, b) => center(a) - center(b) || b % size - a % size || b - a).map(i => bits[i]);
   const history = [null, new Map(order.map(b => [b, 0])), new Map(order.map(b => [b, 0]))];
   function decide(red, blue, turn, space) {
-    const key = (red << 49n) | blue;
+    if (++visits > limit) return null;
+    const key = (red << shift) | blue;
     if (memo.has(key)) return memo.get(key);
     const own = turn === 1 ? red : blue, other = turn === 1 ? blue : red;
     const direct = threats(own, turn, space);
@@ -56,6 +62,7 @@ function solve({ free, mine, rival, side }) {
       if (!(bit & relevant)) continue;
       const reply = turn === 1 ? decide(red | bit, blue, 2, space ^ bit)
         : decide(red, blue | bit, 1, space ^ bit);
+      if (!reply) return null;
       if (reply.set < 0n) {
         const win = { set: bit | -reply.set, move: bit };
         if (!compulsory) counts.set(bit, counts.get(bit) + 1);
@@ -78,6 +85,7 @@ function solve({ free, mine, rival, side }) {
     if (!(relevant & bit)) continue;
     const reply = side === 1 ? decide(mine | bit, rival, 2, free ^ bit)
       : decide(rival, mine | bit, 1, free ^ bit);
+    if (!reply) return null;
     if (reply.set < 0n) wins.push(bits.indexOf(bit));
     else relevant &= reply.set;
   }

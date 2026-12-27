@@ -16,6 +16,7 @@
   // Stability is a diagnostic about consecutive completed searches, not
   // a proof. Even stable searches can miss a winning move beyond the horizon.
   function stable(result) {
+    if (result?.conflict || result?.adjusted || result?.fallback) return false;
     if (!Array.isArray(result?.iterations) || result.depth < 3 || !Number.isInteger(result.depth)) return false;
     // A, B, A, A is still recovering from a reversal. Require one further
     // completed iteration before calling the returning leader stable.
@@ -46,8 +47,19 @@
       evidence.validExact(line, point.cells, point.side));
   }
 
+  function rejected(analysis, point, index) {
+    const proof = evidence.certified(analysis, index);
+    return proof?.proven === 3 - point.side && verifiedLine(proof, point) &&
+      (!proof.fromChild || evidence.validChild(proof, point.cells, point.side));
+  }
+
   function compare(analysis, point, move) {
     if (analysis?.conflict) return null;
+    // A caller can pass a search without the live evidence book. Do not
+    // reuse its leader after independent evidence has ruled that move out.
+    if (!analysis?.proven && rejected(analysis, point, analysis?.index)) {
+      return { withdrawn: true, stable: false, comparable: false };
+    }
     if (analysis?.adjusted) {
       // The old leader was refuted after the search. Keep the new pick,
       // but never use a truncated ranking to calculate an accuracy gap.
@@ -134,7 +146,7 @@
       const reason = !gap ? 'preferred' : comparison.stable ? 'deep' : 'unstable';
       return estimate(best.index, reason, gap, searchGap(gap));
     }
-    if (comparison?.best) return unknown();
+    if (comparison?.best || comparison?.withdrawn) return unknown();
 
     if (cachedEstimate) return cachedEstimate;
     const scores = ai.scoreMoves(cells, size, side);
@@ -148,6 +160,12 @@
 
   function copyLine(line) {
     const result = { ...line };
+    // Report data is read-only. Expose only the evidence needed to display
+    // this line, never a reference into a live child record.
+    if (line.childSource) {
+      result.childType = line.childSource.proofType;
+      delete result.childSource;
+    }
     for (const key of ['pv', 'carrier', 'mustPlay']) {
       if (Array.isArray(line[key])) result[key] = line[key].slice();
     }
@@ -161,7 +179,10 @@
     const candidates = conflict ? [] : search?.candidates ||
       (Array.isArray(raw?.candidates) ? raw.candidates.filter(c => verifiedLine(c, point)) : []);
     const proofs = !conflict && Array.isArray(analysis?.proofs) ?
-      analysis.proofs.filter(p => verifiedLine(p, point)).map(copyLine) : [];
+      analysis.proofs.filter(p => verifiedLine(p, point) &&
+        (!p.fromChild || evidence.validChild(p, point.cells, point.side))).map(copyLine) : [];
+    const refuted = analysis?.proven === 3 - point.side ? [] :
+      candidates.filter(c => rejected(analysis, point, c.index)).map(c => c.index);
     // A later search can upgrade the same move. Match the actual line,
     // including the witness, rather than crediting it to the old budget.
     const origins = {};
@@ -180,6 +201,7 @@
       rawBest: raw?.index ?? null, rawScore: raw?.score ?? null,
       nodes: raw?.nodes ?? null, searchMs: raw?.ms ?? null,
       shared: !!analysis?.shared, conflict: !!conflict,
+      refuted, fallback: !conflict && !!analysis?.fallback && !analysis.proven,
       proofs, origins, added, rawPlayedScore, reusedPosition: raw?.reusedPosition === true,
       recheck: analysis?.recheck ? { ...analysis.recheck } : null,
       history: Array.isArray(analysis?.history) ? analysis.history.map(h => ({ ...h })) : [],
@@ -202,7 +224,7 @@
     // A prior proof may establish a winner without a continuation. Do not
     // dress an unrelated heuristic choice up as the proved winning move.
     const best = point.conflict ? undefined : point.winner ? point.best :
-      verifiedLine(analysis, point) ? analysis.index : undefined;
+      !search?.withdrawn && verifiedLine(analysis, point) ? analysis.index : undefined;
     const line = point.winner ? point.pv : analysis.pv;
     const pv = !Number.isInteger(best) ? [] : line?.[0] === best ? line.slice() : [best];
     const confidence = point.conflict ? 'uncertain' :
@@ -255,7 +277,7 @@
         reason === 'exchange' || reason === 'opening' ? 'opening' :
         source === 'deep' ? (search.stable ? 'stable' : 'uncertain') :
         source === 'onePly' ? 'estimate' : 'uncertain';
-      const choice = details.candidates.find(c => c.index === best) ||
+      const choice = details.proofs.find(c => c.index === best) || details.candidates.find(c => c.index === best) ||
         (search?.actual?.index === best ? search?.actual : null);
       let pv = best === undefined ? [] : [best];
       if (before.best === best && before.pv?.length) pv = before.pv;
@@ -271,7 +293,11 @@
         before.proofType || after.proofType || null;
       const playedPv = conflict ? [] : after.winner && Number.isInteger(move)
         ? [move, ...(after.pv || [])] : search?.actual?.proofType === 'exact' ? [] : search?.actual?.pv?.slice() || [];
-      const row = { step: k + 1, color, side: before.side, move, phase, ms: times[k] || 0,
+      // Proof coverage asks who wins after the actual placement. It is
+      // independent of whether the move can be graded for accuracy.
+      const moveStatus = reason === 'exchange' ? null : conflict ? 'disputed' :
+        after.winner || (before.winner === before.side && before.best === move) ? 'confirmed' : 'unsettled';
+      const row = { moveStatus, step: k + 1, color, side: before.side, move, phase, ms: times[k] || 0,
         ...rating, source, confidence, before: before.score, after: after.score, pv: pv.slice(),
         flag: reason === 'exchange' || conflict ? null : after.flag,
         missedWin: !conflict && !!after.missedWin, missedBlock: !conflict && !!after.missedBlock,
@@ -314,12 +340,14 @@
       // a preserved win is part of proof, never an additional scored move.
       const coverage = { total: rows.length, rated: players[1].n + players[2].n, exact: 0, proof: 0,
         stable: 0, estimate: 0, uncertain: 0, opening: 0, noChoice: 0, preserved: 0 };
+      const audit = { total: 0, confirmed: 0, unsettled: 0, disputed: 0 };
       for (const row of rows) {
+        if (row.moveStatus) { audit.total++; audit[row.moveStatus]++; }
         coverage[row.reason === 'alreadyLost' ? 'noChoice' : row.confidence]++;
         if (row.reason === 'proven') coverage.preserved++;
       }
       const tail = finalPosition(moves.length, points[moves.length], analyses[moves.length]);
-      return { players, phases, rows, swap, coverage, tail, scores: points.map(p => p.score),
+      return { players, phases, rows, swap, coverage, audit, tail, scores: points.map(p => p.score),
         staticScores: points.map(p => p.staticScore),
         proofScores: points.map(p => p.winner ? p.score : null),
         searchScores: points.map((point, i) => review.searchScore(point, analyses[i])),

@@ -6,6 +6,21 @@
   else root.HexDeep = factory(root.HexRules, root.HexEngine, root.HexReport, root.HexReview);
 })(globalThis, (rules, engine, report, review) => {
   'use strict';
+  // Reconstruct the frozen first pass even if the other worker has
+  // replaced a neighbour already. A zero winner denotes an unknown outcome.
+  function initial(results, k, budgetMs) {
+    const r = results[k];
+    const winner = other => other?.recheck?.initialWinner ?? other?.proven ?? 0;
+    return { step: k, initialBest: r.index, initialDepth: r.depth ?? 0,
+      initialBudgetMs: r.budgetMs ?? budgetMs, initialScore: r.score ?? null,
+      initialWinner: r.proven || 0, childWinner: winner(results[k + 1]) || r.played?.proven || 0,
+      previousWinner: winner(results[k - 1]) };
+  }
+  function matchesPending(plan, results, k, budgetMs) {
+    return !!plan && !!results[k] && !results[k].recheck &&
+      Object.entries(initial(results, k, budgetMs)).every(([key, value]) => plan[key] === value);
+  }
+
   function create(data, priorities, notify, {
     createEngine = engine.create, lanes = (globalThis.navigator?.hardwareConcurrency || 1) >= 4 ? 2 : 1,
     resume = null
@@ -28,6 +43,11 @@
       checkPlan = resume.checkPlan?.map(plan => ({ ...plan })) || null;
       if (checks?.length && checks.length !== checkPlan?.length) throw Error('Incomplete recheck plan');
       for (const k of resume.checked) checked.add(k);
+      for (const [i, k] of (checks || []).entries()) {
+        if (!checked.has(k) && !matchesPending(checkPlan[i], results, k, budgetMs)) {
+          throw Error('Recheck does not match the first pass');
+        }
+      }
       status = resume.status === 'complete' ? 'complete' : 'paused';
     }
     function snapshot() {
@@ -75,11 +95,7 @@
     // Freeze the entire shortlist before starting either lane. A completed
     // check can change a neighbour's outcome, even across a pause or reload.
     function plan(k, conflicts) {
-      const r = results[k];
-      return { step: k, reason: reason(k, conflicts), initialBest: r.index, initialDepth: r.depth ?? 0,
-        initialBudgetMs: r.budgetMs ?? budgetMs, initialScore: r.score ?? null,
-        initialWinner: r.proven || 0, childWinner: results[k + 1]?.proven || r.played?.proven || 0,
-        previousWinner: results[k - 1]?.proven || 0 };
+      return { ...initial(results, k, budgetMs), reason: reason(k, conflicts) };
     }
 
     function shortlist() {
@@ -168,5 +184,5 @@
     }
     return Object.freeze({ start, pause, snapshot, dispose: () => halt('disposed') });
   }
-  return { create };
+  return { create, matchesPending };
 });

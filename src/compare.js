@@ -53,6 +53,7 @@
       return { winner: result.proven, type: first === result.index || !result.solved ? result.proofType : 'forcedLoss' };
     }
     const info = {};
+    if (result.adjusted || result.fallback) return info;
     if (result.depth > 0 && !result.proven && Number.isFinite(choice?.score) &&
         result.score >= choice.score && Math.max(Math.abs(result.score), Math.abs(choice.score)) < 250000) {
       info.score = choice.score;
@@ -99,7 +100,7 @@
     const { size } = match.options, { side } = match.state;
     const actual = match.moves[match.cursor];
     const options = result.candidates.map((choice, rank) => ({
-      label: '#' + (rank + 1) + '  ' + name(choice.index),
+      label: (result.fallback ? t('outsidePick') : '#' + (rank + 1)) + '  ' + name(choice.index),
       pv: evidence.certified(result, choice.index)?.pv || choice.pv || [choice.index] }));
     for (const p of result.proofs || []) {
       if (!result.conflict && !result.candidates.some(c => c.index === p.index)) {
@@ -116,6 +117,7 @@
     const meta = raw ? t('depth') + ' ' + raw.depth + ' · ' + t('budget') + ' ' + raw.budgetMs + ' ms' : t('sharedProof');
     view.innerHTML = '<div class="compare-head"><b>' + t('position') + ' #' + match.cursor +
       ' · ' + t('turn' + side) + '</b><small>' + meta +
+      (result.fallback ? ' · ' + t('refutedLeader') + ' · ' + t('unverified') : '') +
       (raw?.reusedPosition ? ' · ' + t('reusedPosition') : '') + '</small></div>' +
       '<div class="boards"></div><p>' + t('compareHint') + '</p>';
     for (const n of [0, 1]) {

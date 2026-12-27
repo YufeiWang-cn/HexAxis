@@ -52,20 +52,16 @@
       previous = choice.score;
       seen.add(choice.index);
     }
-    const outcomes = new Map(), distances = new Map();
-    for (const line of [result, played, ...candidates, ...(lines || [])]) {
+    const records = [result, played, ...candidates, ...(lines || [])];
+    // The standalone classic worker bridge can validate plain estimates
+    // without the evidence module. Never accept certificates in that mode.
+    if (!evidence) return !result.raw && !records.some(c => c?.proven || c?.proofType || c?.fromChild || c?.childSource);
+    for (const line of records) {
       if (!line) continue;
-      if (line.proofType === 'exact') {
-        if (!evidence.validExact(line, cells, side) ||
-            distances.has(line.index) && distances.get(line.index) !== line.pv.length) return false;
-        distances.set(line.index, line.pv.length);
-      }
-      if (!line.proven) continue;
-      if (outcomes.has(line.index) && outcomes.get(line.index) !== line.proven ||
-          proven && score < 0 && line.proven !== proven) return false;
-      outcomes.set(line.index, line.proven);
+      if (line.proofType === 'exact' && !evidence.validExact(line, cells, side) ||
+          !evidence.validChild(line, cells, side)) return false;
     }
-    return true;
+    return !evidence.evidenceConflict(result);
   }
 
   const evidence = typeof module === 'object' ? require('./evidence.js') : globalThis.HexEvidence;

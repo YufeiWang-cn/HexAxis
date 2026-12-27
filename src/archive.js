@@ -1,12 +1,12 @@
 // Local, versioned review snapshots. Do not copy annotations or game clocks.
 // A running batch and its previous completed report share a single transaction.
 ((root, factory) => {
-  if (typeof module === 'object') module.exports = factory(require('./rules.js'), require('./engine.js'), require('./review.js'));
-  else root.HexArchive = factory(root.HexRules, root.HexEngine, root.HexReview);
-})(globalThis, (rules, engine, review) => {
+  if (typeof module === 'object') module.exports = factory(require('./rules.js'), require('./engine.js'), require('./review.js'), require('./deep.js'));
+  else root.HexArchive = factory(root.HexRules, root.HexEngine, root.HexReview, root.HexDeep);
+})(globalThis, (rules, engine, review, deep) => {
   'use strict';
   const limit = 8;
-  const version = '2.2.0';
+  const version = '2.3.0';
   const keyOf = data => [version, data.size, +data.pieRule, ...data.moves].join('.');
   function validate(data, snapshot) {
     if (!snapshot) return null;
@@ -37,6 +37,7 @@
           !depth(p.initialDepth) || !score(p.initialScore) || !Number.isFinite(p.initialBudgetMs) ||
           p.initialBudgetMs < 0 || p.initialBudgetMs > 2000 ||
           ![p.initialWinner, p.previousWinner, p.childWinner].every(winner) ||
+          !r && !deep.matchesPending(p, results, k, budgetMs) ||
           checked.includes(k) !== !!r || r && (fields.some(key => p[key] !== r[key]) ||
           !depth(r.finalDepth) || !score(r.finalScore) || !winner(r.finalWinner))) return null;
     }
@@ -80,12 +81,27 @@
         }
         return !item.stats || ['scouts', 'hits'].every(name => Number.isInteger(item.stats[name]));
       }
-      if (!valid(r) || r.raw && (r.raw.raw || r.raw.shared || r.raw.adjusted ||
+      if (!valid(r) || r.raw && (r.raw.raw || r.raw.shared || r.raw.adjusted || r.raw.fallback ||
           r.raw.conflict || !valid(r.raw) ||
           !r.shared && !r.adjusted && (r.raw.index !== r.index || r.raw.score !== r.score ||
             r.raw.depth !== r.depth || r.raw.budgetMs !== r.budgetMs || r.raw.proven !== r.proven) ||
           r.raw.proven && r.raw.proven !== r.proven)) return null;
+      // Changing the displayed choice requires evidence against the old
+      // leader. A reserve is outside the entire refuted ranking and owns
+      // neither a measured score nor a multi-ply principal variation.
+      if (r.adjusted !== undefined || r.fallback !== undefined) {
+        if (r.adjusted !== true || !r.raw || r.proven || r.shared || r.conflict ||
+            r.depth !== r.raw.depth || r.budgetMs !== r.raw.budgetMs) return null;
+        const lost = new Set([r.played, ...(r.proofs || []), ...r.raw.candidates]
+          .filter(p => p?.proven === 3 - side).map(p => p.index));
+        if (!lost.has(r.raw.index) || lost.has(r.index)) return null;
+        if (r.fallback !== undefined) {
+          if (r.fallback !== true || r.score !== 0 || r.candidates.length !== 1 || r.pv.length !== 1 ||
+              r.candidates[0].pv?.length !== 1 || !r.raw.candidates.every(c => lost.has(c.index))) return null;
+        } else if (!r.raw.candidates.some(c => c.index === r.index && c.score === r.score)) return null;
+      }
     }
+    if (!review.validSources(size, moves, results)) return null;
     // Rebuild claims without imported references or a fresh search. A child
     // can justify its parent only through the actual move. A played proof
     // may justify a child even when its parent has no winning root.

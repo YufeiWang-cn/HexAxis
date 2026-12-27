@@ -106,6 +106,57 @@ async function evidenceChecks(browser, base) {
     await close();
     await page.click('#lang');
 
+    // A cached child wins in five plies, but the new root solves in three.
+    const shortWin = '5.0.B5.C3.E4.D5.B3.D4.E2.C1.E1.B2.B4.E3.E5.C2.A5';
+    await open(shortWin + '.A1');
+    await study();
+    await solved(16);
+    await open(shortWin);
+    await page.click('#hint');
+    await el('#board .suggestion').waitFor();
+    assert.equal(await el('#board .suggestion').evaluate(n => +n.closest('[data-index]').dataset.index), 5);
+
+    // Cap the first visit to the parent so its raw, stable shortlist
+    // survives. Let the engine settle all five replies independently.
+    const frontier = '7.0.A1.C1.G1.E1.A2.F2.B3.A3.C4.G5.G4.A6.F5.B6.E6.F6.A7.B7.E7.C7.F7';
+    await ctx.route('**/src/worker.js', async route => {
+      const worker = await readFile(join(root, 'src', 'worker.js'), 'utf8');
+      await route.fulfill({ contentType: 'text/javascript', body: worker.replace('const result = search', `
+        if (size === 7) {
+          if (cells.filter(x => !x).length === 28) options.frontierNodeLimit = 0;
+          let t = 0;
+          Object.defineProperty(performance, 'now', { configurable: true, value: () => t += .04 });
+        }
+        const result = search`) });
+    });
+    await page.reload();
+    await open(frontier);
+    await study();
+    assert.match(await el('#searchInfo').textContent(), /稳定估算/);
+    const rejected = ['G2', 'F4', 'D5', 'G3', 'E5'];
+    assert.deepEqual((await el('#choices').textContent()).match(/[A-G][1-7]/g), rejected);
+    for (const move of rejected) {
+      await open(frontier + '.' + move);
+      await study();
+      assert.match(await el('#assessment').textContent(), /红方必胜/);
+    }
+    await open(frontier);
+    await study();
+    assert.match(await el('#searchInfo').textContent(), /原首选已被反驳.*榜外备选.*待核实/);
+    assert.doesNotMatch(await el('#searchInfo').textContent(), /稳定估算/);
+    const backup = (await el('#choices').textContent()).match(/[A-G][1-7]/g);
+    assert.equal(backup.length, 1);
+    assert.ok(!rejected.includes(backup[0]));
+    await report();
+    const final = el('.final-board');
+    assert.match(await final.textContent(), /原始搜索G2.*原首选已被反驳.*榜外备选.*待核实/);
+    assert.equal(await final.locator('[data-proof]').count(), 5);
+    assert.match(await final.locator('.proof-inspector').textContent(), /子局回推.*子局应手 B2/);
+    await page.click('#compareTab');
+    assert.match(await el('#compareView > .compare-head').textContent(), /原首选已被反驳.*待核实/);
+    await close();
+    await ctx.unroute('**/src/worker.js');
+
     // Change only the worker clock. All moves, scores and proofs are generated
     // by the production engine. Make the first pass shallow and the scan exact.
     await ctx.route('**/src/worker.js', async route => {
@@ -140,6 +191,41 @@ async function evidenceChecks(browser, base) {
     await check('#compareOpen');
     await close();
 
+    // Only F3 preserves Blue's win. The actual G2 hands the win to Red.
+    await open(frontier + '.G2');
+    await page.click('#prev');
+    await study();
+    await report();
+    await scan();
+    for (const en of [false, true]) {
+      if (en) await report();
+      const verified = el('.audit [data-group=confirmed]'), pending = el('.audit [data-group=unsettled]');
+      const yes = +(await verified.locator('b').textContent()), left = +(await pending.locator('b').textContent());
+      assert.ok(yes >= 1 && left > 0 && yes + left === 22);
+      assert.ok(await el('.audit [data-group=disputed]').isDisabled());
+      await pending.click();
+      assert.equal(await el('.rating').count(), left);
+      assert.equal(await el('[data-detail="22"]').count(), 0);
+      await verified.click();
+      assert.equal(await el('.rating').count(), yes);
+      assert.match(await el('.rating[data-before="22"]').textContent(), /G2.*F3/);
+      await page.click('[data-detail="22"]');
+      const verdict = await el('#evidence22').textContent();
+      assert.match(verdict, en ? /Before.*Blue wins.*After.*Red wins/ : /落子前.*蓝方必胜.*落子后.*红方必胜/);
+      await el('.rating[data-before="22"]').evaluate(n => {
+        const list = n.closest('#ratedRows');
+        list.scrollTop += n.getBoundingClientRect().top - list.getBoundingClientRect().top;
+      });
+      await sourceShot(en ? 'verification-en' : 'verification');
+      const saved = page.waitForEvent('download');
+      await page.click('#exportReport');
+      const html = await readFile(await (await saved).path(), 'utf8');
+      assert.ok(html.includes((en ? 'Verified ' : '实战已证 ') + yes + '/22'));
+      assert.equal((html.match(/<a href="#move-\d+">#\d+ [A-G][1-7]<\/a>/g) || []).length, left);
+      await close();
+      await page.click('#lang');
+    }
+
     const prefix = '7.0.G7.A2.F6.B2.G2.B7.A6.C7.A4.C5.E1.C6.D2.C3.B5.G6.B4.B3.C2.D6.D5.C1';
     await open(prefix + '.F5');
     await study();
@@ -169,7 +255,7 @@ async function evidenceChecks(browser, base) {
     await el('#exportReport:enabled').waitFor();
     assert.match(await el('#evidence5').textContent(), /手动深算.*复用同局面分析/);
     assert.deepEqual(errors, []);
-    console.log('PASS child evidence, source filters, scan-to-compare, hints and position reuse');
+    console.log('PASS shortest win, played-move audit, child evidence, source filters, scan-to-compare, hints and position reuse');
   } finally { await ctx.close(); }
 }
 

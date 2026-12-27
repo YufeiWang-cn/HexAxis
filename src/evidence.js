@@ -84,20 +84,89 @@
   function certificate(line) {
     const { index, score, proven, proofType, pv, carrier, pairs } = line;
     return { index, score, proven, proofType, pv: pv.slice(),
+      ...(line.fromChild ? { fromChild: true, childSource: line.childSource } : {}),
       ...(carrier?.length ? { carrier: carrier.slice() } : {}),
       ...(pairs?.length ? { pairs: pairs.map(p => p.slice()) } : {}) };
   }
   function publicRoot(r) {
     const line = certificate(r);
     return { ...line, candidates: [line], shared: true, solved: !!r.solved,
-      ...(r.fromChild ? { fromChild: true } : {}),
       ...(Number.isInteger(r.inferredFrom) ? { inferredFrom: r.inferredFrom } : {}),
       depth: 0, nodes: 0, ms: 0, budgetMs: 0 };
   }
   const differentDistance = (a, b) => a?.proofType === 'exact' && b?.proofType === 'exact' &&
     a.pv?.length !== b.pv?.length;
+  const childRecord = r => ({ ...certificate(r), solved: !!r.solved });
+
+  // Compare facts before selecting a measurement. A candidate may be the
+  // only channel carrying a proof, even when it later moves into raw.
+  function evidenceConflict(...results) {
+    let root, exact, loss;
+    const outcomes = new Map(), distances = new Map();
+    for (const result of results) {
+      for (const r of [result, result?.raw]) {
+        if (!r) continue;
+        if (r.proven) {
+          if (root && root !== r.proven) return 'winner';
+          root = r.proven;
+          if (r.score < 0) loss = root;
+          if (r.solved) {
+            if (differentDistance(exact, r)) return 'distance';
+            exact = r;
+          }
+        }
+        for (const c of [r, r.played, ...(Array.isArray(r.proofs) ? r.proofs : []),
+          ...(Array.isArray(r.candidates) ? r.candidates : [])]) {
+          if (!c?.proven) continue;
+          if (outcomes.has(c.index) && outcomes.get(c.index) !== c.proven) return 'winner';
+          outcomes.set(c.index, c.proven);
+          if (c.proofType !== 'exact') continue;
+          if (differentDistance(distances.get(c.index), c)) return 'distance';
+          distances.set(c.index, c);
+        }
+      }
+    }
+    if (loss) for (const winner of outcomes.values()) if (winner !== loss) return 'winner';
+    return null;
+  }
+
+  // An imported child has its own score, perspective and legal continuation.
+  // It can support a parent, but a reference back to the parent cannot be
+  // reused as that child's evidence. Each nested source consumes one stone.
+  function validChild(line, cells, side) {
+    if (!line?.fromChild) return line?.childSource == null;
+    const child = line.childSource, index = line.index;
+    if (line.fromChild !== true || !Number.isInteger(index) || cells[index] !== 0 ||
+        !child || child.inferredFrom != null || child.conflict || child.raw ||
+        !Number.isFinite(line.score) || !line.score || (line.score > 0) !== (line.proven === side) ||
+        ![1, 2].includes(child.proven) || line.proven !== child.proven ||
+        !Number.isFinite(child.score) || !child.score || (child.score < 0) !== (line.proven === side) ||
+        !['exact', 'tactic', 'search', 'virtual', 'dfpn', 'continuation'].includes(child.proofType) ||
+        child.solved !== (child.proofType === 'exact') || line.proofType === 'exact' && !child.solved ||
+        !Array.isArray(line.pv) || !Array.isArray(child.pv) || !child.pv.length ||
+        line.pv.length !== child.pv.length + 1 || line.pv[0] !== index || child.pv[0] !== child.index ||
+        new Set(line.pv).size !== line.pv.length ||
+        child.pv.some((i, k) => !Number.isInteger(i) || cells[i] !== 0 || i !== line.pv[k + 1])) return false;
+    const board = Uint8Array.from(cells);
+    board[index] = side;
+    return (!child.solved || validExact(child, board, 3 - side)) && validChild(child, board, 3 - side);
+  }
+
+  // An untimed ordering pass does not create another measurement. Use a
+  // legal, uncertified alternative even if the second shortlist also runs out.
+  function reserve(cells, size, side, legal) {
+    const ordered = ai.chooseMove(cells, size, side, { level: 'hard', timeMs: 0, analysis: true });
+    const suggestion = ordered.candidates?.find(c => legal.has(c.index));
+    if (suggestion) return suggestion.index;
+    const scores = ai.scoreMoves(cells, size, side);
+    let best;
+    for (const index of legal) if (best == null || scores[index] > scores[best]) best = index;
+    return best;
+  }
 
   function mergeLines(best, other) {
+    const reason = evidenceConflict(best, other);
+    if (reason) return quarantine(best, other, reason);
     let result = best;
     const proof = other.played, own = result.played;
     if (proof?.proven && (!own || own.index === proof.index)) {
@@ -129,7 +198,10 @@
   }
 
   function prefer(previous, next) {
-    if (!previous || !next || previous === next) return next || previous;
+    if (!previous || !next || previous === next) {
+      const single = next || previous, reason = evidenceConflict(single);
+      return reason ? quarantine(single, null, reason) : single;
+    }
     if (previous.conflict || next.conflict) return previous.conflict ? previous : next;
     if (previous.proven && next.proven && previous.proven !== next.proven) return quarantine(previous, next);
     if (previous.solved && next.solved && differentDistance(previous, next)) return quarantine(previous, next, 'distance');
@@ -149,6 +221,8 @@
   // replace the batch estimate with a different measurement.
   function supplement(prior, next) {
     if (prior.conflict) return prior;
+    const reason = evidenceConflict(prior, next);
+    if (reason) return quarantine(prior, next, reason);
     if (next.conflict || prior.proven && next.proven && prior.proven !== next.proven) {
       return quarantine(prior, next, next.conflictReason);
     }
@@ -184,7 +258,7 @@
     const key = (m, k) => prefix(m, k) + '.@' + (m.moves[k] ?? '-');
     // Store individual choices separately from branch history. Keys in
     // dependencies name the actual supporting prefix, even after a fork.
-    const moves = new Map(), blocked = new Map(), dependencies = new Map();
+    const moves = new Map(), blocked = new Map(), dependencies = new Map(), withdrawn = new Map();
     function trim(map, limit) {
       if (map.size <= limit) return;
       const oldest = map.keys().next().value;
@@ -194,16 +268,23 @@
     // A withdrawn source invalidates dependent roots, not every independent
     // choice at those positions. Purge branch copies before tombstones age out.
     function withdraw(id) {
-      positions.delete(id);
-      dependencies.delete(id);
+      // Collect the entire closure before rebuilding a single branch. A
+      // dependent root may be a refutation at its own parent, two plies up.
+      const affected = new Set([id]);
+      for (const invalid of affected) {
+        for (const [dependent, source] of dependencies) if (source === invalid) affected.add(dependent);
+      }
+      for (const invalid of affected) {
+        positions.delete(invalid);
+        dependencies.delete(invalid);
+        withdrawn.set(invalid, true);
+        trim(withdrawn, 340);
+      }
       for (const [k, result] of branches) {
         const base = k.slice(0, k.lastIndexOf('.@'));
-        const next = base === id && result.shared ? measurement(result) : retract(base, result);
+        const next = affected.has(base) && result.shared ? measurement(result) : retract(base, result);
         if (!next) branches.delete(k);
         else if (next !== result) branches.set(k, next);
-      }
-      for (const [dependent, source] of dependencies) {
-        if (source === id) withdraw(dependent);
       }
     }
     function isolate(id, reason = 'winner') {
@@ -216,7 +297,7 @@
       return true;
     }
     function storeRoot(id, root, source, direct = false) {
-      if (blocked.has(id) || source && blocked.has(source)) return false;
+      if (blocked.has(id) || source && (blocked.has(source) || withdrawn.has(source))) return false;
       const old = positions.get(id);
       if (old && old.proven !== root.proven) return isolate(id);
       if (old?.solved && root.solved && differentDistance(old, root)) return isolate(id, 'distance');
@@ -225,6 +306,7 @@
       const independent = direct && dependencies.has(id) && !source;
       if (old && !(root.solved && !old.solved) && !(independent && !!root.solved === !!old.solved)) return false;
       positions.set(id, root);
+      withdrawn.delete(id);
       if (source) dependencies.set(id, source);
       else dependencies.delete(id);
       trim(positions, 340);
@@ -235,6 +317,10 @@
       const id = prefix(m, k);
       if (result.conflict) return isolate(id, result.conflictReason);
       if (blocked.has(id)) return false;
+      result = retract(id, result);
+      if (!result) return false;
+      const reason = evidenceConflict(result, positions.get(id), { proofs: [...(moves.get(id)?.values() || [])] });
+      if (reason) return isolate(id, reason);
       let changed = false;
       if (result.proven && !result.shared && !result.fromChild && result.pv?.[0] === result.index &&
           Number.isFinite(result.score) && result.inferredFrom == null) {
@@ -280,8 +366,12 @@
         }
         const proof = witness(point);
         if (!proof) continue;
-        const source = point.inferredFrom == null ? null : prefix(m, point.inferredFrom);
-        if (point.inferredFrom === k + 1) proof.fromChild = true;
+        const source = point.fromChild ? prefix(m, k) + '.' + point.best :
+          point.inferredFrom == null ? null : prefix(m, point.inferredFrom);
+        if (point.inferredFrom === k + 1) {
+          const child = witness(points[k + 1]);
+          if (child) Object.assign(proof, { fromChild: true, childSource: childRecord(child) });
+        }
         changed = storeRoot(prefix(m, k), proof, source) || changed;
       }
       return changed;
@@ -289,7 +379,16 @@
     // Child facts are tied to the stone that led to the child. Even when
     // one candidate fails, siblings stay unproved unless independently solved.
     function retract(base, result) {
-      const revoked = line => line?.fromChild && blocked.has(base + '.' + line.index);
+      const revoked = line => {
+        let id = base, left = 169;
+        while (line?.fromChild) {
+          if (!left--) return true;
+          id += '.' + line.index;
+          if (blocked.has(id) || withdrawn.has(id)) return true;
+          line = line.childSource;
+        }
+        return false;
+      };
       if (!revoked(result) && !revoked(result.played) && !result.proofs?.some(revoked)) return result;
       // Reconstruct from the original ranking, including any independently
       // certified alternatives. Never edit a stored or displayed snapshot.
@@ -308,11 +407,13 @@
       if (blocked.has(base)) return quarantine(result, null, blocked.get(base));
       result = retract(base, result);
       if (!result || result.conflict) return result;
+      const reason = evidenceConflict(result, positions.get(base));
+      if (reason) return quarantine(result, null, reason);
       let updated = result;
       const lines = moves.get(base);
       if (lines) {
         const played = lines.get(m.moves[k]);
-        updated = mergeLines(result, { proofs: lines.values(), played });
+        updated = mergeLines(result, { proofs: [...lines.values()], played });
         if (updated.conflict) return updated;
       }
       const examined = new Set((measurement(result)?.candidates || []).map(c => c.index));
@@ -323,7 +424,7 @@
         if (!child?.proven || dependencies.get(id) === base) continue;
         const prior = certified(updated, index);
         const pv = [index, ...child.pv], magnitude = child.solved ? WIN - pv.length : 750000;
-        const line = { index, pv, proven: child.proven, fromChild: true,
+        const line = { index, pv, proven: child.proven, fromChild: true, childSource: childRecord(child),
           proofType: child.solved ? 'exact' : 'continuation', score: child.score < 0 ? magnitude : -magnitude };
         if (prior && prior.proven !== line.proven) return quarantine(updated, child);
         if (differentDistance(prior, line)) return quarantine(updated, child, 'distance');
@@ -331,19 +432,52 @@
         updated = mergeLines(updated, { proofs: [line], played: m.moves[k] === index ? line : undefined });
         if (updated.conflict) return updated;
       }
-      if (updated.proven || !updated.proofs?.length) return updated;
-      const win = updated.proofs.find(p => p.score > 0);
-      if (win) {
-        const fact = witness({ side: win.proven, winner: win.proven, best: win.index, pv: win.pv });
-        if (win.fromChild) {
-          fact.fromChild = true;
-          if (m.moves[k] === win.index) fact.inferredFrom = k + 1;
+      if (updated.proven || !updated.candidates?.length) return updated;
+      const facts = [...(updated.proofs || []), updated.played, ...(updated.candidates || [])].filter(p => p?.proven);
+      if (!facts.length) return updated;
+      const refuted = new Set(facts.filter(p => p.score < 0).map(p => p.index));
+      const candidates = updated.candidates.filter(c => !refuted.has(c.index));
+      let win = facts.find(p => p.score > 0);
+      if (!win && (!candidates.length || updated.fallback)) {
+        const { size, pieRule } = m.options;
+        const { cells, side } = rules.replay(size, m.moves.slice(0, k), pieRule);
+        const available = new Set();
+        for (let index = 0; index < cells.length; index++) {
+          if (cells[index] || refuted.has(index)) continue;
+          const child = positions.get(base + '.' + index);
+          if (!child) available.add(index);
+          else if (child.proven === side) {
+            win = { index, pv: [index, ...child.pv], proven: side, fromChild: true, childSource: childRecord(child) };
+            break;
+          }
         }
+        if (!win) {
+          if (updated.fallback && available.has(updated.index)) return updated;
+          // A fallback has no comparable search value. The original score
+          // remains available in raw. Solved losses returned above already
+          // have their optimal defense.
+          if (!available.size) {
+            // Nothing is unverified. Keep the refutations available for
+            // inspection without manufacturing a new outside choice.
+            const raw = measurement(updated);
+            const original = { ...updated, index: raw.index, score: raw.score, pv: raw.pv, candidates: raw.candidates };
+            delete original.fallback;
+            delete original.adjusted;
+            return original;
+          }
+          const index = reserve(cells, size, side, available);
+          const choice = { index, pv: [index], score: 0 };
+          return { ...updated, ...choice, candidates: [choice], raw: measurement(result),
+            adjusted: true, fallback: true };
+        }
+      }
+      if (win) {
+        const fact = witness({ side: win.proven, winner: win.proven, best: win.index, pv: win.pv,
+          fromChild: win.fromChild, childSource: win.childSource });
+        if (win.fromChild && m.moves[k] === win.index) fact.inferredFrom = k + 1;
         return promote(updated, fact);
       }
-      if (!proofOf(updated, updated.index)) return updated;
-      const candidates = updated.candidates.filter(c => !proofOf(updated, c.index));
-      if (!candidates.length) return updated;
+      if (!refuted.has(updated.index)) return updated;
       const { index, score, pv } = candidates[0];
       return { ...updated, raw: measurement(result), adjusted: true, index, score, pv: pv || [index], candidates };
     }
@@ -369,6 +503,19 @@
       const fact = prefer(known(m, k), resolve(m, k, batch));
       if (fact?.conflict) return proposed;
       const { side, cells } = m.state;
+      const child = fresh?.proven && positions.get(base + '.' + fresh.index);
+      const reason = evidenceConflict(fact, fresh) ||
+        (child && child.proven !== fresh.proven ? 'winner' :
+          child?.solved && fresh.solved && child.pv.length + 1 !== fresh.pv?.length ? 'distance' : null);
+      if (reason) {
+        isolate(base, reason);
+        return proposed;
+      }
+      // The exact root encodes the shortest victory or the longest defense.
+      // A child only proves its own distance, regardless of arrival order.
+      if (fresh?.solved && validExact(fresh, cells, side)) return fresh.index;
+      if (fact?.solved && validExact(fact, cells, side)) return fact.index;
+      if (fresh?.proven === side && cells[fresh.index] === 0) return fresh.index;
       if (fact?.proven === side && cells[fact.index] === 0) return fact.index;
       const win = fact?.proofs?.find(p => p.proven === side && cells[p.index] === 0);
       if (win) return win.index;
@@ -384,13 +531,11 @@
         if (!winner) unknown.add(i);
       }
       if (unknown.has(proposed) || !unknown.size) return proposed;
+      if (fact?.fallback && unknown.has(fact.index)) return fact.index;
       const alternative = list => Array.isArray(list) ? list.map(c => c.index ?? c).find(i => unknown.has(i)) : undefined;
       const backup = alternative(fresh?.candidates || fresh) ?? alternative(fact?.candidates);
       if (backup != null) return backup;
-      // A short, deterministic ordering pass also works for a bare Worker
-      // index. No extra timed search or sibling estimates enter the book.
-      const ordered = ai.chooseMove(cells, m.options.size, side, { level: 'hard', timeMs: 0, analysis: true });
-      return alternative(ordered.candidates) ?? unknown.values().next().value;
+      return reserve(cells, m.options.size, side, unknown);
     }
     function conflictAt(m, k) {
       const conflictReason = blocked.get(prefix(m, k));
@@ -400,7 +545,8 @@
       empty: () => !positions.size && !branches.size && !moves.size && !blocked.size };
   }
 
-  const api = Object.freeze({ prefer, promote, measurement, createEvidence, validExact, certified });
+  const api = Object.freeze({ prefer, promote, measurement, createEvidence, validExact, certified,
+    evidenceConflict, validChild });
   if (typeof module === 'object') module.exports = api;
   else globalThis.HexEvidence = api;
 })();

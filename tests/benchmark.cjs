@@ -318,6 +318,50 @@ for (const row of orientations) {
 }
 console.log({ orientations: 4, placementsChecked: orientations.reduce((n, r) => n + r.childProofs, 0) });
 
+// Check every claim at the next three occupancies. Keep directed counterexamples,
+// interrupted searches and the cost-limited holdout as separate populations.
+const strength23 = require('./strength23.cjs');
+const scan23 = strength23.measure(), counts23 = strength23.totals(scan23);
+console.table(scan23);
+console.log(counts23);
+assert.equal(counts23.calls, 594);
+assert.equal(counts23.winnable, 380);
+assert.equal(counts23.requested, 272);
+assert.ok(counts23.rootProofs >= 555);
+assert.ok(counts23.playedProofs >= 203);
+for (const row of scan23) {
+  const label = [row.group, row.mode, row.timeMs, row.cap, row.step].join('/');
+  const small = row.cap === 4096;
+  assert.equal(row.regressions, 0, label);
+  if (row.group.startsWith('holdout')) {
+    const [wins, roots] = {
+      holdout28: [28, small ? 47 : 50],
+      holdout29: [21, small ? 34 : 38],
+      holdout30: [18, small ? 29 : 31]
+    }[row.group];
+    assert.equal(row.winnable, wins, label);
+    assert.ok(row.winningPicks >= wins - Number(small && row.group === 'holdout28'), label);
+    assert.ok(row.rootProofs >= roots, label);
+    assert.ok(row.bitNodes > 0, label);
+    if (row.mode === 'analysis') {
+      assert.ok(row.playedProofs >= { holdout28: 34, holdout29: 26, holdout30: 25 }[row.group], label);
+    }
+  } else if (row.group === 'clock27') {
+    assert.ok(row.winningPicks >= 3, label);
+    assert.ok(row.rootProofs >= (row.step === .25 ? 3 : 2), label);
+  } else if (row.group === 'known27') {
+    assert.equal(row.positions, 4, label);
+    assert.ok(row.winningPicks >= (small && row.mode === 'analysis' ? 2 : 4), label);
+    if (!small) assert.equal(row.rootProofs, 4, label);
+  } else {
+    assert.equal(row.winningPicks, row.winnable, label);
+    assert.equal(row.rootProofs, row.positions, label);
+    if (row.mode === 'analysis') {
+      assert.equal(row.playedProofs, row.group === 'audit28' ? 2 : row.positions, label);
+    }
+  }
+}
+
 // Timed runs report actual proof coverage separately. Wall-clock pressure
 // may leave a result unproved, but a claimed win must always be correct.
 // The two 5x5 winning sets were computed by independent exhaustive search.

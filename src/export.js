@@ -159,6 +159,9 @@ footer{padding-top:15px}
       estimate: t('估分', 'Estimate'), uncertain: t('待核实', 'Uncertain'), opening: t('开局', 'Opening'),
       noChoice: t('无选择', 'Forced loss')
     };
+    const auditLabels = {
+      confirmed: t('实战已证', 'Verified'), unsettled: t('实战待证', 'Unverified'), disputed: t('证据冲突', 'Conflicts')
+    };
     const reviewReasons = {
       conflict: t('判断冲突', 'Conflict'), missing: t('实战待证', 'Unproven move'),
       critical: t('关键手', 'Key move'), unstable: t('首选不稳', 'Unstable leader'), close: t('候选接近', 'Close scores'),
@@ -225,6 +228,12 @@ footer{padding-top:15px}
           ' · ' + number(row.nodes) + t(' 节点', row.nodes === 1 ? ' node' : ' nodes') + ' · ' + number(row.searchMs) + ' ms' +
           (row.reusedPosition ? t(' · 复用同局面分析', ' · Reused position analysis') : ''));
       }
+      if (Array.isArray(row.refuted) && row.refuted.includes(row.rawBest)) {
+        out.push(t('原首选已被反驳', 'Original pick refuted') + ' · ' + row.refuted.map(coord).join(' / '));
+      }
+      if (row.fallback && Number.isInteger(row.best)) {
+        out.push(t('榜外备选', 'Outside shortlist') + ' ' + coord(row.best) + t(' · 待核实', ' · Unverified'));
+      }
       if (Number.isFinite(row.rawPlayedScore) && row.proofs?.some(p => p.index === row.move)) {
         out.push(t('实战着原始估分 ', 'Original move estimate ') + coord(row.move) +
           ' · ' + (row.rawPlayedScore > 0 ? '+' : '') + number(row.rawPlayedScore));
@@ -246,6 +255,8 @@ footer{padding-top:15px}
             label(p.proven, p.proofType) +
             (p.proofType === 'exact' && Array.isArray(p.pv) ? ' · ' + p.pv.length + t(' 手', ' plies') : '') +
             (Object.hasOwn(sources, key) ? ' · ' + sources[key] : '') +
+            (Object.hasOwn(proofs, p.childType) && p.pv?.length > 1 ?
+              t(' · 子局应手 ', ' · Child reply ') + coord(p.pv[1]) + ' · ' + proofs[p.childType] : '') +
             (Array.isArray(p.pv) ? '　' + p.pv.map(coord).join(' → ') : ''));
         }
       }
@@ -281,6 +292,16 @@ footer{padding-top:15px}
         ' · ' + count(c.preserved) + '</p></section>';
     }
 
+    function auditPanel(a) {
+      if (!a?.total) return '';
+      return '<section class="coverage">' + heading(t('实战着核验', 'Played moves'),
+        auditLabels.confirmed + ' ' + count(a.confirmed) + '/' + count(a.total)) +
+        '<p>' + t('按实战落子后的胜负统计，不含换边决策。', 'Outcomes after actual placements, excluding swap decisions.') + '</p>' +
+        ['unsettled', 'disputed'].map(key => '<p>' + auditLabels[key] + ' ' + count(a[key]) + '　' +
+          rows.map((r, i) => r.moveStatus === key ? '<a href="#move-' + (i + 1) + '">#' +
+            (i + 1) + ' ' + coord(r.move) + '</a>' : '').filter(Boolean).join(' · ') + '</p>').join('') + '</section>';
+    }
+
     function finalBoard(r) {
       if (!r) return '';
       const verdict = r.winner === 1 || r.winner === 2 ? player(r.winner) + t('必胜', ' wins with best play') :
@@ -288,9 +309,10 @@ footer{padding-top:15px}
       const budget = r.shared && !r.budgetMs ? t('沿用局面证明', 'Shared position proof') :
         t('预算 ', 'Budget ') + number(r.budgetMs) + ' ms';
       const best = Array.isArray(r.pv) && r.pv.length ? r.pv.map(coord).join(' → ') : coord(r.best);
+      const withdrawn = !r.winner && r.refuted?.includes(r.rawBest);
       return '<section class="final">' + heading(t('最终局面', 'Final position') + ' · #' + count(r.step),
-        t('红方视角 ', 'Red perspective ') + number(r.winner ? r.score : r.searchScore ?? r.score)) +
-        '<b>' + player(r.side) + t('下一手　', ' to play　') + best + '</b><small>' + verdict +
+        (withdrawn ? t('快评 · ', 'Static · ') : '') + t('红方视角 ', 'Red perspective ') + number(r.winner || withdrawn ? r.score : r.searchScore ?? r.score)) +
+        '<b>' + (r.fallback ? t('榜外备选　', 'Outside shortlist　') : player(r.side) + t('下一手　', ' to play　')) + best + '</b><small>' + verdict +
         ' · ' + budget + (r.budgetMs ? t(' · 深度 ', ' · Depth ') + count(r.depth) : '') +
         (r.limited ? t(' · 主线程降级', ' · Main-thread fallback') : '') + '</small>' +
         changes(r) + '</section>';
@@ -332,7 +354,7 @@ footer{padding-top:15px}
           t('延迟获胜', 'Win delayed') : t('缩短防守', 'Defense shortened')) + ' ' +
           count(row.lossOfTempo) + t(' 手', ' plies') : '') + '</small>' : '';
       return `<tbody id="move-${step}"${keys.has(step) ? ' class="flagged"' : ''}>
-        <tr><td>${step}</td><td class="played ${side(row.side)}">${player(row.side)} ${coord(row.move)}</td>
+        <tr><td>${step}</td><td class="played ${side(row.side)}">${player(row.side)} ${coord(row.move)}${Object.hasOwn(auditLabels, row.moveStatus) ? `<small>${auditLabels[row.moveStatus]}</small>` : ''}</td>
           <td>${coord(row.best)}</td><td>${grade}</td><td>${number(row.gap)}</td><td>${duration(row.ms)}</td>
           <td><b>${source}${depth}${proof}${swing}${certainty}</b><small>${why}${pair}${budget}${limit}</small>
             ${events.length ? '<small>' + events.join(' · ') + '</small>' : ''}${history}${distance}${recheck}
@@ -370,7 +392,7 @@ footer{padding-top:15px}
   <header>
     <div><b class="brand"><svg aria-hidden="true" width="31" height="22" viewBox="0 0 31 22">
       <path d="M5 0H14L19 8L14 16H5L0 8Z" fill="#cf432e"/>
-      <path d="M17 6H26L31 14L26 22H17L12 14Z" fill="#285ecc"/></svg>HexAxis v2.2.0</b>
+      <path d="M17 6H26L31 14L26 22H17L12 14Z" fill="#285ecc"/></svg>HexAxis v2.3.0</b>
       <h1>${title}</h1></div>
     <p>${size} × ${size}　·　${rows.length} ${t('手', 'moves')}　·　${rules}<br>
       ${deep ? t('深度复盘', 'Deep review') : t('快速复盘', 'Quick review')}</p>
@@ -378,6 +400,7 @@ footer{padding-top:15px}
   <section class="summary">${summary(1)}${summary(2)}</section>
   <div class="legend">${legend}</div>
   ${coverage(report.coverage)}
+  ${auditPanel(report.audit)}
   ${swap ? `<p>${t('统计和用时按最终执色归属，实战栏按落子时的颜色显示。',
     'Totals and times use final colors. Played moves show colors at the time.')}</p>` : ''}
   <figure>

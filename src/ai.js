@@ -480,7 +480,8 @@
     const proofs = new Map();
     let carrier = [], pairs = [], mustPlay = [], counter, immediate;
     const diagnostics = { scouts: 0, researches: 0, retries: 0, shortlistChecks: 0, network: false, virtual: false,
-      mustPlay: null, dfpnNodes: 0, bitNodes: 0, childProbes: 0, deadCells: 0, verifiedGap: null, widenedBy: 0,
+      mustPlay: null, dfpnNodes: 0, bitNodes: 0, childProbes: 0, continuationProbes: 0,
+      deadCells: 0, verifiedGap: null, widenedBy: 0,
       provedMoves: 0, recovered: false, switches: 0, pairChecks: 0, virtualProbes: 0, replyMasks: 0 };
     // A completed child proves the outcome of that move even when the
     // parent iteration (and its ranking or optimal distance) never finishes.
@@ -493,6 +494,7 @@
       register({ index, proven, pv: [index, ...reply], proofType: score === undefined ? 'search' : 'exact', score });
     }
     function complete(answer) {
+      if (!analysis) answer.candidates.length = Math.min(1, answer.candidates.length);
       diagnostics.provedMoves = proofs.size;
       if (answer.solved) {
         answer.proven = answer.score > 0 ? side : foe;
@@ -606,8 +608,6 @@
       }
     }
     const enhanced = config !== settings.easy;
-    const shortlist = analysis && config === settings.hard && size >= 9 && remaining > 26 &&
-      !options.fullWindow;
     cachedChildren(cells, side, table, remaining, retain);
     if (remaining <= MAX_EXACT) {
       // A solved root is available even when no new nodes can be searched.
@@ -638,14 +638,31 @@
     let restriction, certificate, verifyPair, fallback, challenger = -1;
     const frontierCap = Number.isFinite(options.frontierNodeLimit)
       ? Math.floor(options.frontierNodeLimit / 128) * 128 : Infinity;
+    const extended = enhanced && remaining >= 28 && remaining <= 30 && frontierCap > 0;
+    const shortlist = analysis && config === settings.hard && size >= 9 && remaining > 26 &&
+      !options.fullWindow;
+    let compareLeaders = false, previousLeaders = [];
 
-    // At 27 vacancies play a few candidates before building a 26-bit graph.
+    // At 27–30 vacancies place a few candidates before solving the replies.
     // Share one work and wall-clock budget, while reserving time for PVS.
     // A refuted leader promotes the opponent's winning reply for a probe
     // of its own. No result here rules out a move we did not search.
     function probeChildren() {
-      const start = now(), until = start + (budget.deadline - start) * .55;
-      const queue = [result.index, played, challenger, ...fallback.map(c => c.index)];
+      const start = now(), until = start + (budget.deadline - start) * (extended ? .72 : .55);
+      // Earlier ranks only order probes. They cannot establish a value or
+      // overrule a completed proof. At wider roots, revisit a move that
+      // climbed at least two places into the top three. In a narrower race,
+      // consider taking the opponent's reply or keeping a static leader
+      // that survived both rankings when the two iterations disagree.
+      const ranked = extended ? [...result.candidates, ...previousLeaders] : [];
+      const rising = extended && result.candidates.slice(0, 3).find((c, k) =>
+        k && previousLeaders.slice(k + 2).some(m => m.index === c.index));
+      const reply = result.pv[1], anchor = fallback[0].index;
+      const block = !extended && previousLeaders.slice(2).some(c => c.index === reply);
+      const stable = !extended && challenger >= 0 && previousLeaders.some(c => c.index === anchor) &&
+        result.candidates.some(c => c.index === anchor);
+      const queue = [block ? reply : -1, stable ? anchor : -1, rising?.index ?? -1,
+        result.index, played, challenger, ...ranked.map(c => c.index), ...fallback.map(c => c.index)];
       const tried = new Set();
       let won = false;
       // When a verified threat restricts every defense, it can be cheap
@@ -653,12 +670,14 @@
       const limit = restriction && mustPlay.length <= 8 ? 8 : 6;
       while (queue.length && tried.size < limit) {
         const index = queue.shift();
-        if (index < 0 || tried.has(index) || proofs.has(index) || won && index !== played) continue;
+        if (index < 0 || tried.has(index) || proofs.has(index)) continue;
+        if (won && index !== played && (!extended || index !== result.index && index !== challenger)) continue;
         const offset = diagnostics.bitNodes;
         const cap = Math.min(98304, Math.floor((frontierCap - offset) / 128) * 128);
         if (cap <= 0 || now() >= until) break;
         tried.add(index);
         diagnostics.childProbes++;
+        if (extended) diagnostics.continuationProbes++;
         const after = cells.slice();
         after[index] = side;
         const verdict = proveFrontier(after, foe, -1, visits => {
@@ -669,7 +688,7 @@
         if (!verdict) continue;
         retain(index, verdict.winner, verdict.pv);
         if (verdict.winner === side) won = true;
-        else if (verdict.pv.length && (!restriction || mustPlay.includes(verdict.pv[0]))) {
+        else if (!extended && verdict.pv.length && (!restriction || mustPlay.includes(verdict.pv[0]))) {
           queue.unshift(verdict.pv[0]);
         }
       }
@@ -697,8 +716,12 @@
         diagnostics.recovered = true;
         choices = rank(fallback);
         result = { depth: 0, ...choices[0], candidates: choices };
-        // A selective list of refutations cannot establish a root loss.
-        if (result.proven && proofs.size !== remaining) {
+        // Only a proved threat intersection can stand in for all free
+        // squares. Each move outside it already loses to a known threat.
+        // The static shortlist alone never establishes this coverage.
+        const covered = restriction && mustPlay.length &&
+          mustPlay.every(index => proofs.get(index)?.proven === foe);
+        if (result.proven && !covered && proofs.size !== remaining) {
           delete result.proven;
           delete result.proofType;
         }
@@ -1065,6 +1088,11 @@
         const leader = fallback[0];
         result = { index: leader.index, score: leader.score, depth: 0, pv: leader.pv.slice(),
           candidates: fallback.slice(0, maxChoices) };
+        // If even the root setup consumed a noticeable slice, waiting for
+        // a complete second iteration may leave no time to test a defense.
+        // Take the same bounded probe once, using static priorities instead.
+        if (!certificate && enhanced && remaining === 27 && frontierCap > 0 &&
+            now() - start >= budget.ms * .003) probeChildren();
         if (!analysis && certificate?.move !== undefined) {
           line.push(...(certificate.pv || [certificate.move]));
           return certificate.winner === side ? PROVEN : -PROVEN;
@@ -1084,7 +1112,7 @@
       let best = -Infinity, move = list[0], allLost = !selective, survivors = 0;
       // Ranking and randomization both need comparable scores. A bound
       // from a pruned reply could otherwise win after the noise is added.
-      const compare = !ply && analysis;
+      const compare = !ply && (analysis || compareLeaders);
       const pair = !ply && verifyPair;
       let secondBest = -Infinity;
       const noisy = !ply && !analysis && config === settings.easy;
@@ -1142,6 +1170,10 @@
         if (noisy && Math.abs(score) < WIN / 2) {
           score += Math.floor(Math.random() * 121) - 60;
         }
+        // Keep the first play pass on its normal PVS windows so an early
+        // timeout can still recover a tactical win. These bounds are hints
+        // for the next probe order, never displayed as comparable scores.
+        if (!ply && extended && !analysis && depth === 1) previousLeaders.push({ index: i, score });
         if (compare && (cutoff === undefined || score > cutoff)) {
           const option = { index: i, score, pv: [i, ...lines[ply + 1]] };
           const winner = winners[ply + 1];
@@ -1207,9 +1239,13 @@
         candidates = [];
         actual = null;
         let score;
-        verifyPair = !analysis && enhanced && (!budget.fixed && depth === 2 || challenger >= 0);
+        // Keep PVS on large boards where full windows can starve the
+        // next iteration. Analysis already compares the leading moves.
+        compareLeaders = extended && size < 9 && !analysis && depth === 2;
+        verifyPair = !analysis && !compareLeaders && enhanced &&
+          (!budget.fixed && depth === 2 || challenger >= 0);
         if (verifyPair) diagnostics.verifiedGap = null;
-        if (!analysis && !verifyPair && depth > 1 && Math.abs(result.score) < WIN / 4) {
+        if (!analysis && !compareLeaders && !verifyPair && depth > 1 && Math.abs(result.score) < WIN / 4) {
           const lower = result.score - 96, upper = result.score + 96;
           score = search(depth, 0, side, lower, upper);
           if (score <= lower || score >= upper) {
@@ -1227,13 +1263,19 @@
         }
         if (!candidates.length) candidates.push({ index, score, pv });
         candidates.sort((a, b) => b.score - a.score);
-        candidates.length = Math.min(maxChoices, candidates.length);
+        candidates.length = Math.min(compareLeaders ? 5 : maxChoices, candidates.length);
         if (score === -WIN / 4) {
           for (const choice of candidates) choice.score = Math.max(score, choice.score);
         }
         const changed = depth > 1 && index !== result.index;
         if (changed) diagnostics.switches++;
         challenger = changed && config === settings.hard && remaining > 22 ? result.index : -1;
+        if (extended && !analysis && depth === 1) {
+          previousLeaders.sort((a, b) => b.score - a.score);
+          previousLeaders = previousLeaders.slice(0, 5);
+        } else if (analysis && (remaining === 27 || extended) && depth === 2) {
+          previousLeaders = result.candidates;
+        }
         result = { index, depth, score, pv, candidates };
         if (analysis) iterations.push({ depth, index, score });
         if (winners[0]) {
@@ -1246,9 +1288,10 @@
           if (nodes === 1) budget.set(config.min, 'forced');
           break;
         }
-        if (enhanced && remaining === 27 && depth === 2 && frontierCap > 0) {
+        if (enhanced && (remaining === 27 || extended) && depth === 2 && frontierCap > 0 &&
+            !diagnostics.childProbes) {
           probeChildren();
-          if (certificate) break;
+          if (certificate || result.proven) break;
         }
         const gap = verifyPair ? diagnostics.verifiedGap : analysis && candidates.length > 1 &&
           Math.abs(score) < WIN / 4 && Math.abs(candidates[1].score) < WIN / 4

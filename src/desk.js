@@ -382,7 +382,7 @@
       const result = current(lastInsight);
       const items = result?.candidates?.slice(0, 5) || [];
       id('trials').replaceChildren();
-      id('trialInfo').textContent = t(items.length ? 'tryHelp' :
+      id('trialInfo').textContent = result?.fallback ? t('outsidePick') + ' · ' + t('unverified') : t(items.length ? 'tryHelp' :
         session.match.state.winner ? 'terminal' : searchFailed ? 'waitLine' : 'searching');
       items.forEach(({ index, pv }, i) => {
         const button = document.createElement('button');

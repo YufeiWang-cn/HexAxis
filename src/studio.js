@@ -142,6 +142,8 @@
           '<div><small>' + t(key) + '</small><b>' + n.toLocaleString() + '</b></div>').join('');
         if (result.conflict) {
           detail.textContent = t(result.conflictReason === 'distance' ? 'distanceConflict' : 'proofConflict');
+        } else if (result.fallback && !result.proven) {
+          detail.textContent = t('refutedLeader') + ' · ' + t('outsidePick') + ' ' + name(choice.index) + ' · ' + t('unverified');
         } else if (choice.proofType === 'exact' && choice.proven) {
           detail.textContent = t('exact') + ' · ' + name(choice.index) + ' · ' + t('win' + choice.proven);
         } else if (result.proven || choice.proven) {
@@ -159,10 +161,10 @@
         const infoParts = [detail.textContent];
         if (result.shared) infoParts.push(t('sharedProof'));
         if (raw.reusedPosition) infoParts.push(t('reusedPosition'));
-        if (result.raw && raw.index !== result.index) infoParts.push(t('rawDecision') + ' ' + name(raw.index) + ' → ' + t('finalDecision') + ' ' + name(result.index));
+        if (result.raw && !result.fallback && raw.index !== result.index) infoParts.push(t('rawDecision') + ' ' + name(raw.index) + ' → ' + t('finalDecision') + ' ' + name(result.index));
         if (raw.budgetMs) infoParts.push(t('budget') + ' ' + raw.budgetMs + ' ms');
         if (result.attemptLimited || result.limited) infoParts.push(t('limited') + ' ' + (result.attemptBudget ?? result.budgetMs) + ' ms');
-        if (!result.conflict && !result.proven && result.depth > 0) infoParts.push(t(HexReport.stable(result) ? 'confidence_stable' : 'confidence_uncertain'));
+        if (!result.conflict && !result.fallback && !result.proven && result.depth > 0) infoParts.push(t(HexReport.stable(result) ? 'confidence_stable' : 'confidence_uncertain'));
         if (result.retained) infoParts.push(t('retained'));
         detail.textContent = infoParts.filter(Boolean).join(' · ');
       }

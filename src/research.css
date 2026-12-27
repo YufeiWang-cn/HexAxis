@@ -152,6 +152,10 @@
 .coverage, .final-board { font-size: 13px; margin: 14px 0; padding: 12px 14px; border-radius: 12px; background: var(--soft) }
 .coverage > div:first-child, .final-board > div { display: flex; justify-content: space-between; align-items: center; gap: 5px; flex-wrap: wrap }
 .coverage small { color: var(--sub) }
+.coverage.audit { margin-top: -7px }
+.audit .coverage-filters { margin: 6px 0 4px }
+.audit > small { display: block; line-height: 1.5 }
+.cat-confirmed { --evidence: #0c8b73 }.cat-unsettled { --evidence: #d98a20 }.cat-disputed { --evidence: #bf485c }
 .coverage-bar { display: flex; gap: 2px; margin: 9px 0 6px; border-radius: 4px; overflow: hidden }
 .coverage-bar i { height: 7px; background: var(--evidence) }
 .cat-exact { --evidence: #0c8b73 }.cat-proof { --evidence: #3677cc }.cat-stable { --evidence: #8671c8 }

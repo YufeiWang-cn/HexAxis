@@ -359,7 +359,8 @@
     // A zero value marks an unused slot, including for the all-zero key.
     const bits = Math.min(18, order.length);
     const cache = new Int32Array(1 << bits), mask = cache.length - 1;
-    const tags = order.length > bits ? new Uint8Array(cache.length) : null;
+    const tags = order.length > 26 ? new Uint16Array(cache.length) :
+      order.length > bits ? new Uint8Array(cache.length) : null;
     function wins(stones) {
       const slot = stones & mask, tag = stones >>> bits;
       const hit = cache[slot];
@@ -388,12 +389,25 @@
     return { wins, pivots };
   }
 
+  // Two 27-bit masks would exceed the integer precision of a Number.
+  // Encode the disjoint masks as trits (empty / us / them) in two chunks.
+  // Even 29 cells fit in 46 bits. This table is shared by all child probes.
+  let trits;
+  function ternary(mask) {
+    return trits[mask & 32767] + trits[mask >>> 15] * (3 ** 15);
+  }
+
   // Solve outcomes, not distances. Search root moves in independent slices
   // with a shared table of completed subtrees. A refutation survives a later
   // timeout, but only a winning child or a full set of losses settles root.
   function proveFrontier(cells, side, played, tick, onProof, preferred, child = false) {
     const order = Array.from(cells.keys()).filter(i => !cells[i]);
-    if (!order.length || order.length > 26 || !tick(1)) return null;
+    if (!order.length || order.length > (child ? 29 : 26) || !tick(1)) return null;
+    const extended = order.length > 26;
+    if (extended && !trits) {
+      trits = new Uint32Array(1 << 15);
+      for (let i = 1; i < trits.length; i++) trits[i] = trits[i >>> 1] * 3 + (i & 1);
+    }
     const size = Math.sqrt(cells.length), mid = (size - 1) / 2;
     const center = i => Math.abs(i % size - mid) + Math.abs(Math.floor(i / size) - mid);
     const transpose = i => side === 1 ? i : i % size * size + Math.floor(i / size);
@@ -419,13 +433,26 @@
     // records one continuation of a proven loss. A position's side to move
     // follows from the number of placements since this fixed root.
     // The low bits store the complete set of cells the eventual winner
-    // may use, over all replies. Two 26-bit fields fit exactly in a
-    // 52-bit integer. Never shift the upper field with 32-bit operators.
+    // may use, over all replies. Encode the move by its one-based slot
+    // above the carrier, so a high move bit never rounds off a low bit.
+    const position = extended ? (us, them) => ternary(us) + 2 * ternary(them)
+      : (us, them) => us * base + them;
+    const unpack = value => Math.sign(value) * (1 << (Math.floor(Math.abs(value) / base) - 1));
     let carrier;
-    const killer = [0, 0, 0];
+    // Inside a candidate probe, order quiet alternatives by the number
+    // of successful continuations in this same contracted graph.
+    const history = child ? [null, new Uint32Array(32), new Uint32Array(32)] : null;
+    function frequent(bits, player) {
+      let move = 0, score = 0;
+      for (; bits; bits &= bits - 1) {
+        const bit = bits & -bits, rank = history[player][Math.clz32(bit)];
+        if (rank > score) { move = bit; score = rank; }
+      }
+      return move;
+    }
     function remember(key, move, mask) {
       carrier = mask;
-      memo.set(key, move * base + Math.sign(move) * mask);
+      memo.set(key, Math.sign(move) * ((32 - Math.clz32(Math.abs(move))) * base + mask));
       return move;
     }
     function visit(us, them, player) {
@@ -433,10 +460,10 @@
         if (!tick(visits) || visits >= 800000) throw expired;
         if (visits >= limit || memo.size >= 160000) throw pause;
       }
-      const key = us * base + them, hit = memo.get(key);
+      const key = position(us, them), hit = memo.get(key);
       if (hit !== undefined) {
         carrier = Math.abs(hit) & full;
-        return Math.trunc(hit / base);
+        return unpack(hit);
       }
       const free = full ^ (us | them), other = 3 - player;
       const win = wins[player](us) & free;
@@ -470,12 +497,13 @@
         let bits = pass ? defense & ~forcing : forcing;
         while (bits) {
           const pivots = bits & active;
-          const move = bits & reply || bits & killer[player] || pivots & -pivots || bits & -bits;
+          const move = bits & reply || history && frequent(bits, player) ||
+            pivots & -pivots || bits & -bits;
           bits ^= move;
           if (!choice) choice = -move;
           reply = visit(them, us | move, other);
           if (reply < 0) {
-            if (child) killer[player] = move;
+            if (history) history[player][Math.clz32(move)]++;
             return remember(key, move, carrier | move);
           }
           // If this move loses, replacing it by any move outside the
@@ -495,11 +523,11 @@
     // wins and double threats bypass the memo in visit().
     function trace(pv, us, them, player) {
       while ((us | them) !== full) {
-        const entry = memo.get(us * base + them);
+        const entry = memo.get(position(us, them));
         const free = full ^ (us | them);
         const replies = entry === undefined
           ? (wins[player](us) & free) || (wins[3 - player](them) & free)
-          : Math.abs(Math.trunc(entry / base));
+          : Math.abs(unpack(entry));
         const next = replies & -replies;
         if (!next) break;
         pv.push(order[31 - Math.clz32(next)]);
@@ -510,7 +538,7 @@
       return pv;
     }
 
-    // The caller has already placed one candidate on a 27-vacancy board.
+    // The caller has already placed one candidate on a 27–30 vacancy board.
     // We need just this child's outcome. Start the complete recursive
     // solver here so the carrier intersection also applies at its root.
     // A paused or expired visit supplies no evidence about this candidate.

@@ -79,6 +79,7 @@
     const distance = p.proofType === 'exact' ? ' · ' + p.pv.length + ' ' + t('plies') : '';
     return '<strong>' + name(p.index) + ' · ' + t('proven' + p.proven) + '</strong> · ' +
       t('proof_' + p.proofType) + distance + ' · ' + t(row.origins[p.index]) +
+      (p.childType && p.pv?.length > 1 ? ' · ' + t('childReply') + ' ' + name(p.pv[1]) + ' · ' + t('proof_' + p.childType) : '') +
       '<span>' + (p.pv || [p.index]).map(name).join(' → ') + '</span>';
   }
 
@@ -94,13 +95,18 @@
         ' · ' + (row.nodes ?? '–').toLocaleString() + ' ' + t(row.nodes === 1 ? 'oneNode' : 'nodes') + ' · ' + (row.searchMs ?? '–') + ' ms' +
           (row.reusedPosition ? ' · ' + t('reusedPosition') : ''));
     }
+    if (row.refuted?.includes(row.rawBest)) entry('refutedLeader', row.refuted.map(name).join(' · '));
+    if (row.fallback && Number.isInteger(row.best)) entry('outsidePick', name(row.best) + ' · ' + t('unverified'));
+    if (row.moveStatus && (row.moveStatus !== 'unsettled' || row.beforeWinner)) {
+      entry('playedAudit', t('confidence_' + row.moveStatus));
+    }
     if (Number.isFinite(row.rawPlayedScore) && row.proofs.some(p => p.index === row.move)) {
       entry('rawPlayed', name(row.move) + ' · ' + (row.rawPlayedScore > 0 ? '+' : '') + row.rawPlayedScore);
     }
     if (row.beforeWinner) entry('beforeProof', result(row.beforeWinner, row.beforeProofType, row.beforeFrom));
     if (row.afterWinner) entry('afterProof', result(row.afterWinner, row.afterProofType, row.afterFrom));
     if (row.winner) entry('finalBoard', result(row.winner, row.proofType, row.inferredFrom));
-    if (Number.isInteger(row.best) && (row.shared || row.rawBest !== row.best && Number.isInteger(row.rawBest))) {
+    if (!row.fallback && Number.isInteger(row.best) && (row.shared || row.rawBest !== row.best && Number.isInteger(row.rawBest))) {
       entry('finalDecision', name(row.best) + (row.shared ? ' · ' + t('sharedProof') : ''));
     }
     const proofs = row.proofs || [];
@@ -144,7 +150,7 @@
       '<small>' + it.depth + '</small> ' + name(it.index) + '</span>').join('');
     const list = row.candidates.slice(0, 5).map((c, i) => {
       const first = row.candidates[0];
-      const metric = row.source === 'deep' && Math.max(Math.abs(c.score), Math.abs(first.score)) < 250000 ?
+      const metric = row.refuted.includes(c.index) ? t('rejectedChoices') : row.source === 'deep' && Math.max(Math.abs(c.score), Math.abs(first.score)) < 250000 ?
         'Δ' + (first.score - c.score) : c.proven ? t('proven' + c.proven) : '';
       return '<div><b>' + (i + 1) + '</b><span>' + (c.pv || [c.index]).slice(0, 6).map(name).join(' → ') +
         (c.index === row.move ? ' ✓' : '') + '</span><strong>' + metric + '</strong></div>';
@@ -190,15 +196,26 @@
       (added ? '<button data-group="added">' + t('confidence_added') + ' <b>' + added + '</b></button>' : '') +
       '</div></section>';
   }
+  const auditGroups = ['confirmed', 'unsettled', 'disputed'];
+  function auditPanel(a) {
+    if (!a?.total) return '';
+    return '<section class="coverage audit"><div><b>' + t('playedAudit') + '</b><small>' +
+      t('confidence_confirmed') + '　' + a.confirmed + '/' + a.total + '</small></div>' +
+      '<div class="coverage-filters" role="group" aria-label="' + t('playedAudit') + '">' +
+      auditGroups.map(k => '<button class="cat-' + k + '" data-group="' + k + '"' +
+        (a[k] ? '' : ' disabled') + '>' + t('confidence_' + k) + ' <b>' + a[k] + '</b></button>').join('') +
+      '</div><small>' + t('auditHelp') + '</small></section>';
+  }
   function finalBoard(tail, name) {
     if (!tail) return '';
     const verdict = tail.winner ? t('proven' + tail.winner) : t('confidence_' + tail.confidence);
     const line = tail.pv?.length ? tail.pv.slice(0, 7).map(name).join(' → ') : '–';
-    const score = tail.winner ? tail.score : tail.searchScore ?? tail.score;
+    const withdrawn = !tail.winner && tail.refuted?.includes(tail.rawBest);
+    const score = tail.winner || withdrawn ? tail.score : tail.searchScore ?? tail.score;
     return '<section class="final-board"><div><b>' + t('finalBoard') + ' · #' + tail.step +
       '</b><button data-after="' + tail.step + '">' + t('turn' + tail.side) + icon('next') +
-      '</button></div><p>' + verdict + ' · ' + t('redView') + ' ' + (score > 0 ? '+' : '') + score +
-      '</p><p><strong>' + t('nextPlay') + '</strong>　' + line + '</p>' + changes(tail, name) +
+      '</button></div><p>' + verdict + ' · ' + (withdrawn ? t('staticCurve') + ' · ' : '') + t('redView') + ' ' + (score > 0 ? '+' : '') + score +
+      '</p><p><strong>' + t(tail.fallback ? 'outsidePick' : 'nextPlay') + '</strong>　' + line + '</p>' + changes(tail, name) +
       '<details><summary>' + t('showDecision') + '</summary>' + research(tail, name) + '</details></section>';
   }
   function overview(report, name, deep) {
@@ -225,7 +242,8 @@
     }
     const red = rows.filter(r => r.color === 1).length;
     return '<div class="summary-pair">' + card(players[1], 1, red) + card(players[2], 2, rows.length - red) +
-      '</div><div class="grade-key">' + hist + '</div>' + coverage(report.coverage, rows.filter(r => r.added).length) + callout +
+      '</div><div class="grade-key">' + hist + '</div>' + coverage(report.coverage, rows.filter(r => r.added).length) +
+      auditPanel(report.audit) + callout +
       (deep ? '<section class="review-plot"></section>' : '') +
       finalBoard(report.tail, name) +
       '<h3>' + t('byPhase') + '</h3><div class="phase-table">' + phaseRows.join('') +
@@ -274,13 +292,14 @@
         button.setAttribute('aria-pressed', String(button.dataset.filter === filter));
       }
       const stars = filter === 'stars';
-      const group = categories.includes(filter) || filter === 'preserved' || filter === 'added';
+      const audit = auditGroups.includes(filter);
+      const group = audit || categories.includes(filter) || filter === 'preserved' || filter === 'added';
       for (const button of view.querySelectorAll('[data-group]')) {
         button.setAttribute('aria-pressed', String(button.dataset.group === filter));
       }
       id('jumpNote').textContent = (group ? t('confidence_' + filter) + ' · ' : '') + t(stars ? 'goAfter' : 'jumpBack');
       const items = report.rows.filter(row => stars ? note(row.step).star :
-        filter === 'added' ? row.added : filter === 'preserved' ? row.reason === 'proven' : group ? category(row) === filter :
+        audit ? row.moveStatus === filter : filter === 'added' ? row.added : filter === 'preserved' ? row.reason === 'proven' : group ? category(row) === filter :
         filter === 'allMoves' || report.keys.includes(row.step));
       list.innerHTML = items.map(row => {
         const { step, move, best, side, ms, reason, gap } = row;
