@@ -109,8 +109,9 @@
         t('played') + ' ' + name(played) + (event ? ' · ' + t(event) : '');
       const candidates = result?.candidates?.slice(0, 5) || [];
       const picked = candidates[selected];
-      const choice = result?.played?.proven && picked?.index === result.played.index &&
-        !result.solved && picked.index !== result.index ? result.played : picked;
+      const verified = result?.proofs?.find(p => p.index === picked?.index);
+      const choice = verified || (result?.played?.proven && picked?.index === result.played.index &&
+        !result.solved && picked.index !== result.index ? result.played : picked);
       // Older workers supply a continuation only for their first choice.
       const pv = choice ? choice.pv ?? (selected === 0 ? result.pv : [choice.index]) : [];
       const rank = candidates.map(({ index }, i) => {
@@ -136,8 +137,9 @@
           threat.wins.length === 1 && threat.wins[0] === choice.index ? 'block' : 'searchLine';
         const prediction = t(why) + '  ' + pv.slice(0, 5).map(name).join(' → ');
         info.textContent = result.swap ? t('swapChoice') + '\n' + prediction : prediction;
-        const values = {depth: result.depth, nodes: result.nodes,
-          speed: result.ms ? Math.round(1000 * result.nodes / result.ms) : '–', ms: result.ms + ' ms'};
+        const raw = result.raw || result;
+        const values = {depth: raw.depth, nodes: raw.nodes,
+          speed: raw.ms ? Math.round(1000 * raw.nodes / raw.ms) : '–', ms: raw.ms + ' ms'};
         stats.innerHTML = Object.entries(values).map(([key, n]) =>
           '<div><small>' + t(key) + '</small><b>' + n.toLocaleString() + '</b></div>').join('');
         if (result.solved) {
@@ -157,7 +159,10 @@
           detail.textContent = t('tactical');
         }
         const infoParts = [detail.textContent];
-        if (result.budgetMs != null) infoParts.push(t('budget') + ' ' + result.budgetMs + ' ms');
+        if (result.conflict) infoParts.push(t('proofConflict'));
+        if (result.shared) infoParts.push(t('sharedProof'));
+        if (result.raw) infoParts.push(t('rawDecision') + ' ' + name(raw.index) + ' → ' + t('finalDecision') + ' ' + name(result.index));
+        if (raw.budgetMs) infoParts.push(t('budget') + ' ' + raw.budgetMs + ' ms');
         if (result.attemptLimited || result.limited) infoParts.push(t('limited') + ' ' + (result.attemptBudget ?? result.budgetMs) + ' ms');
         if (!result.proven && result.depth > 0) infoParts.push(t(HexReport.stable(result) ? 'confidence_stable' : 'confidence_uncertain'));
         if (result.retained) infoParts.push(t('retained'));

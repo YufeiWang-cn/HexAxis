@@ -455,6 +455,54 @@ async function main() {
       await page.keyboard.press('Escape');
     }
 
+    // Synthetic 7×7 fork. A known winning prefix survives a switch to
+    // the refuted C6 line, a manual search and a quick-report rebuild.
+    const frontier = base + '#pos=7.0.D7.D6.E7.F5.E5.E3.G2.G1.D5.E6.B5.B4.A4.B2.F3.G5.A6.G3.A3.A1.F6.E1.D2.F7.B1.C2.';
+    for (const move of ['C4', 'C6']) {
+      await page.goto(frontier + move);
+      await el(spot(move === 'C4' ? 23 : 37) + '.taken').waitFor();
+      await click('#study');
+      await el('#choices button').first().waitFor();
+      await click('#reportOpen');
+      await el('#runScan:enabled').waitFor();
+      if (move === 'C6') {
+        assert.match(await el('.rating[data-before="27"]').textContent(), /C6.*C4.*败着/);
+        assert.match(await el('#evidence27').textContent(), /落子前红方必胜.*落子后蓝方必胜/);
+      }
+      await page.keyboard.press('Escape');
+    }
+    await click('#prev');
+    await el('#choices button').first().waitFor();
+    assert.match(await el('#searchInfo').textContent(), /(?:A2|C4|A5).*红方必胜/);
+    assert.match(await el('#comparison').textContent(), /C6.*胜局转败/);
+    for (const budget of ['2000', '5000', '10000']) {
+      await el('#manualBudget').selectOption(budget);
+      await click('#recheck');
+      await page.waitForFunction(ms => document.getElementById('searchInfo').textContent.includes(ms + ' ms'), budget);
+      assert.match(await el('#searchInfo').textContent(), /(?:A2|C4|A5).*红方必胜/);
+      assert.equal(await el('#recheck').isDisabled(), true);
+    }
+    await click('[data-layer=pv]');
+    await shot('decision');
+    await click('[data-layer=heat]');
+    await el('#manualBudget').selectOption('2000');
+    await click('#reportOpen');
+    await el('#runScan:enabled').waitFor();
+    await click('[data-detail="27"]');
+    const fact = el('#evidence27 .proof-ledger');
+    assert.match(await fact.textContent(), /原始搜索.*节点.*落子前红方必胜.*落子后蓝方必胜/);
+    assert.match(await fact.textContent(), /C6/);
+    await fact.evaluate(n => n.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await shot('ledger');
+    const ledgerFile = page.waitForEvent('download');
+    await click('#exportReport');
+    const ledgerHTML = await readFile(await (await ledgerFile).path(), 'utf8');
+    assert.match(ledgerHTML, /原始搜索.*节点.*落子前.*红方必胜.*落子后.*蓝方必胜/);
+    assert.match(ledgerHTML, /C6 · 蓝方必胜/);
+    assert.ok(!ledgerHTML.includes('<script'));
+    await page.keyboard.press('Escape');
+    console.log('PASS 23-cell fork, verified decision, 2/5/10 second budgets and evidence ledger export');
+
     // Compare the on-screen count with the full, script-free download,
     // including the separate nonterminal tail. Then promote a manual pass.
     await page.goto(base + '#pos=9.0.E5.D5.F5');

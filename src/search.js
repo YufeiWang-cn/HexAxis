@@ -92,7 +92,7 @@
   // cutoffs or static scores. Distances are relative to each cached position.
   // A move that leaves an immediate win loses in two plies at best.
   function solve(cells, side, views, table, remaining, tick, analysis, played = -1, onChild) {
-    let count = 0;
+    let count = 0, playedChild;
     const rootKey = keyOf(cells, side);
     const prior = exactRoot(cells, side, table, remaining, analysis, rootKey);
     function visit(player, left, root) {
@@ -115,7 +115,10 @@
       let best;
       function consider(index, score, pv) {
         const option = { index, score, pv };
-        if (root && analysis) choices.push(option);
+        if (root && analysis) {
+          choices.push(option);
+          if (index === played) playedChild = option;
+        }
         if (!best || score > best.score) best = option;
       }
       if (wins.length) {
@@ -137,7 +140,7 @@
           }
           if (!child) return null; // Never publish an unfinished node.
           const score = -child.score + Math.sign(child.score);
-          if (root && onChild) onChild(i, score > 0 ? player : 3 - player, child.pv);
+          if (root && onChild) onChild(i, score > 0 ? player : 3 - player, child.pv, score);
           consider(i, score, [i, ...child.pv]);
           if (score === WIN - 3 && !root) break;
         }
@@ -165,8 +168,22 @@
       proven: score > 0 ? side : 3 - side, proofType: 'exact' });
     const answer = { index, score, pv: pv.slice(), nodes: count, depth: pv.length, solved: true,
       forced: !!result.forced, candidates: choices.map(exactChoice) };
-    const actual = analysis && played >= 0 && (played === index ? result : result.ranked?.find(c => c.index === played));
+    // A cached play-only root may have no ranking. Keep independently
+    // completed children from this attempt even if another child timed out.
+    let actual = analysis && played >= 0 && (played === index ? result :
+      result.ranked?.find(c => c.index === played) || playedChild);
+    // At zero budget even the first child may not be visited. A play-only
+    // cache can still contain the requested exact continuation, in any of
+    // the same four orientations accepted for the root.
+    if (analysis && prior && !actual && cells[played] === 0 && remaining > 1) {
+      const after = cells.slice();
+      after[played] = side;
+      const next = 3 - side;
+      const child = exactRoot(after, next, table, remaining - 1, false, keyOf(after, next));
+      if (child) actual = { index: played, score: -child.score + Math.sign(child.score), pv: [played, ...child.pv] };
+    }
     if (actual) answer.played = exactChoice(actual);
+    if (analysis && result.ranked) answer.proofs = result.ranked.map(exactChoice);
     return answer;
   }
 
@@ -174,7 +191,7 @@
   // to move wins. It needs one disproved child to win, or *every* child
   // proved to lose. Unknown leaves start at (1, 1). The table is private
   // to this proof attempt and never imports heuristic search bounds.
-  function prove(cells, side, views, preferred, tick) {
+  function prove(cells, side, views, preferred, tick, onProof) {
     const graph = new Map();
     function state(player) {
       const key = keyOf(cells, player);
@@ -263,7 +280,14 @@
     }
 
     const root = state(side);
-    if (!visit(root, side, Infinity, Infinity) || !root.pv) return null;
+    const finished = visit(root, side, Infinity, Infinity);
+    // A child is a game with the opponent to move. Only settle() assigns
+    // its line, so even an interrupted root can export definitive answers.
+    if (onProof) for (const { move, child } of root.edges || []) {
+      if (child.pv) onProof({ index: move, proven: child.dn === 0 ? side : 3 - side,
+        pv: [move, ...child.pv], proofType: 'dfpn' });
+    }
+    if (!finished || !root.pv) return null;
     return { winner: root.pn === 0 ? side : 3 - side, move: root.pv[0], pv: root.pv, type: 'dfpn' };
   }
 
@@ -313,17 +337,19 @@
       return edge;
     }
     // Opponent placements only restrict which connections are still free.
-    // Keep both caches within 4 MiB even at 22 empties. The low 19 bits
-    // select a slot. Store the rest of the key above the 22-bit result so
-    // collisions only cost a recomputation, never a false connection.
-    const cache = new Int32Array(1 << Math.min(19, order.length));
-    const mask = cache.length - 1, valueMask = (1 << 22) - 1;
+    // At 26 empties a slot needs 26 result bits AND eight key bits.
+    // Split out the high byte instead of truncating it in a bitwise OR.
+    // A zero value marks an unused slot, including for the all-zero key.
+    const bits = Math.min(18, order.length);
+    const cache = new Int32Array(1 << bits), mask = cache.length - 1;
+    const tags = order.length > bits ? new Uint8Array(cache.length) : null;
     return stones => {
-      const slot = stones & mask, tag = stones >>> 19;
-      const hit = cache[slot] - 1;
-      if (hit >>> 22 === tag) return hit & valueMask;
+      const slot = stones & mask, tag = stones >>> bits;
+      const hit = cache[slot];
+      if (hit && (!tags || tags[slot] === tag)) return hit - 1;
       const result = reach(a, stones) & reach(b, stones);
-      cache[slot] = 1 + ((tag << 22) | result);
+      if (tags) tags[slot] = tag;
+      cache[slot] = 1 + result;
       return result;
     };
   }
@@ -333,7 +359,7 @@
   // timeout, but only a winning child or a full set of losses settles root.
   function proveFrontier(cells, side, played, tick, onProof, preferred) {
     const order = Array.from(cells.keys()).filter(i => !cells[i]);
-    if (!order.length || order.length > 22 || !tick(1)) return null;
+    if (!order.length || order.length > 26 || !tick(1)) return null;
     const size = Math.sqrt(cells.length), mid = (size - 1) / 2;
     const center = i => Math.abs(i % size - mid) + Math.abs(Math.floor(i / size) - mid);
     const transpose = i => side === 1 ? i : i % size * size + Math.floor(i / size);
@@ -357,7 +383,8 @@
     // records one continuation of a proven loss. A position's side to move
     // follows from the number of placements since this fixed root.
     // The low bits store the complete set of cells the eventual winner
-    // may use, over all replies. Both packed integers fit in 44 bits.
+    // may use, over all replies. Two 26-bit fields fit exactly in a
+    // 52-bit integer. Never shift the upper field with 32-bit operators.
     let carrier;
     function remember(key, move, mask) {
       carrier = mask;

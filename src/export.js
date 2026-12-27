@@ -130,6 +130,7 @@ footer{padding-top:15px}
       proof: t('胜负证明', 'Proof'), unrated: t('未评级', 'Ungraded')
     };
     const proofs = {
+      forcedLoss: t('上一步已证必败', 'Forced loss before this move'),
       continuation: t('后续局面证明', 'Proven continuation'),
       tactic: t('战术证明', 'Tactical proof'), virtual: t('虚连接证明', 'Virtual connection'),
       dfpn: t('证明数搜索', 'Proof-number search'), search: t('搜索证明', 'Search proof'),
@@ -212,14 +213,38 @@ footer{padding-top:15px}
         `<small>${label}　${pv.map(coord).join(' → ')}</small>` : '';
     }
 
+    function ledger(row) {
+      if (row.conflict) return '<small>' + t('胜负证据冲突，暂停评级', 'Conflicting evidence · grading withheld') + '</small>';
+      const label = (winner, type) => player(winner) + t('必胜', ' wins with best play') +
+        (Object.hasOwn(proofs, type) ? ' · ' + proofs[type] : '');
+      const out = [];
+      if (Number.isInteger(row.rawBest)) {
+        out.push(t('原始搜索', 'Original search') + ' ' + coord(row.rawBest) +
+          ' · ' + number(row.nodes) + t(' 节点', ' nodes') + ' · ' + number(row.searchMs) + ' ms');
+      }
+      if (row.beforeWinner) out.push(t('落子前', 'Before') + ' · ' + label(row.beforeWinner, row.beforeProofType));
+      if (row.afterWinner) out.push(t('落子后', 'After') + ' · ' + label(row.afterWinner, row.afterProofType));
+      if (row.shared && Number.isInteger(row.best)) out.push(t('沿用局面证明', 'Shared position proof') +
+        ' · ' + t('最终推荐', 'Final choice') + ' ' + coord(row.best));
+      if (Array.isArray(row.proofs)) {
+        for (const p of row.proofs) {
+          if (p?.proven && Object.hasOwn(proofs, p.proofType)) out.push(coord(p.index) + ' · ' +
+            label(p.proven, p.proofType) + (Array.isArray(p.pv) ? '　' + p.pv.map(coord).join(' → ') : ''));
+        }
+      }
+      return out.map(item => '<small>' + item + '</small>').join('');
+    }
+
     function changes(row) {
       const check = row.recheck;
       const extra = check && Object.hasOwn(reviewReasons, check.reason) ? '<small>' +
         t('追加复查', 'Recheck') + ' · ' + reviewReasons[check.reason] + ' · ' + number(check.budgetMs) + ' ms · ' +
         coord(check.initialBest) + ' → ' + coord(check.finalBest) +
+        (Number.isInteger(check.initialDepth) ? ' · ' + t('深度 ', 'Depth ') + number(check.initialDepth) +
+          ' → ' + number(check.finalDepth) : '') +
         (check.kept ? t(' · 保留原结果', ' · Kept prior result') : '') + '</small>' : '';
       const time = ms => ms === 0 ? t('沿用局面证明', 'Shared position proof') : number(ms) + ' ms';
-      return extra + (Array.isArray(row.history) ? row.history.map(h =>
+      return ledger(row) + extra + (Array.isArray(row.history) ? row.history.map(h =>
         '<small>' + (h?.manual ? t('手动深算', 'Manual review') : t('证明更新', 'Proof update')) +
         ' · ' + coord(h?.index) + ' (' + time(h?.budgetMs) + ') → ' +
         coord(h?.next) + ' (' + time(h?.nextBudgetMs) + ')</small>').join('') : '');
@@ -239,13 +264,13 @@ footer{padding-top:15px}
       if (!r) return '';
       const verdict = r.winner === 1 || r.winner === 2 ? player(r.winner) + t('必胜', ' wins with best play') :
         Object.hasOwn(confidence, r.confidence) ? confidence[r.confidence] : dash;
-      const budget = r.budgetMs === 0 ? t('沿用局面证明', 'Shared position proof') :
+      const budget = r.shared && !r.budgetMs ? t('沿用局面证明', 'Shared position proof') :
         t('预算 ', 'Budget ') + number(r.budgetMs) + ' ms';
       const best = Array.isArray(r.pv) && r.pv.length ? r.pv.map(coord).join(' → ') : coord(r.best);
       return '<section class="final">' + heading(t('最终局面', 'Final position') + ' · #' + count(r.step),
         t('红方视角 ', 'Red perspective ') + number(r.winner ? r.score : r.searchScore ?? r.score)) +
         '<b>' + player(r.side) + t('下一手　', ' to play　') + best + '</b><small>' + verdict +
-        ' · ' + budget + t(' · 深度 ', ' · Depth ') + count(r.depth) +
+        ' · ' + budget + (r.budgetMs ? t(' · 深度 ', ' · Depth ') + count(r.depth) : '') +
         (r.limited ? t(' · 主线程降级', ' · Main-thread fallback') : '') + '</small>' +
         changes(r) + '</section>';
     }
@@ -324,7 +349,7 @@ footer{padding-top:15px}
   <header>
     <div><b class="brand"><svg aria-hidden="true" width="31" height="22" viewBox="0 0 31 22">
       <path d="M5 0H14L19 8L14 16H5L0 8Z" fill="#cf432e"/>
-      <path d="M17 6H26L31 14L26 22H17L12 14Z" fill="#285ecc"/></svg>HexAxis v1.9.0</b>
+      <path d="M17 6H26L31 14L26 22H17L12 14Z" fill="#285ecc"/></svg>HexAxis v2.0.0</b>
       <h1>${title}</h1></div>
     <p>${size} × ${size}　·　${rows.length} ${t('手', 'moves')}　·　${rules}<br>
       ${deep ? t('深度复盘', 'Deep review') : t('快速复盘', 'Quick review')}</p>

@@ -44,7 +44,9 @@
   // A win for the mover certifies only the witnessed choice. A forced loss
   // for the mover covers every legal placement, but never a swap of seats.
   function assessment(result, side, first) {
-    if (!Number.isInteger(first)) return null;
+    if (result.conflict || !Number.isInteger(first)) return null;
+    const known = result.proofs?.find(p => p.index === first);
+    if (known) return { winner: known.proven, type: known.proofType };
     const recorded = result.played?.index === first ? result.played : null;
     const choice = result.candidates.find(c => c.index === first) ?? recorded;
     if (result.solved && Number.isFinite(choice?.score) && choice.score !== 0) {

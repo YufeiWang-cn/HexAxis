@@ -18,6 +18,7 @@
   <script defer src="src/resistance.js"></script>
   <script defer src="src/virtual.js"></script>
   <script defer src="src/ai.js"></script>
+  <script defer src="src/evidence.js"></script>
   <script defer src="src/engine.js"></script>
   <script defer src="src/review.js"></script>
   <script defer src="src/viewport.js"></script>
@@ -119,7 +120,11 @@
           <button id="reportOpen" data-icon="chart"><span data-t="report"></span></button>
           <button id="treeOpen" data-icon="branch"><span data-t="tree"></span></button>
           <button id="compareOpen" data-t="compare"></button>
-          <button id="recheck" data-t="deeper"></button>
+          <div class="manual-scan"><button id="recheck" data-t="deeper"></button>
+            <select id="manualBudget" data-label="budget">
+              <option value="2000">2 s</option><option value="5000">5 s</option><option value="10000">10 s</option>
+            </select>
+          </div>
         </div>
         <div class="analysis-body">
           <div class="panel-top">

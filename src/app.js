@@ -279,8 +279,8 @@
         pending = '';
         if (analysis) {
           const key = analysisKey(), prior = HexEngine.prefer(recentAnalysis.get(key), desk.lookup(match));
-          const chosen = HexEngine.prefer(prior, result);
-          const retained = chosen.candidates !== result.candidates;
+          const chosen = desk.resolve(match, match.cursor, HexEngine.prefer(prior, result));
+          const retained = (chosen.raw || chosen).candidates !== result.candidates;
           insight = { ...chosen, swap, retained,
             attemptLimited: !!result.limited, attemptBudget: result.budgetMs,
             deep: deepScan && !result.limited && !retained && result.budgetMs >= analysisMs };
@@ -288,11 +288,12 @@
           if (recentAnalysis.size >= 32) recentAnalysis.delete(recentAnalysis.keys().next().value);
           recentAnalysis.set(key, insight);
         }
-        else if (kind === 'hint') hint = result.index;
+        else if (kind === 'hint') hint = desk.move(match, result.index);
         else {
-          id('announcement').textContent = result.index === 'swap' ? t('swapped') :
-            t('aiPlayed') + ' ' + coord(result.index, size);
-          commit(result.index);
+          const recommended = desk.move(match, result.index);
+          id('announcement').textContent = recommended === 'swap' ? t('swapped') :
+            t('aiPlayed') + ' ' + coord(recommended, size);
+          commit(recommended);
           return;
         }
       } catch {
@@ -309,8 +310,11 @@
     const ready = !pending && !failure && !modal() && !document.hidden && !playback && !match.state.winner;
     if (ready && studying) {
       const fromReport = desk.lookup(match);
-      insight = HexEngine.prefer(insight || recentAnalysis.get(analysisKey()), fromReport);
-      if (!insight) return search('analysis');
+      insight = desk.resolve(match, match.cursor, HexEngine.prefer(insight || recentAnalysis.get(analysisKey()), fromReport));
+      if (!HexEngine.measurement(insight)) {
+        insight = null;
+        return search('analysis');
+      }
     }
     if (ready && !studying && match.running && match.computer) return search('move', fresh);
     render(fresh);
@@ -410,10 +414,11 @@
     else if (studying) toggleStudy();
   });
   id('study').onclick = id('back').onclick = toggleStudy;
+  id('manualBudget').onchange = () => render();
   id('recheck').onclick = () => {
     if (!studying || pending || playback || match.state.winner) return;
     cancel();
-    search('analysis', false, 2000);
+    search('analysis', false, Number(id('manualBudget').value));
   };
   id('retryAI').onclick = () => search(failure);
   id('manual').onclick = () => {

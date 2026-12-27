@@ -18,19 +18,22 @@
     if (tail) order.push(end);
     const results = Array(end + Number(tail)).fill(null);
     const pool = new Set(), checked = new Set();
-    let status = 'idle', budgetMs = 800, generation = 0, auto = false, checks = null;
+    let status = 'idle', budgetMs = 800, generation = 0, auto = false, checks = null, checkPlan = null;
     if (resume) {
       budgetMs = resume.budgetMs;
       auto = resume.auto;
       for (const k of order) results[k] = resume.results[k] || null;
-      checks = resume.checks;
+      checks = resume.checks?.slice() || null;
+      checkPlan = resume.checkPlan?.map(plan => ({ ...plan })) || null;
+      if (checks?.length && checks.length !== checkPlan?.length) throw Error('Incomplete recheck plan');
       for (const k of resume.checked) checked.add(k);
       status = resume.status === 'complete' ? 'complete' : 'paused';
     }
     function snapshot() {
       const count = order.reduce((sum, k) => sum + Number(k < end && !!results[k]), 0);
       return { status, budgetMs, count, total, tail, auto, results: results.slice(),
-        checks: checks?.slice() || null, checked: [...checked] };
+        checks: checks?.slice() || null, checked: [...checked],
+        checkPlan: checkPlan?.map(plan => ({ ...plan })) || null };
     }
     function emit() { notify(snapshot()); }
     function halt(next) {
@@ -50,6 +53,7 @@
     function reason(k) {
       const r = results[k], child = results[k + 1], prev = results[k - 1];
       if (!k || !r || r.solved || r.limited) return null;
+      if (r.conflict) return 'conflict';
       const { side, cells } = cache.at(k);
       // A solved child establishes a winning continuation but does not
       // establish whether another first move would end the game sooner.
@@ -66,11 +70,23 @@
       return null;
     }
 
+    // Freeze the entire shortlist before starting either lane. A completed
+    // check can change a neighbour's outcome, even across a pause or reload.
+    function plan(k) {
+      const r = results[k];
+      return { reason: reason(k), initialBest: r.index, initialDepth: r.depth ?? 0,
+        initialBudgetMs: r.budgetMs ?? budgetMs, initialScore: r.score ?? null,
+        initialWinner: r.proven || 0, childWinner: results[k + 1]?.proven || r.played?.proven || 0,
+        previousWinner: results[k - 1]?.proven || 0 };
+    }
+
     function shortlist() {
-      if (!auto || budgetMs >= 2000) return [];
       const urgency = { conflict: 6, missing: 5, distance: 4, critical: 3, unstable: 2, close: 1 };
-      return order.map(k => [k, urgency[reason(k)]]).filter(([, u]) => u)
-        .sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k]) => k);
+      const selected = !auto || budgetMs >= 2000 ? [] :
+        order.map(k => [k, plan(k)]).filter(([, p]) => p.reason)
+          .sort((a, b) => urgency[b[1].reason] - urgency[a[1].reason]).slice(0, 4);
+      checks = selected.map(([k]) => k);
+      checkPlan = selected.map(([, p]) => p);
     }
 
     function start(ms = budgetMs, verify = auto) {
@@ -80,6 +96,7 @@
         results.fill(null);
         checked.clear();
         checks = null;
+        checkPlan = null;
       }
       budgetMs = ms;
       auto = verify;
@@ -87,7 +104,6 @@
       status = 'running';
       emit();
       async function run(queue, repeat) {
-        const why = repeat && new Map(queue.map(k => [k, reason(k) || 'critical']));
         async function lane() {
           if (generation !== token) return;
           const worker = createEngine();
@@ -104,9 +120,10 @@
               const prior = results[k], chosen = engine.prefer(prior, result);
               if (repeat) {
                 results[k] = { ...chosen, recheck: {
-                  reason: why.get(k), initialBest: prior.index, finalBest: result.index,
+                  ...checkPlan[checks.indexOf(k)], finalBest: result.index,
+                  finalDepth: result.depth ?? 0, finalScore: result.score ?? null, finalWinner: result.proven || 0,
                   budgetMs: result.budgetMs ?? Math.min(2000, budgetMs * 3),
-                  kept: chosen.candidates !== result.candidates
+                  kept: engine.measurement(chosen)?.candidates !== result.candidates
                 } };
                 checked.add(k);
               } else results[k] = chosen;
@@ -123,7 +140,7 @@
         try {
           await run(order.filter(k => !results[k]), false);
           if (generation !== token) return;
-          checks ??= shortlist();
+          if (!checks) shortlist();
           if (checks.length) {
             emit();
             await run(checks.filter(k => !checked.has(k)), true);

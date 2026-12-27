@@ -14,7 +14,7 @@
   }
 
   const proofs = new Set(['exact', 'tactic', 'search', 'virtual', 'dfpn', 'continuation']);
-  function validAnalysis({ index, score, candidates, pv, played, proven, proofType, solved }, cells, side, requested) {
+  function validAnalysis({ index, score, candidates, pv, played, proven, proofType, solved, proofs: lines, conflict }, cells, side, requested) {
     if (!Array.isArray(candidates) || candidates.length > 5 ||
         candidates[0]?.index !== index || candidates[0].score !== score ||
         !validLine(pv, index, cells)) return false;
@@ -25,7 +25,20 @@
     if (solved && (proofType !== 'exact' || !proven)) return false;
     if (played?.proven && (!proofs.has(played.proofType) || !played.score ||
         played.proven !== (played.score > 0 ? side : 3 - side))) return false;
+    if (proven && played?.proven && (score < 0 || played.index === index) && played.proven !== proven) return false;
 
+    if (conflict && (proven || played?.proven || lines?.length || candidates.some(c => c?.proven))) return false;
+    if (lines != null) {
+      if (!Array.isArray(lines) || lines.length > cells.length) return false;
+      const moves = new Set();
+      for (const p of lines) {
+        if (!p || !Number.isFinite(p.score) || !p.score || !proofs.has(p.proofType) ||
+            p.proven !== (p.score > 0 ? side : 3 - side) || !validLine(p.pv, p.index, cells) ||
+            moves.has(p.index) || proven && (score < 0 || p.index === index) && proven !== p.proven ||
+            played?.proven && p.index === played.index && p.proven !== played.proven) return false;
+        moves.add(p.index);
+      }
+    }
     // Alternative lines may share moves, but each starts at its own candidate.
     const seen = new Set();
     const free = i => Number.isInteger(i) && cells[i] === 0 && !seen.has(i);
@@ -41,62 +54,7 @@
     return true;
   }
 
-  // Compare whole root analyses. Never splice estimates from two searches.
-  function rootChoice(previous, next) {
-    const rank = r => r.solved ? 3 : r.proven ? 2 : r.depth > 0 ? 1 : 0;
-    if (rank(previous) !== rank(next)) return rank(next) > rank(previous) ? next : previous;
-    if (previous.proven && previous.proven === next.proven) {
-      if (!!previous.shared !== !!next.shared) return previous.shared ? next : previous;
-      // Depth can mean a single search iteration or an exact distance.
-      // A verified pairing or a fuller exact shortlist is more useful.
-      const witness = r => r.pairs?.length ? 2 : r.carrier?.length ? 1 : 0;
-      if (witness(previous) !== witness(next)) return witness(previous) > witness(next) ? previous : next;
-      if (previous.solved && previous.candidates?.length !== next.candidates?.length) {
-        return (previous.candidates?.length || 0) > (next.candidates?.length || 0) ? previous : next;
-      }
-    }
-    if (previous.depth !== next.depth) return previous.depth > next.depth ? previous : next;
-    if (previous.candidates?.length !== next.candidates?.length) {
-      return (previous.candidates?.length || 0) > (next.candidates?.length || 0) ? previous : next;
-    }
-    if (previous.proven && previous.proven === next.proven && previous.index === next.index &&
-        previous.pv?.length !== next.pv?.length) {
-      return (previous.pv?.length || 0) > (next.pv?.length || 0) ? previous : next;
-    }
-    return previous.budgetMs > next.budgetMs ? previous : next;
-  }
-
-  // The actual move can have an independent proof even when the root
-  // search is inconclusive. Keep that proof when the root itself improves.
-  function prefer(previous, next) {
-    if (!previous || !next || previous === next) return next || previous;
-    const best = rootChoice(previous, next);
-    const other = best === previous ? next : previous;
-    const proof = other.played, own = best.played;
-    if (!proof?.proven || own && own.index !== proof.index ||
-        best.proven && other.proven && best.proven !== other.proven) return best;
-    const strength = p => !p?.proven ? 0 : p.proofType === 'exact' ? 4 :
-      p.pairs?.length ? 3 : p.carrier?.length ? 2 : 1;
-    if (strength(own) > strength(proof) || strength(own) === strength(proof) &&
-        (own.proven !== proof.proven || (own.pv?.length || 0) >= (proof.pv?.length || 0))) return best;
-    return { ...best, played: proof };
-  }
-
-  // A promotion replaces a complete search. Preserve the audit trail from
-  // this batch, not activity from another line in the position cache.
-  function promote(prior, next, manual = false) {
-    if (!prior || !next || prior === next) return prior || next;
-    const choice = prefer(next, prior);
-    if (choice === prior) return prior;
-    const changed = choice.candidates !== prior.candidates;
-    const result = { ...choice, recheck: prior.recheck, history: prior.history || [] };
-    if (changed) {
-      const event = { index: prior.index, depth: prior.depth, budgetMs: prior.budgetMs,
-        next: choice.index, nextBudgetMs: choice.budgetMs, manual };
-      result.history = [...result.history.slice(-7), event];
-    }
-    return result;
-  }
+  const evidence = typeof module === 'object' ? require('./evidence.js') : globalThis.HexEvidence;
 
   function create({
     Worker = globalThis.Worker,
@@ -196,7 +154,7 @@
     return Object.freeze({ run, cancel, close });
   }
 
-  const api = Object.freeze({ create, prefer, promote, validAnalysis });
+  const api = Object.freeze({ create, ...evidence, validAnalysis });
   if (typeof module === 'object') module.exports = api;
   else globalThis.HexEngine = api;
 })();

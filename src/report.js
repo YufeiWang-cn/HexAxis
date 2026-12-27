@@ -1,9 +1,9 @@
 // Prefer proved outcomes and forced moves. Compare a completed search only
 // against its own candidates; otherwise score all legal moves in one ply.
 ((root, factory) => {
-  if (typeof module === 'object') module.exports = factory(require('./ai.js'), require('./review.js'));
-  else root.HexReport = factory(root.HexAI, root.HexReview);
-})(globalThis, (ai, review) => {
+  if (typeof module === 'object') module.exports = factory(require('./ai.js'), require('./review.js'), require('./evidence.js'));
+  else root.HexReport = factory(root.HexAI, root.HexReview, root.HexEvidence);
+})(globalThis, (ai, review, evidence) => {
   'use strict';
   const grades = ['top', 'excellent', 'sound', 'slow', 'error', 'blunder'];
   const values = [100, 95, 85, 65, 35, 0];
@@ -42,6 +42,13 @@
   }
 
   function compare(analysis, cells, move) {
+    if (analysis?.conflict) return null;
+    if (analysis?.adjusted) {
+      // The old leader was refuted after the search. Keep the new pick,
+      // but never use a truncated ranking to calculate an accuracy gap.
+      return { best: analysis.candidates[0], stable: false, comparable: false };
+    }
+    analysis = evidence.measurement(analysis);
     if (!analysis || !Number.isInteger(analysis.depth) || analysis.depth < 1) return null;
     const { depth, index, played } = analysis;
     const valid = choice => choice && Number.isInteger(choice.index) && cells[choice.index] === 0 &&
@@ -51,7 +58,7 @@
     const actual = valid(played) && played.index === move ? played :
       candidates.find(c => c.index === move) || (best?.index === move ? best : null);
     // Mate and selective-search bounds do not share the static evaluation scale.
-    const comparable = best && actual && !analysis.solved && !analysis.proven && !actual.proven &&
+    const comparable = best && actual && !analysis.solved && !analysis.proven && !best.proven && !actual.proven &&
       isEstimate(best.score) && isEstimate(actual.score) && best.score >= actual.score;
     return { candidates, depth, best, actual, comparable, stable: stable(analysis) };
   }
@@ -61,12 +68,13 @@
     if (move === 'swap' || pieRule && (k === 0 || k === 1)) return { grade: null, reason: 'exchange' };
     const { side, cells } = before;
     const tag = (grade, best, reason, gap = null) => ({ grade, best, reason, gap });
+    if (before.conflict || after.conflict) return tag(null, undefined, 'unverified');
     const unknown = () => {
       // Do not continue recommending a provisional leader once its
       // continuation is refuted. A proved best defense may still be losing.
       const pick = comparison?.best?.index;
       const refuted = pick === move && after.winner === 3 - side;
-      return tag(null, before.best ?? (refuted ? undefined : pick), 'unverified');
+      return tag(null, before.best ?? (refuted || before.winner ? undefined : pick), 'unverified');
     };
     const both = before.winner && after.winner;
     const change = () => before.winner === side ? tag(5, before.best, 'lostWin') : unknown();
@@ -130,14 +138,29 @@
     return estimate(best, 'estimate', gap, gap);
   }
 
+  function copyLine(line) {
+    const result = { ...line };
+    for (const key of ['pv', 'carrier', 'mustPlay']) {
+      if (Array.isArray(line[key])) result[key] = line[key].slice();
+    }
+    if (Array.isArray(line.pairs)) result.pairs = line.pairs.map(pair => pair.slice());
+    return result;
+  }
+  // Keep the search trace bound to the scan that produced it. A promoted
+  // certificate may have a different leader, depth and scale of scores.
   function trace(analysis, search) {
-    const candidates = search?.candidates || (Array.isArray(analysis?.candidates) ? analysis.candidates : []);
-    return { depth: search?.depth || 0, candidates,
+    const raw = evidence.measurement(analysis);
+    const candidates = search?.candidates || (Array.isArray(raw?.candidates) ? raw.candidates : []);
+    return { depth: raw?.depth ?? 0, candidates: candidates.map(copyLine),
+      rawBest: raw?.index ?? null, rawScore: raw?.score ?? null,
+      nodes: raw?.nodes ?? null, searchMs: raw?.ms ?? null,
+      shared: !!analysis?.shared, conflict: !!analysis?.conflict,
+      proofs: !analysis?.conflict && Array.isArray(analysis?.proofs) ? analysis.proofs.map(copyLine) : [],
       recheck: analysis?.recheck ? { ...analysis.recheck } : null,
       history: Array.isArray(analysis?.history) ? analysis.history.map(h => ({ ...h })) : [],
-      budgetMs: Number.isFinite(analysis?.budgetMs) ? analysis.budgetMs : null,
-      limited: !!analysis?.limited,
-      iterations: Array.isArray(analysis?.iterations) ? analysis.iterations.map(it => ({ ...it })) : [],
+      budgetMs: Number.isFinite(raw?.budgetMs) ? raw.budgetMs : null,
+      limited: !!raw?.limited,
+      iterations: Array.isArray(raw?.iterations) ? raw.iterations.map(it => ({ ...it })) : [],
       carrier: Array.isArray(analysis?.carrier) ? analysis.carrier.slice() : [],
       mustPlay: Array.isArray(analysis?.mustPlay) ? analysis.mustPlay.slice() : [] };
   }
@@ -149,17 +172,18 @@
         point.cells[analysis.index] !== 0) return null;
     // Sharing a winning line alone is not a scan of this position. If the
     // proof superseded an actual scan, retain that scan's audit trail.
-    if (analysis.shared && !analysis.recheck && !analysis.history?.length) return null;
+    if (analysis.shared && !analysis.raw && !analysis.recheck && !analysis.history?.length) return null;
     const search = compare(analysis, point.cells);
     // A prior proof may establish a winner without a continuation. Do not
     // dress an unrelated heuristic choice up as the proved winning move.
-    const best = point.winner ? point.best : analysis.index;
+    const best = point.conflict ? undefined : point.winner ? point.best : analysis.index;
     const line = point.winner ? point.pv : analysis.pv;
     const pv = !Number.isInteger(best) ? [] : line?.[0] === best ? line.slice() : [best];
-    const confidence = point.solved ? 'exact' : point.winner ? 'proof' : search?.stable ? 'stable' : 'uncertain';
+    const confidence = point.conflict ? 'uncertain' :
+      point.solved ? 'exact' : point.winner ? 'proof' : search?.stable ? 'stable' : 'uncertain';
     return { step, side: point.side, score: point.score, winner: point.winner || null,
       best, confidence, proofType: point.proofType || null, distance: point.distance ?? null, pv,
-      searchScore: review.searchScore(point, analysis), ...trace(analysis, search) };
+      searchScore: review.searchScore(point, analysis), ...trace(analysis, search), conflict: !!point.conflict };
   }
 
   // analyses[k] describes the position BEFORE moves[k]. Passing it inside
@@ -215,13 +239,16 @@
       const proofType = source === 'tactical' ? 'tactic' : source === 'exact' ? 'exact' :
         source !== 'proof' ? null : reason === 'proven' && move !== before.best ? 'continuation' :
         before.proofType || after.proofType || null;
-      const playedPv = after.winner && Number.isInteger(move)
+      const conflict = !!(before.conflict || after.conflict);
+      const playedPv = conflict ? [] : after.winner && Number.isInteger(move)
         ? [move, ...(after.pv || [])] : search?.actual?.proofType === 'exact' ? [] : search?.actual?.pv?.slice() || [];
       const row = { step: k + 1, color, side: before.side, move, phase, ms: times[k] || 0,
         ...rating, source, confidence, before: before.score, after: after.score, pv: pv.slice(),
-        flag: reason === 'exchange' ? null : after.flag,
-        missedWin: !!after.missedWin, missedBlock: !!after.missedBlock,
-        lostWin: !!after.lostWin || reason === 'lostWin', ...details,
+        flag: reason === 'exchange' || conflict ? null : after.flag,
+        missedWin: !conflict && !!after.missedWin, missedBlock: !conflict && !!after.missedBlock,
+        lostWin: !conflict && (!!after.lostWin || reason === 'lostWin'), ...details, conflict,
+        beforeWinner: before.winner || null, afterWinner: after.winner || null,
+        beforeProofType: before.proofType || null, afterProofType: after.proofType || null,
         proofType, beforeDistance, afterDistance, lossOfTempo,
         playedPv,
         bestScore: source === 'deep' ? search.best.score : null,
@@ -236,10 +263,13 @@
       if (k === moves.length) return false;
       prefix.push(moves[k]);
       points = timeline(size, prefix, k + 1, analyses[k + 1], null, analyses[k]);
-      // The next position can supply a winning continuation for its parent.
-      // Wait one ply before freezing a row and counting its grade.
-      if (k > 0) append(k - 1);
-      if (k + 1 === moves.length) append(k);
+      // Allow one ply to inherit a continuation and another to catch a
+      // conflicting claim about it before freezing the affected rows.
+      if (k >= 2) append(k - 2);
+      if (k + 1 === moves.length) {
+        if (k > 0) append(k - 1);
+        append(k);
+      }
       return true;
     }
     function result() {

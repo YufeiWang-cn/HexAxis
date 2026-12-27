@@ -195,44 +195,61 @@ console.log(coverage);
 
 // Both winning and losing roots at the expanded frontier. Check every
 // published child against the reference set, not just the first move.
-const expanded = { roots: 0, losingRoots: 0, proofs: 0, maxVisits: 0, budget: 120000 };
-for (const { size, empty, cells, side, played, wins } of boundary) {
-  const seen = new Set(), before = cells.slice();
-  const result = proveFrontier(cells, side, played, visits => {
-    expanded.maxVisits = Math.max(expanded.maxVisits, visits);
-    return visits <= expanded.budget;
-  }, proof => {
-    assert.equal(cells[proof.index], 0);
-    assert.ok(!seen.has(proof.index));
-    seen.add(proof.index);
-    assert.equal(proof.proven, wins.includes(proof.index) ? side : 3 - side);
-    assert.equal(proof.pv[0], proof.index);
-    const copy = cells.slice();
-    let player = side;
-    for (const [k, move] of proof.pv.entries()) {
-      assert.equal(copy[move], 0);
-      copy[move] = player;
-      assert.equal(!!rules.winningPath(copy, size, player).length, k + 1 === proof.pv.length);
-      player = 3 - player;
+function checkFrontier(group) {
+  const expanded = { roots: 0, losingRoots: 0, proofs: 0, maxVisits: 0, budget: 120000 };
+  for (const { size, empty, cells, side, played, wins } of group) {
+    const seen = new Set(), before = cells.slice();
+    const result = proveFrontier(cells, side, played, visits => {
+      expanded.maxVisits = Math.max(expanded.maxVisits, visits);
+      return visits <= expanded.budget;
+    }, proof => {
+      assert.equal(cells[proof.index], 0);
+      assert.ok(!seen.has(proof.index));
+      seen.add(proof.index);
+      assert.equal(proof.proven, wins.includes(proof.index) ? side : 3 - side);
+      assert.equal(proof.pv[0], proof.index);
+      const copy = cells.slice();
+      let player = side;
+      for (const [k, move] of proof.pv.entries()) {
+        assert.equal(copy[move], 0);
+        copy[move] = player;
+        assert.equal(!!rules.winningPath(copy, size, player).length, k + 1 === proof.pv.length);
+        player = 3 - player;
+      }
+      assert.equal(3 - player, proof.proven);
+    });
+    assert.deepEqual(cells, before);
+    assert.equal(result?.winner, wins.length ? side : 3 - side);
+    assert.ok(seen.has(result.move));
+    assert.equal(result.played?.index, played);
+    assert.equal(result.played.proven, 3 - side);
+    if (wins.length) assert.ok(wins.includes(result.move));
+    else {
+      assert.equal(seen.size, empty);
+      expanded.losingRoots++;
     }
-    assert.equal(3 - player, proof.proven);
-  });
-  assert.deepEqual(cells, before);
-  assert.equal(result?.winner, wins.length ? side : 3 - side);
-  assert.ok(seen.has(result.move));
-  assert.equal(result.played?.index, played);
-  assert.equal(result.played.proven, 3 - side);
-  if (wins.length) assert.ok(wins.includes(result.move));
-  else {
-    assert.equal(seen.size, empty);
-    expanded.losingRoots++;
+    expanded.roots++;
+    expanded.proofs += seen.size;
   }
-  expanded.roots++;
-  expanded.proofs += seen.size;
+  return expanded;
 }
+const expanded = checkFrontier(boundary);
 assert.equal(expanded.roots, 8);
 assert.equal(expanded.losingRoots, 2);
 console.log(expanded);
+
+// Each 7x7 position has independently verified labels for every legal move.
+// This counts actual child proofs separately from the 1,225 reference labels.
+const { frontierPositions } = require('./corpus.cjs');
+const puzzles = [...frontierPositions()];
+const frontier = checkFrontier(puzzles);
+assert.equal(new Set(puzzles.map(p => p.cells.join(''))).size, 50);
+assert.equal(frontier.roots, 50);
+assert.equal(frontier.losingRoots, 16);
+assert.equal(puzzles.filter(p => p.wins.length === 1).length, 15);
+const labels = puzzles.reduce((sum, p) => sum + p.empty, 0);
+assert.equal(labels, 1225);
+console.log({ size: 7, labels, ...frontier });
 
 // Timed runs report actual proof coverage separately. Wall-clock pressure
 // may leave a result unproved, but a claimed win must always be correct.

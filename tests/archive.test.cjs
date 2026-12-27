@@ -140,7 +140,7 @@ function snapshot(budgetMs, status = 'complete') {
     const { cells, side } = replay.at(step);
     return { ...ai.chooseMove(cells, data.size, side, { timeMs: 0, analysis: true }), ms: 1 };
   });
-  return { budgetMs, status, auto: false, results, checks: [], checked: [] };
+  return { budgetMs, status, auto: false, results, checks: [], checkPlan: [], checked: [] };
 }
 
 test('stale tabs cannot replace, cancel or clear a newer completed report', async () => {

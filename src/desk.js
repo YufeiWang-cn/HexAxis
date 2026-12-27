@@ -50,35 +50,16 @@
     const archive = HexArchive.create();
     let complete = null, available = true, saved = false, conflict = false, revision = 0;
     const identity = match => JSON.stringify([match.options.size, match.options.pieRule, match.moves, match.times]);
-    // Keep verified outcomes separate from heuristic scores. A fast report
-    // must not contradict a proof the player has already seen on the board.
-    const proofs = new Map(), positions = new Map();
-    const positionKey = (match, step) => [match.options.size, +match.options.pieRule,
-      ...match.moves.slice(0, step)].join('.');
+    const book = HexEngine.createEvidence(HexReview.witness);
+    const { known } = book;
     function observe(match, points) {
-      for (const [step, point] of points.entries()) {
-        if (!point.winner || point.best === undefined || match.options.pieRule && step < 2) continue;
-        const key = positionKey(match, step), prior = positions.get(key);
-        if (prior && (prior.solved || !point.solved)) continue;
-        const proof = HexReview.witness(point);
-        if (!proof) continue;
-        positions.set(key, proof);
-        if (positions.size > 340) positions.delete(positions.keys().next().value);
-        if (cached && progress?.status !== 'running' && cachedKey === identity(match)) cached = null;
-      }
+      if (book.observe(match, points) && cached && progress?.status !== 'running' &&
+          cachedKey === identity(match)) cached = null;
     }
-    // A result can contain two proofs: the position and the actual move.
-    // A sibling branch (or a tail with no next move) needs its own copy.
-    const proofKey = (match, step) => positionKey(match, step) + '.@' + (match.moves[step] ?? '-');
     function remember(result) {
-      if (!result?.proven && !result?.solved && !result?.played?.proven) return;
       const { match } = session;
-      if (result.played && result.played.index !== match.moves[match.cursor]) return;
-      const key = proofKey(match, match.cursor), previous = proofs.get(key);
-      const best = HexEngine.prefer(result, previous);
-      if (best === previous) return;
-      proofs.set(key, best);
-      if (proofs.size > 170) proofs.delete(proofs.keys().next().value);
+      if (!book.remember(match, result)) return;
+      const best = known(match, match.cursor);
       if (cachedKey !== identity(match)) return;
       const reviewed = complete?.results[match.cursor];
       if (reviewed && HexEngine.prefer(best, reviewed) === reviewed) return;
@@ -92,14 +73,11 @@
       }
     }
 
-    function known(match, step) {
-      return HexEngine.prefer(positions.get(positionKey(match, step)), proofs.get(proofKey(match, step)));
-    }
     function evidence(match) {
       const batch = complete && identity(match) === cachedKey ? complete.results : null;
-      if (!proofs.size && !positions.size) return batch;
+      if (book.empty()) return batch;
       return Array.from({ length: match.moves.length + 1 }, (_, step) =>
-        HexEngine.prefer(known(match, step), batch?.[step]));
+        book.resolve(match, step, HexEngine.prefer(known(match, step), batch?.[step])));
     }
 
     // Archive exactly the results used to build the report. Never replace
@@ -107,7 +85,7 @@
     function mergeProofs(batch) {
       const match = session.match;
       if (identity(match) !== cachedKey) return batch;
-      const results = batch.results.map((r, k) => r && HexEngine.promote(r, known(match, k)));
+      const results = batch.results.map((r, k) => r && book.resolve(match, k, HexEngine.promote(r, known(match, k))));
       return results.some((r, k) => r !== batch.results[k]) ? { ...batch, results } : batch;
     }
     function manualChange() {
@@ -115,7 +93,8 @@
       const { cursor, moves } = session.match, current = complete.results[cursor], next = insight();
       if (!current || !next?.deep || next.played && next.played.index !== moves[cursor]) return;
       const result = HexEngine.promote(current, next, true);
-      if (result !== current && result.candidates !== current.candidates) return result;
+      if (result !== current && (result.candidates !== current.candidates ||
+          result.raw?.candidates !== current.raw?.candidates)) return result;
     }
 
     function stop() {
@@ -136,7 +115,7 @@
 
     function lookup(match) {
       const batch = complete && identity(match) === cachedKey ? complete.results[match.cursor] : null;
-      return HexEngine.prefer(proofs.get(proofKey(match, match.cursor)), batch);
+      return book.resolve(match, match.cursor, HexEngine.prefer(known(match, match.cursor), batch));
     }
 
     function storageInfo() {
@@ -148,7 +127,7 @@
       if (change) {
         const { moves, cursor } = session.match;
         const label = cursor === moves.length ? t('finalBoard') : '#' + (cursor + 1);
-        apply.textContent = t('applyReview') + ' · ' + label + ' · ' + change.budgetMs + ' ms';
+        apply.textContent = t('applyReview') + ' · ' + label + ' · ' + (change.raw || change).budgetMs + ' ms';
       }
       id('forgetScan').hidden = active || partial || !complete;
       const info = [conflict ? 'archiveConflict' : !available ? 'memoryOnly' : status === 'idle' ? 'archiveHint' :
@@ -458,10 +437,13 @@
       if (dialog.open && page === 'compare' && (comparing !== insight() || searchFailed)) compare();
       id('compareTab').disabled = id('compareOpen').disabled = !!session.match.state.winner;
       id('reportTab').disabled = id('reportOpen').disabled = !session.match.moves.length;
-      id('recheck').disabled = !!(pending || playback || session.match.state.winner || insight()?.deep || insight()?.solved);
-      id('recheck').textContent = t(pending && deepScan ? 'scanning' : insight()?.deep ? 'scanned' : 'deeper');
+      const done = insight()?.deep && insight().attemptBudget >= Number(id('manualBudget').value);
+      id('manualBudget').disabled = !!(pending || playback || session.match.state.winner || insight()?.solved);
+      id('recheck').disabled = id('manualBudget').disabled || !!done;
+      id('recheck').textContent = t(pending && deepScan ? 'scanning' : done ? 'scanned' : 'deeper');
     }
-    return { update, dismiss, lookup, evidence, observe };
+    return { update, dismiss, lookup, evidence, observe, resolve: book.resolve,
+      move: (match, proposed) => book.move(match, proposed, lookup(match)) };
   }
 
   globalThis.HexDesk = { create };

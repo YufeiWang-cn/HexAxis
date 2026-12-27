@@ -75,6 +75,31 @@
     root.onclick = e => { if (e.target.dataset.curve) show(e.target.dataset.curve); };
   }
 
+  function ledger(row, name) {
+    if (row.conflict) return '<p class="proof-alert">' + t('proofConflict') + '</p>';
+    const lines = [];
+    const result = (winner, type) => winner ? t('proven' + winner) + (type ? ' · ' + t('proof_' + type) : '') : t('unverified');
+    const entry = (key, value) => lines.push('<div><dt>' + t(key) + '</dt><dd>' + value + '</dd></div>');
+    if (Number.isInteger(row.rawBest)) {
+      entry('rawDecision', name(row.rawBest) + ' · ' + t('depth') + ' ' + row.depth +
+        ' · ' + (row.nodes ?? '–').toLocaleString() + ' ' + t('nodes') + ' · ' + (row.searchMs ?? '–') + ' ms');
+    }
+    if (row.beforeWinner) entry('beforeProof', result(row.beforeWinner, row.beforeProofType));
+    if (row.afterWinner) entry('afterProof', result(row.afterWinner, row.afterProofType));
+    if (Number.isInteger(row.best) && (row.shared || row.rawBest !== row.best && Number.isInteger(row.rawBest))) {
+      entry('finalDecision', name(row.best) + (row.shared ? ' · ' + t('sharedProof') : ''));
+    }
+    const proofs = row.proofs || [];
+    if (proofs.length) {
+      for (const winner of [1, 2]) {
+        const choices = proofs.filter(p => p.proven === winner);
+        if (choices.length) entry('proven' + winner, choices.map(p => '<b>' + name(p.index) +
+          '</b> ' + t('proof_' + p.proofType)).join('　'));
+      }
+    }
+    return lines.length ? '<dl class="proof-ledger">' + lines.join('') + '</dl>' : '';
+  }
+
   function changes(row, name) {
     const check = row.recheck;
     const time = ms => ms ? ms + ' ms' : t('sharedProof');
@@ -83,10 +108,11 @@
       ') → ' + name(h.next) + ' (' + time(h.nextBudgetMs) + ')</p>').join('');
     return (check ? '<p class="check-note">' + t('verifiedExtra') + ' · ' + t('extra_' + check.reason) +
       ' · ' + check.budgetMs + ' ms · ' + name(check.initialBest) + ' → ' + name(check.finalBest) +
+      (Number.isInteger(check.initialDepth) ? ' · ' + t('depth') + ' ' + check.initialDepth + ' → ' + check.finalDepth : '') +
       (check.kept ? ' · ' + t('retained') : '') + '</p>' : '') + revisions;
   }
   function research(row, name) {
-    if (!row.depth && row.budgetMs == null) return '';
+    if (!row.depth && row.budgetMs == null) return ledger(row, name);
     if (!row.depth && row.budgetMs === 0) return '<p>' + t('sharedProof') + '</p>';
     const leaders = row.iterations.map(it => '<span title="' + t('depth') + ' ' + it.depth + '">' +
       '<small>' + it.depth + '</small> ' + name(it.index) + '</span>').join('');
@@ -101,7 +127,7 @@
     if (row.proofType && ['proof', 'exact'].includes(row.confidence)) tags.push(t('proof_' + row.proofType));
     if (row.budgetMs != null) tags.push(t('budget') + ' ' + row.budgetMs + ' ms');
     if (row.limited) tags.push(t('limited'));
-    return '<p class="rank-meta">' + tags.join(' · ') + '</p>' +
+    return ledger(row, name) + '<p class="rank-meta">' + tags.join(' · ') + '</p>' +
       (row.iterations.length > 1 ? '<div class="leaders">' + t('pickHistory') + leaders + '</div>' : '') +
       (row.candidates.length > 1 ? '<div class="rank-lines"><small>' + t('rankedPV') + '</small>' + list + '</div>' : '') +
       (row.mustPlay.length ? '<p>' + t('mustDefend') + '　' + row.mustPlay.map(name).join(' ') + '</p>' : '') +

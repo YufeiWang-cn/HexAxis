@@ -105,6 +105,11 @@ test('a winning continuation follows its prefix, without borrowing the sibling p
   assert.equal(data[14].index, 13);
   assert.equal(data[14].depth, 0);
   assert.equal(data[14].played, undefined);
+  match.cursor = 14;
+  assert.equal(desk.lookup(match).index, 13);
+  match.state = require('../src/rules.js').replay(5, prefix, false);
+  assert.equal(desk.move(match, 3), 13);
+  match.cursor = 15;
   assert.ok(!data[15]);
   data[15] = { index: 4, pv: [4], proven: 2 };
   const job = report.build({ size: 5, moves: match.moves }, data);
