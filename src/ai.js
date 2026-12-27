@@ -7,7 +7,7 @@
 })(globalThis, function (rules, searchTools, resistance, virtual) {
   'use strict';
 
-  const { WIN, Table, keyOf, MAX_EXACT, solve, prove, proveFrontier } = searchTools;
+  const { WIN, Table, keyOf, MAX_EXACT, cachedChildren, solve, prove, proveFrontier } = searchTools;
   // An outcome certificate is not a distance-to-win score.
   const PROVEN = 750000;
   const FAR = 255;
@@ -479,7 +479,7 @@
     const iterations = [];
     const proofs = new Map();
     let carrier = [], pairs = [], mustPlay = [], counter, immediate;
-    const diagnostics = { scouts: 0, researches: 0, retries: 0, network: false, virtual: false,
+    const diagnostics = { scouts: 0, researches: 0, retries: 0, shortlistChecks: 0, network: false, virtual: false,
       mustPlay: null, dfpnNodes: 0, bitNodes: 0, deadCells: 0, verifiedGap: null, widenedBy: 0,
       provedMoves: 0, recovered: false, switches: 0, pairChecks: 0, virtualProbes: 0, replyMasks: 0 };
     // A completed child proves the outcome of that move even when the
@@ -526,16 +526,21 @@
         answer.pairs = pairs;
         answer.mustPlay = mustPlay;
         answer.iterations = iterations;
-        if (played >= 0 && answer.proven && answer.index === played) {
+        const recorded = proofs.get(played);
+        // A move's distance can be known even when the best possible
+        // distance from the parent is not. Keep that distinction on replay.
+        if (recorded?.proofType === 'exact') {
+          answer.played = { ...recorded, pv: recorded.pv.slice() };
+        } else if (played >= 0 && answer.proven && answer.index === played) {
           answer.played = { index: played, score: answer.score, pv: answer.pv.slice(),
             proven: answer.proven, proofType: answer.proofType, carrier, pairs };
         } else if (played >= 0 && !answer.played?.proven) {
-          const known = proofs.get(played);
-          if (known) answer.played = { ...known, pv: known.pv.slice() };
+          if (recorded) answer.played = { ...recorded, pv: recorded.pv.slice() };
         }
         // The extra proof pass may refute a highly ranked static move.
         // Don't show two different evaluations of that move in one review.
-        if (answer.played?.proven && played !== answer.index && !answer.solved) {
+        if (answer.played?.proven && played !== answer.index && !answer.solved &&
+            answer.played.score <= answer.score) {
           answer.candidates = answer.candidates.map(c => c.index === played ? answer.played : c)
             .sort((a, b) => b.score - a.score);
         }
@@ -601,6 +606,9 @@
       }
     }
     const enhanced = config !== settings.easy;
+    const shortlist = analysis && config === settings.hard && size >= 9 && remaining > 26 &&
+      !options.fullWindow;
+    cachedChildren(cells, side, table, remaining, retain);
     if (remaining <= MAX_EXACT) {
       // A solved root is available even when no new nodes can be searched.
       // Above eight empties reserve time for a proof-only attempt and a
@@ -690,7 +698,10 @@
       // the completed siblings in that ranking instead of their static score.
       const rest = answer.candidates.filter(c => c.index !== index)
         .map(c => c.proven ? c : proofs.get(c.index) || c)
-        .map(c => c.score > score ? { ...c, score } : c)
+        // A capped score cannot carry an exact distance. The original
+        // uncapped entry stays available in proofs and for the played move.
+        .map(c => c.score > score ? { ...c, score,
+          ...(c.proofType === 'exact' ? { proofType: 'search' } : {}) } : c)
         .sort((a, b) => b.score - a.score);
       if (answer.played?.index === index) answer.played = best;
       else if (answer.played && answer.played.score > score) answer.played = { ...answer.played, score };
@@ -806,7 +817,7 @@
         ? Math.min(6, Math.max(0, depth - 2) * 2) : 0;
       // When the proof pass has refuted several moves, keep all still
       // eligible root defenses in reach, even on a large, crowded board.
-      const full = left <= 10 || !ply && enhanced && left <= 26 && proofs.size > 0;
+      const full = left <= 10 || !ply && left <= (enhanced ? 26 : MAX_EXACT + 1) && proofs.size > 0;
       const limit = full ? left : Math.ceil(width * (0.65 + 0.35 * left / board.n)) + extra;
       if (extra) diagnostics.widenedBy = extra;
       if (!ply && !strategy) strategy = plan(them);
@@ -894,16 +905,11 @@
         // We cannot win now and every other move loses on their next turn.
         // Only this immediate block can inherit the exact child result.
         // Probe before descending: depth one and zero time skip child keys.
-        if (!ply && left <= MAX_EXACT + 1) {
-          cells[first] = player;
-          const reply = table.get(keyOf(cells, opponent));
-          cells[first] = 0;
-          if (reply?.solved && reply.bound === 0 && reply.depth === left - 1 &&
-              reply.pv.length === WIN - Math.abs(reply.score)) {
-            solvedBlock = true;
-            line.push(first, ...reply.pv);
-            return -reply.score + Math.sign(reply.score);
-          }
+        if (!ply && proofs.get(first)?.proofType === 'exact') {
+          const block = proofs.get(first);
+          solvedBlock = true;
+          line.push(...block.pv);
+          return block.score;
         }
         list[0] = first;
         count = 1;
@@ -975,10 +981,14 @@
           const share = remaining <= 20 ? .65 : remaining === 21 ? .45 :
             remaining <= 23 ? .3 : remaining === 24 ? .22 : .16;
           const begin = now(), until = begin + (budget.deadline - begin) * share;
-          if (until > begin) certificate = proveFrontier(cells, side, played, visits => {
+          // An optional work ceiling makes fixed-node comparisons possible.
+          // Round down to the frontier's clock interval and keep its deadline.
+          const cap = Number.isFinite(options.frontierNodeLimit)
+            ? Math.floor(options.frontierNodeLimit / 128) * 128 : Infinity;
+          if (until > begin && cap > 0) certificate = proveFrontier(cells, side, played, visits => {
             nodes += visits - diagnostics.bitNodes;
             diagnostics.bitNodes = visits;
-            return now() < until;
+            return now() < until && visits < cap;
           }, register, remaining > 19 ? list.subarray(0, count) : null);
         } else if (!certificate && enhanced && remaining > 8 && remaining <= 16) {
           // With more empty cells the proof tree grows faster, so reserve
@@ -1047,13 +1057,22 @@
         if (!known) cells[i] = player;
         const checkpoint = !known && us.extend(i);
         const childDepth = Math.max(0, depth - 1);
-        let score;
+        let score, cutoff;
         if (known) {
           // A complete child remains valid even when another candidate
           // exhausted its slice and the proof pass returned no root verdict.
           score = known.score;
           winners[ply + 1] = known.proven;
           lines[ply + 1] = known.pv.slice(1);
+        } else if (compare && shortlist && childDepth && i !== played && candidates.length === maxChoices &&
+            Math.abs(candidates[maxChoices - 1].score) < WIN / 4) {
+          // Once five comparable scores exist, a single reply can rule out
+          // a challenger. Every improvement still needs a full value. Ties
+          // keep the earlier move and the recorded move always gets a full
+          // window even if it would not reach the shortlist.
+          cutoff = candidates[maxChoices - 1].score;
+          diagnostics.shortlistChecks++;
+          score = -search(childDepth, ply + 1, opponent, -Infinity, -cutoff, replies);
         } else if (pair) {
           // At depth two and on disputed hard roots, establish the best two scores.
           // Any move that can beat the current runner-up gets a full value.
@@ -1080,7 +1099,7 @@
         if (noisy && Math.abs(score) < WIN / 2) {
           score += Math.floor(Math.random() * 121) - 60;
         }
-        if (compare) {
+        if (compare && (cutoff === undefined || score > cutoff)) {
           const option = { index: i, score, pv: [i, ...lines[ply + 1]] };
           const winner = winners[ply + 1];
           if (winner) {
@@ -1088,7 +1107,14 @@
             option.proofType = known?.proofType || 'search';
           }
           if (k === count) option.score = Math.min(score, -PROVEN);
-          else candidates.push(option);
+          else if (shortlist) {
+            let pos = candidates.length;
+            while (pos && candidates[pos - 1].score < score) pos--;
+            if (pos < maxChoices) {
+              candidates.splice(pos, 0, option);
+              if (candidates.length > maxChoices) candidates.pop();
+            }
+          } else candidates.push(option);
           if (i === played) actual = option;
         }
         if (k === count) continue;
@@ -1107,6 +1133,9 @@
         alpha = Math.max(alpha, best);
         if (alpha >= beta) {
           if (k + 1 < count) allLost = false;
+          // A cutoff against the fifth choice is local to this root. It
+          // should not bias the reply ordering of the next alternative.
+          if (shortlist && ply === 1) break;
           killers[ply] = i;
           const row = history[player];
           row[i] = Math.min(1024, row[i] + depth * depth);

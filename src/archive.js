@@ -6,7 +6,7 @@
 })(globalThis, (rules, engine) => {
   'use strict';
   const limit = 8;
-  const version = '2.0.0';
+  const version = '2.1.0';
   const keyOf = data => [version, data.size, +data.pieRule, ...data.moves].join('.');
   function validate(data, snapshot) {
     if (!snapshot) return null;
@@ -51,7 +51,7 @@
             depth(h.depth) && (h.nextDepth === undefined || depth(h.nextDepth) &&
             Number.isFinite(h.score) && Number.isFinite(h.nextScore) && winner(h.winner) && winner(h.nextWinner))))) return null;
       if (r?.shared && (!r.proven || r.budgetMs !== 0 || r.depth !== 0 ||
-          !['exact', 'continuation'].includes(r.proofType))) return null;
+          !['exact', 'continuation', 'search', 'dfpn', 'tactic', 'virtual'].includes(r.proofType))) return null;
       if (r?.recheck != null) {
         const { budgetMs, initialBest, finalBest, kept, reason } = r.recheck;
         if (!(Number.isFinite(budgetMs) && budgetMs > 0 && budgetMs <= 2000) ||
@@ -63,6 +63,9 @@
         if (!item || !depth(item.depth) || !Number.isSafeInteger(item.nodes) || item.nodes < 0 ||
             !Number.isFinite(item.ms) || item.ms < 0 || !budget(item.budgetMs) || !Number.isFinite(item.score) ||
             !points(item.carrier) || !points(item.mustPlay) || !engine.validAnalysis(item, cells, side, moves[k])) return false;
+        if (item.inferredFrom != null && (!item.shared || !Number.isInteger(item.inferredFrom) ||
+            Math.abs(k - item.inferredFrom) !== 1 || item.inferredFrom < 0 ||
+            item.inferredFrom > moves.length)) return false;
         if (item.iterations && (!Array.isArray(item.iterations) || item.iterations.length > cells.length ||
             !item.iterations.every(v => depth(v?.depth) && empty(v.index) && Number.isFinite(v.score)))) return false;
         for (const line of [item, item.played, ...item.candidates, ...(item.proofs || [])]) {
@@ -73,7 +76,8 @@
         }
         return !item.stats || ['scouts', 'hits'].every(name => Number.isInteger(item.stats[name]));
       }
-      if (!valid(r) || r.raw && (!r.shared && !r.adjusted || r.raw.raw || r.raw.shared || !valid(r.raw) ||
+      if (!valid(r) || r.raw && (!r.shared && !r.adjusted || r.raw.raw || r.raw.shared || r.raw.adjusted ||
+          r.raw.conflict || !valid(r.raw) ||
           r.raw.proven && r.raw.proven !== r.proven)) return null;
     }
     // A restored report may be promoted by a late proof before the queue

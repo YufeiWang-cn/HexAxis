@@ -137,6 +137,11 @@ test('promoted searches retain automatic checks and isolated, bounded revision h
   const proof = { ...base, proven: 1 };
   assert.equal(promote(proof, update, true), proof);
   let latest = result;
-  for (let depth = 5; depth < 16; depth++) latest = promote(latest, { ...update, depth, candidates: [...update.candidates] });
+  for (let depth = 5; depth < 16; depth++) {
+    const candidate = { ...update, depth, candidates: [...update.candidates] };
+    assert.equal(promote(latest, candidate), latest);
+    latest = promote(latest, candidate, true);
+  }
+  assert.ok(latest.history.every(h => h.manual));
   assert.equal(latest.history.length, 8);
 });

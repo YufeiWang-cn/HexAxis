@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const ai = require('../src/ai.js');
 const { validAnalysis } = require('../src/engine.js');
-const { counterexample, frontierPositions, largePositions, timeoutPositions } = require('./corpus.cjs');
+const { counterexample, frontierPositions, extendedPositions, largePositions, timeoutPositions } = require('./corpus.cjs');
 
 // Simulate the deadline checks, not processor speed. In particular these
 // results say nothing about real-time throughput on a different device.
@@ -62,11 +62,30 @@ test('7x7 frontier analysis selects winning moves and refutes C6 with C4', t => 
   assert.ok(refutations >= 30);
 });
 
-test('250 distinct 9/11/13 middlegames separate attacks, defenses and quiet positions', t => {
+test('500 additional labeled 7x7 middlegames check all returned decisions against independent minimax', t => {
+  clock(t, .1);
+  let positions = 0, winningPicks = 0, proved = 0, refutations = 0, children = 0;
+  for (const p of extendedPositions()) {
+    const a = analyze(p);
+    positions++;
+    if (p.wins.includes(a.index)) winningPicks++;
+    if (a.proven) proved++;
+    if (a.played?.proven) refutations++;
+    children += a.proofs.length;
+  }
+  t.diagnostic(JSON.stringify({ positions, winningPicks, proved, refutations, children }));
+  assert.equal(positions, 500);
+  assert.equal(winningPicks, 198);
+  assert.equal(proved, 500);
+  assert.ok(refutations >= 350, 'Lost independently labeled refutations');
+  assert.ok(children >= 1100, 'Lost completed child proofs');
+});
+
+test('520 distinct 9/11/13 middlegames separate attacks, defenses and quiet positions', t => {
   clock(t, 4);
   const boards = new Set(), sizes = { 9: 0, 11: 0, 13: 0 };
   let attacks = 0, defenses = 0, quiet = 0, refutedMoves = 0;
-  for (const p of largePositions()) {
+  for (const p of [...largePositions(), ...largePositions(true)]) {
     const a = analyze(p);
     boards.add(p.cells.join(''));
     sizes[p.size]++;
@@ -83,19 +102,24 @@ test('250 distinct 9/11/13 middlegames separate attacks, defenses and quiet posi
       // proof consistency are checked above without assigning a win rate.
       quiet++;
     }
+    if (boards.size === 250) {
+      assert.deepEqual(sizes, { 9: 100, 11: 100, 13: 50 });
+      assert.deepEqual([attacks, defenses, quiet], [62, 63, 125]);
+      assert.equal(refutedMoves, 3058);
+    }
   }
   t.diagnostic(JSON.stringify({ sizes, attacks, defenses, quiet, refutedMoves }));
-  assert.equal(boards.size, 250);
-  assert.deepEqual(sizes, { 9: 100, 11: 100, 13: 50 });
-  assert.deepEqual([attacks, defenses, quiet], [62, 63, 125]);
-  assert.equal(refutedMoves, 3058);
+  assert.equal(boards.size, 520);
+  assert.deepEqual(sizes, { 9: 200, 11: 200, 13: 120 });
+  assert.deepEqual([attacks, defenses, quiet], [129, 131, 260]);
+  assert.equal(refutedMoves, 6475);
 });
 
-test('500 short-clock and cache combinations preserve the meaning of completed proofs', t => {
+function checkTimeouts(t, extra, cases) {
   const step = clock(t, .05);
   const deadlines = [2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 24, 28, 32, 40, 48, 64, 80, 96, 128, 160, 224, 320, 512];
   let attempts = 0, reused = 0, incomplete = 0, children = 0, partial = 0;
-  for (const p of timeoutPositions()) {
+  for (const p of timeoutPositions(extra)) {
     const warm = ai.createSearch();
     step(.05);
     analyze(p, warm);
@@ -115,8 +139,13 @@ test('500 short-clock and cache combinations preserve the meaning of completed p
     }
   }
   t.diagnostic(JSON.stringify({ attempts, reused, incomplete, children, partial }));
-  assert.equal(attempts, 500);
+  assert.equal(attempts, cases);
   assert.ok(reused >= 100, 'Missing cross-search table reuse');
   assert.ok(incomplete > 0 && partial > 0, 'No interrupted roots retained child proofs');
   assert.ok(children >= 1000, 'Completed children disappeared from the evidence');
-});
+}
+
+test('500 short-clock and cache combinations preserve the meaning of completed proofs',
+  t => checkTimeouts(t, false, 500));
+test('600 additional cold and warm runs preserve proofs at interrupted deadlines',
+  t => checkTimeouts(t, true, 600));

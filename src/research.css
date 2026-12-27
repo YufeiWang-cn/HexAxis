@@ -3,11 +3,20 @@
 .manual-scan { display: flex; align-items: stretch; background: var(--soft); border-radius: 8px }
 #manualBudget { color: var(--ink); background: transparent; padding: 0 1px; border: 0; font-size: 11px; width: 48px; height: auto }
 #manualBudget option { background: var(--card) }
-.proof-ledger { margin: 9px 0; padding: 4px 10px; background: var(--card); border-radius: 8px; font-size: 12px }
-.proof-ledger div { display: flex; align-items: baseline; gap: 12px; padding: 4px 0 }
-.proof-ledger dt { flex: 0 0 24%; color: var(--sub) }
-.proof-ledger dd { margin: 0; line-height: 1.55; color: var(--ink); font-variant-numeric: tabular-nums }
-.proof-ledger b { color: var(--blue) }
+.proof-ledger { margin: 9px 0; padding: 5px 11px; background: var(--card); border-radius: 9px; font-size: 12px }
+.proof-ledger dl { margin: 0 }
+.proof-ledger dl div { display: grid; grid-template-columns: minmax(70px,24%) 1fr; align-items: baseline; gap: 9px; padding: 4px 0 }
+.proof-ledger dt { color: var(--sub) }
+.proof-ledger dd { min-width: 0; margin: 0; line-height: 1.55; color: var(--ink); font-variant-numeric: tabular-nums }
+#deskDialog .proof-choice { height: 26px; min-width: 32px; border-radius: 6px; margin: 1px 3px 2px 0;
+  padding: 2px 6px; font-size: 12px; font-weight: 600; background: var(--soft); color: var(--proof-color) }
+.proof-choice.s1 { --proof-color: var(--red) }
+.proof-choice.s2 { --proof-color: var(--blue) }
+#deskDialog .proof-choice:hover { box-shadow: inset 0 0 0 1px currentColor }
+#deskDialog .proof-choice[aria-pressed=true] { color: var(--card); background: var(--proof-color) }
+.proof-inspector { padding: 8px 0 5px; border-top: 1px solid var(--stroke); line-height: 1.65; color: var(--sub) }
+.proof-inspector strong, .proof-inspector span { color: var(--ink) }
+.proof-inspector span { display: block; overflow-wrap: anywhere }
 #deskDialog .proof-alert { color: var(--red) }
 @media (max-width: 430px) {
   .study-tools { flex-wrap: wrap }

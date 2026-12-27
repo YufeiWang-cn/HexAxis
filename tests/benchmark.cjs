@@ -240,7 +240,7 @@ console.log(expanded);
 
 // Each 7x7 position has independently verified labels for every legal move.
 // This counts actual child proofs separately from the 1,225 reference labels.
-const { frontierPositions } = require('./corpus.cjs');
+const { frontierPositions, extendedPositions, holdoutPositions } = require('./corpus.cjs');
 const puzzles = [...frontierPositions()];
 const frontier = checkFrontier(puzzles);
 assert.equal(new Set(puzzles.map(p => p.cells.join(''))).size, 50);
@@ -250,6 +250,34 @@ assert.equal(puzzles.filter(p => p.wins.length === 1).length, 15);
 const labels = puzzles.reduce((sum, p) => sum + p.empty, 0);
 assert.equal(labels, 1225);
 console.log({ size: 7, labels, ...frontier });
+
+// Keep the original 50 and their checks intact. Every new label is also
+// recomputed by the independent BigInt minimax, including on lost roots.
+const additional = [...extendedPositions()];
+const extra = checkFrontier(additional);
+const all = puzzles.concat(additional);
+assert.equal(new Set(all.map(p => p.cells.join(''))).size, 550);
+for (const empty of [23, 24, 25, 26]) assert.equal(additional.filter(p => p.empty === empty).length, 125);
+const extraLabels = additional.reduce((sum, p) => sum + p.empty, 0);
+const extraUnique = additional.filter(p => p.wins.length === 1).length;
+assert.equal(extraLabels, 12250);
+assert.equal(extraUnique, 85);
+assert.equal(extra.losingRoots, 302);
+console.log({ size: 7, labels: extraLabels, uniqueWins: extraUnique, ...extra });
+
+// Keep the cost-filtered and unfiltered groups disjoint. Both play and
+// analysis get the same wall-clock simulation and frontier ceiling.
+const heldOut = [...holdoutPositions()];
+assert.equal(new Set(all.concat(heldOut).map(p => p.cells.join(''))).size, 646);
+const { measure } = require('./strength21.cjs');
+const [play, analysis] = measure();
+console.log({ size: 7, empty: 26, labels: 2496, play, analysis });
+for (const mode of [play, analysis]) {
+  assert.equal(mode.winnable, 60);
+  assert.equal(mode.winningPicks, 60);
+  assert.ok(mode.rootProofs >= 95, 'Missing holdout root proofs');
+}
+assert.ok(analysis.playedProofs >= 64, 'Missing holdout analysis proofs');
 
 // Timed runs report actual proof coverage separately. Wall-clock pressure
 // may leave a result unproved, but a claimed win must always be correct.

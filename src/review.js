@@ -62,8 +62,10 @@
   function searchScore(point, analysis) {
     if (point.conflict || analysis?.conflict) return null;
     analysis = evidence.measurement(analysis);
+    if ((analysis?.solved || analysis?.proofType === 'exact') &&
+        (!point.cells || !evidence.validExact(analysis, point.cells, point.side))) return null;
     if (analysis?.proven || analysis?.solved) {
-      return point.winner && (!analysis.proven || analysis.proven === point.winner) ? point.score : null;
+      return point.winner && analysis.proven === point.winner ? point.score : null;
     }
     if (!Number.isInteger(analysis?.depth) || analysis.depth < 1 ||
         !Number.isFinite(analysis.score) || Math.abs(analysis.score) >= 250000) return null;
@@ -71,146 +73,193 @@
     return Math.sign(red) * Math.round(95 * Math.tanh(Math.abs(red) / 440)) || 0;
   }
 
-  // Cache only the common prefix. Seeking does no analysis, and a branch
-  // invalidates everything after its first changed move.
+  // Whether the decision is consistent with the outcomes on its two sides.
+  // A root loss covers every move. A win only binds the certified choice.
+  // Among moves preserving the winner, the mover minimizes a win's length
+  // and maximizes a loss's length. The selected optimum must tie exactly.
+  function edgeConflict(before, after, move) {
+    if (!Number.isInteger(move) || !before?.winner || !after?.winner) return null;
+    const wins = before.winner === before.side;
+    if (before.winner !== after.winner) return !wins || before.best === move ? 'winner' : null;
+    if (!Number.isInteger(before.distance) || !Number.isInteger(after.distance)) return null;
+    const delta = 1 + after.distance - before.distance;
+    if (before.best === move ? delta !== 0 : wins ? delta < 0 : delta > 0) return 'distance';
+    return null;
+  }
+
+  function disagreement(a, b) {
+    if (!a?.winner || !b?.winner) return null;
+    if (a.winner !== b.winner) return 'winner';
+    return a.solved && b.solved && a.distance !== b.distance ? 'distance' : null;
+  }
+
+  function claim(line, offset = 0) {
+    const pv = Array.isArray(line.pv) ? line.pv.slice(offset) : [];
+    const solved = offset ? line.proofType === 'exact' : line.solved === true;
+    const fact = { winner: line.proven, best: offset ? pv[0] : line.index, pv, solved,
+      proofType: solved ? 'exact' : line.proofType || 'search' };
+    if (solved) fact.distance = pv.length;
+    if (Number.isInteger(line.inferredFrom)) fact.inferredFrom = line.inferredFrom;
+    return fact;
+  }
+
+  // Keep the root and the played continuation distinct. A solved alternative
+  // gives a distance only for its child, never for the whole position.
+  function facts(point, result, move) {
+    if (!result) return {};
+    if (result.conflict) return { conflict: result.conflictReason === 'distance' ? 'distance' : 'winner' };
+    const valid = p => (p?.proven === 1 || p?.proven === 2) &&
+      (!(p.solved || p.proofType === 'exact') || evidence.validExact(p, point.cells, point.side));
+    let root = valid(result) && (result.proofType !== 'exact' || result.solved) ? claim(result) : null;
+    let played;
+    for (const p of [result.played, ...(result.proofs || []), ...(result.candidates || [])]) {
+      if (p?.index !== move && (root || p?.proven !== point.side)) continue;
+      if (!Number.isInteger(p?.index) || point.cells[p.index] !== 0 ||
+          p.pv != null && p.pv[0] !== p.index || !valid(p)) continue;
+      if (!root && p.proven === point.side && p.pv?.length && result.proofs?.includes(p)) {
+        root = claim({ ...p, solved: false, proofType: p.proofType === 'exact' ? 'continuation' : p.proofType });
+      }
+      if (p.index !== move) continue;
+      const child = claim(p, 1);
+      if (p.index === result.index && p.proofType === result.proofType && Number.isInteger(result.inferredFrom)) {
+        child.inferredFrom = result.inferredFrom;
+      }
+      const conflict = disagreement(played, child);
+      if (conflict) return { conflict };
+      if (!played || child.solved && !played.solved) played = child;
+    }
+    return { root, played };
+  }
+
+  function conflictOnMove(side, root, played, after, move) {
+    const before = root && { ...root, side };
+    return { local: edgeConflict(before, played, move),
+      adjacent: disagreement(played, after) || edgeConflict(before, after, move) };
+  }
+
+  // The deep queue must also consider a proved root. A different winning
+  // move by itself is fully compatible with the played move losing.
+  function analysisConflict(point, result, move, next, child) {
+    const { root, played, conflict } = facts(point, result, move);
+    if (conflict) return { local: conflict };
+    return conflictOnMove(point.side, root, played, facts(next, child).root, move);
+  }
+
+  // Cache board geometry, static scores and independent evidence only.
+  // Rebuild implications after a fork or a new proof so an invalidated
+  // source cannot survive as a descendant two or more steps away.
   function timeline(evaluate = ai.evaluate, solveMs = 40) {
-    let n, sequence = [], points = [];
+    let n, sequence = [], points = [], sources = [];
     const solve = ai.createSearch(4096);
-    // Only the distance solver encodes the exact number of plies in the
-    // score. Replay its line, including the last stone, before inheriting it.
-    function exactLine(point, result, winner) {
-      const { index, score, pv } = result;
-      if (!Array.isArray(pv) || !pv.length || pv[0] !== index || pv.length > point.empty ||
-          score !== (point.side === winner ? 1 : -1) * (WIN - pv.length)) return false;
-      const cells = point.cells.slice();
-      let side = point.side;
-      for (const [k, move] of pv.entries()) {
-        if (!Number.isInteger(move) || cells[move] !== 0) return false;
-        cells[move] = side;
-        if (rules.winningPath(cells, n, side).length) return k === pv.length - 1 && side === winner;
-        side = rules.other(side);
-      }
-      return false;
-    }
-    function recordProof(i, result) {
-      const point = points[i];
-      if (!point || !result || point.solved || point.conflict || result.conflict) return;
-      const winner = result.proven ?? (result.solved && result.score
-        ? result.score > 0 ? point.side : rules.other(point.side) : null);
-      if (winner !== 1 && winner !== 2) return;
-      const exact = result.solved === true;
-      if (exact && !exactLine(point, result, winner)) return;
-      if (point.proofType === 'tactic' && !exact) return;
-      if (point.winner && point.winner !== winner) {
-        quarantine(i, { conflict: true });
-        return;
-      }
-      point.winner = winner;
-      // Reserve the endpoints for physical connections, and keep solved
-      // positions outside the static evaluation range of -95 to +95.
-      point.score = point.winner === 1 ? 98 : -98;
-      point.pv = result.pv?.slice() || [];
-      point.solved = exact;
-      point.proofType = point.solved ? 'exact' : result.proofType || 'search';
-      if (Number.isInteger(result.inferredFrom)) point.inferredFrom = result.inferredFrom;
-      else delete point.inferredFrom;
-      if (point.solved) point.distance = point.pv.length;
-      point.best = result.index;
-      for (const k of [i, i + 1]) {
-        const before = points[k - 1], after = points[k];
-        if (!before || !after) continue;
-        if (before.winner === before.side && after.winner === rules.other(before.side)) {
-          after.lostWin = true;
-          // Keep the concrete tactical explanation on the chart.
-          if (!after.missedWin && !after.missedBlock) after.flag = 'lostWin';
-        } else if (after.flag === 'swing') after.flag = null;
+
+    function collect(i, result, move) {
+      if (!points[i] || !result) return;
+      const source = sources[i], incoming = facts(points[i], result, move);
+      const conflict = incoming.conflict || disagreement(source.root, incoming.root) ||
+        disagreement(source.played, incoming.played);
+      if (conflict) source.conflict = conflict;
+      for (const key of ['root', 'played']) {
+        const old = source[key], next = incoming[key];
+        if (next && (!old || next.solved && !old.solved ||
+            next.solved === old.solved && (old.inferredFrom != null || next.inferredFrom == null))) source[key] = next;
       }
     }
-    // A verified winning alternative suffices even when the displayed
-    // leader is still heuristic. The distance of that one alternative
-    // does not establish the optimal distance at the root.
-    function recordRoot(i, result) {
-      if (!points[i] || !result || result.conflict) return;
-      if (result.solved || result.proven) return recordProof(i, result);
-      const point = points[i];
-      const win = result.proofs?.find(p => p.proven === point.side && Number.isInteger(p.index) &&
-        point.cells[p.index] === 0 && p.pv?.[0] === p.index &&
-        (p.proofType !== 'exact' || exactLine(point, p, p.proven)));
-      if (win) recordProof(i, { index: win.index, pv: win.pv, proven: win.proven,
-        proofType: win.proofType === 'exact' ? 'continuation' : win.proofType });
-    }
-    // A verified played continuation belongs to the child, never to a
-    // sibling variation. A proof of its winner alone gives no mate distance.
-    function recordPlayed(i, result, moves) {
-      if (result?.conflict || points[i]?.conflict || !Number.isInteger(moves[i]) ||
-          !points[i + 1] || points[i + 1].solved) return;
-      const matches = c => c.index === moves[i] && c.proven;
-      const played = result?.played && matches(result.played) ? result.played : null;
-      const actual = played?.proofType === 'exact' ? played :
-        result?.proofs?.find(matches) || played || result?.candidates?.find(matches);
-      if (!actual) return;
-      const pv = actual.pv?.[0] === actual.index ? actual.pv.slice(1) : [];
-      const solved = actual.proofType === 'exact';
-      if (solved && !exactLine(points[i], actual, actual.proven)) return;
-      const score = solved ? -actual.score - Math.sign(actual.score) : undefined;
-      recordProof(i + 1, { proven: actual.proven, proofType: actual.proofType || 'search',
-        index: pv[0], pv, score, solved, inferredFrom: i });
-    }
-    // A proved loss covers every legal reply. Unlike a winning continuation
-    // it supplies neither a move nor a line at the child. Never copy a
-    // distance or a sibling's variation across either implication.
-    function inherit(i, move) {
-      const before = points[i], after = points[i + 1];
-      if (!Number.isInteger(move) || before.cells[move] !== 0 || before.conflict || after.conflict) return;
-      // An actual reversal is possible only when the mover chose a
-      // different move from the winning one. A loss covers every move.
-      if (before.winner && after.winner && before.winner !== after.winner &&
-          (before.winner !== before.side || before.best === move)) {
-        const independent = p => p.solved || p.proofType === 'tactic';
-        if (!independent(before)) quarantine(i, { conflict: true });
-        if (!independent(after)) quarantine(i + 1, { conflict: true });
-        return;
+
+    function resolve(moves) {
+      const conflicts = sources.map(s => s.conflict);
+      const independent = sources.map((s, i) => {
+        if (s.local?.proofType === 'terminal') {
+          conflicts[i] = null;
+          return s.local;
+        }
+        const conflict = disagreement(s.local, s.root);
+        if (conflict) conflicts[i] = conflict;
+        return s.root?.solved ? s.root : s.local || s.root;
+      });
+
+      // Public witnesses may already carry dependencies from a previous
+      // review. Follow the entire chain, rejecting circular support.
+      function supported(root) {
+        let from = root?.inferredFrom, remaining = sources.length;
+        while (Number.isInteger(from)) {
+          if (conflicts[from] || remaining-- <= 0) return false;
+          from = independent[from]?.inferredFrom;
+        }
+        return true;
       }
-      if (!after.winner && before.winner === rules.other(before.side)) {
-        recordProof(i + 1, { proven: before.winner, proofType: 'forcedLoss', inferredFrom: i });
-      } else if (!before.winner && after.winner === before.side) {
-        recordProof(i, { proven: before.side, proofType: 'continuation', index: move, inferredFrom: i + 1,
-          pv: [move, ...(after.pv || [])] });
-      }
-    }
-    // A late contradiction invalidates conclusions already cached for this
-    // prefix, including the two possible one-ply inferences at its edges.
-    function quarantine(i, result) {
-      const point = points[i];
-      if (!point || !result?.conflict || point.conflict) return;
-      point.conflict = true;
-      for (const k of [i - 1, i, i + 1]) {
-        const p = points[k];
-        if (!p || p.proofType === 'terminal' || p.proofType === 'tactic' ||
-            k !== i && p.inferredFrom !== i) continue;
-        p.score = p.staticScore;
-        for (const key of ['winner', 'solved', 'distance', 'proofType', 'best', 'pv', 'inferredFrom']) delete p[key];
-        for (const edge of [p, points[k + 1]]) {
-          if (!edge) continue;
-          delete edge.lostWin;
-          if (edge.flag === 'lostWin') edge.flag = null;
+      // Resolve all direct claims before propagating anything. A played
+      // proof certifies the child even if it is absent from the top five.
+      // Keep an independent child as the source on equal evidence.
+      let proofs, changed;
+      do {
+        changed = false;
+        proofs = independent.map((root, i) => conflicts[i] ? null : supported(root) ? root : sources[i].local);
+        for (let i = 0; i < moves.length; i++) {
+          const move = moves[i];
+          if (!Number.isInteger(move) || conflicts[i] || conflicts[i + 1]) continue;
+          const after = proofs[i + 1], played = supported(sources[i].played) ? sources[i].played : null;
+          const { local, adjacent } = conflictOnMove(points[i].side, proofs[i], played, after, move);
+          if (local || adjacent) {
+            conflicts[i] = adjacent || local;
+            if (adjacent && after?.proofType !== 'terminal') conflicts[i + 1] = adjacent;
+            changed = true;
+          } else if (played && (!after || played.solved && !after.solved)) {
+            proofs[i + 1] = { ...played, inferredFrom: i };
+          }
+        }
+      } while (changed);
+
+      for (let i = 0; i < moves.length; i++) {
+        const move = moves[i];
+        if (!Number.isInteger(move) || conflicts[i] || conflicts[i + 1]) continue;
+        const before = proofs[i], after = proofs[i + 1], side = points[i].side;
+        if (!after && before?.winner === rules.other(side)) {
+          proofs[i + 1] = { winner: before.winner, proofType: 'forcedLoss', pv: [], solved: false, inferredFrom: i };
+        } else if (!before && after?.winner === side) {
+          proofs[i] = { winner: side, proofType: 'continuation', best: move,
+            pv: [move, ...(after.pv || [])], solved: false, inferredFrom: i + 1 };
         }
       }
+      for (const [i, point] of points.entries()) {
+        for (const key of ['winner', 'solved', 'distance', 'proofType', 'best', 'pv', 'inferredFrom',
+          'conflict', 'conflictReason', 'lostWin']) delete point[key];
+        point.score = point.staticScore;
+        point.flag = sources[i].flag;
+        if (conflicts[i]) {
+          point.conflict = true;
+          point.conflictReason = conflicts[i];
+        } else if (proofs[i]) {
+          Object.assign(point, proofs[i]);
+          // Reserve the endpoints for physical connections.
+          if (point.proofType !== 'terminal') point.score = point.winner === 1 ? 98 : -98;
+        }
+        const before = points[i - 1];
+        if (!before) continue;
+        if (point.conflict || before.conflict) point.flag = null;
+        else if (before.winner === before.side && point.winner === point.side && moves[i - 1] !== 'swap') {
+          point.lostWin = true;
+          if (!point.missedWin && !point.missedBlock) point.flag = 'lostWin';
+        } else if ((point.winner || before.winner) && point.flag === 'swing') point.flag = null;
+      }
     }
-    return function update(size, moves, cursor, analysis, evidence, previous) {
+
+    return function update(size, moves, cursor, analysis, records, previous) {
       if (size !== n) {
         n = size;
         sequence = [];
         points = [{ score: 0, staticScore: 0, side: 1, cells: new Uint8Array(n * n), flag: null,
           empty: n * n, wins: [], blocks: [] }];
+        sources = [{ flag: null }];
       }
       let start = 0;
       while (start < moves.length && moves[start] === sequence[start]) start++;
-      points.length = start + 1;
+      points.length = sources.length = start + 1;
+      if (moves[start] !== sequence[start]) delete sources[start].played;
       for (let k = start; k < moves.length; k++) {
         const prev = points[k], side = prev.side, move = moves[k];
         if (move === 'swap') {
           points.push({ ...prev, flag: null, missedWin: false, missedBlock: false });
+          sources.push({ flag: null });
           continue;
         }
         let flag = null;
@@ -219,15 +268,15 @@
         const cells = prev.cells.slice();
         cells[move] = side;
         const score = evaluate(cells, n);
-        // A healthy opening often alternates between an advantage and zero.
-        // Mark only substantial changes of leader, never the final win itself.
-        if (!flag && !prev.winner && score * prev.score < 0 && Math.abs(score - prev.score) >= 30 &&
+        if (!flag && score * prev.staticScore < 0 && Math.abs(score - prev.staticScore) >= 30 &&
             Math.abs(score) !== 100) flag = 'swing';
         const next = { cells, score, staticScore: score, flag, side: rules.other(side), empty: prev.empty - 1, wins: [], blocks: [],
           missedWin: flag === 'missedWin', missedBlock: flag === 'missedBlock' };
+        const source = { flag };
+        sources.push(source);
         points.push(next);
         if (Math.abs(score) === 100) {
-          Object.assign(next, { winner: side, distance: 0, solved: true, proofType: 'terminal' });
+          source.local = { winner: side, distance: 0, solved: true, proofType: 'terminal' };
           continue;
         }
         // An immediate connection takes precedence over any opposing threats.
@@ -237,32 +286,31 @@
           next.blocks = route(cells, n, side).wins;
           if (next.wins.length) {
             const index = next.wins[0];
-            recordProof(k + 1, { proven: next.side, proofType: 'tactic', index, pv: [index] });
+            source.local = { winner: next.side, proofType: 'tactic', best: index, pv: [index], solved: false };
           } else if (next.blocks.length >= 2) {
-            recordProof(k + 1, { proven: side, proofType: 'tactic' });
+            source.local = { winner: side, proofType: 'tactic', pv: [], solved: false };
           }
         }
-        // Share the engine's exact solver and its cache. Never rerun it
-        // for positions that already have a completed exact analysis.
-        const known = (cursor === k + 1 ? analysis : null) || evidence?.[k + 1];
-        if (known?.solved) recordProof(k + 1, known);
-        const parent = (cursor === k + 1 ? previous : cursor === k ? analysis : null) || evidence?.[k];
-        if (parent?.played?.proofType === 'exact') recordPlayed(k, parent, moves);
-        if (next.empty <= 9 && !next.solved) {
-          recordProof(k + 1, solve(cells, n, next.side, { level: 'hard', timeMs: solveMs }));
+        if (next.empty <= 9) {
+          const known = (cursor === k + 1 ? analysis : null) || records?.[k + 1];
+          const parent = (cursor === k + 1 ? previous : cursor === k ? analysis : null) || records?.[k];
+          if (!facts(next, known, moves[k + 1]).root?.solved && !facts(prev, parent, move).played?.solved) {
+            const local = facts(next, solve(cells, n, next.side, { level: 'hard', timeMs: solveMs })).root;
+            if (local?.solved || local && !source.local) source.local = local;
+          }
         }
       }
-      evidence?.forEach((proof, i) => quarantine(i, proof));
-      quarantine(cursor - 1, previous);
-      quarantine(cursor, analysis);
-      evidence?.forEach((proof, i) => {
-        recordPlayed(i, proof, moves);
-        recordRoot(i, proof);
-      });
-      if (previous) recordPlayed(cursor - 1, previous, moves);
-      if (analysis) recordPlayed(cursor, analysis, moves);
-      recordRoot(cursor, analysis);
-      for (let k = 0; k < moves.length; k++) inherit(k, moves[k]);
+      // A supplied ledger is an authoritative snapshot, including gaps
+      // left by revoked facts. Incremental callers supply only new results.
+      if (records) {
+        for (const [i, source] of sources.entries()) {
+          sources[i] = { local: source.local, flag: source.flag };
+          collect(i, records[i], moves[i]);
+        }
+      }
+      if (previous) collect(cursor - 1, previous, moves[cursor - 1]);
+      if (analysis) collect(cursor, analysis, moves[cursor]);
+      resolve(moves);
       sequence = moves.slice();
       return points;
     };
@@ -283,5 +331,5 @@
     return { ...rules.decodeRecord(JSON.stringify(record)), mode: 'local' };
   }
 
-  return { route, timeline, searchScore, share, parse, witness };
+  return { route, timeline, searchScore, share, parse, witness, edgeConflict, analysisConflict };
 });

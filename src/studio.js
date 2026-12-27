@@ -109,9 +109,7 @@
         t('played') + ' ' + name(played) + (event ? ' · ' + t(event) : '');
       const candidates = result?.candidates?.slice(0, 5) || [];
       const picked = candidates[selected];
-      const verified = result?.proofs?.find(p => p.index === picked?.index);
-      const choice = verified || (result?.played?.proven && picked?.index === result.played.index &&
-        !result.solved && picked.index !== result.index ? result.played : picked);
+      const choice = HexEvidence.certified(result, picked?.index) || picked;
       // Older workers supply a continuation only for their first choice.
       const pv = choice ? choice.pv ?? (selected === 0 ? result.pv : [choice.index]) : [];
       const rank = candidates.map(({ index }, i) => {
@@ -142,14 +140,14 @@
           speed: raw.ms ? Math.round(1000 * raw.nodes / raw.ms) : '–', ms: raw.ms + ' ms'};
         stats.innerHTML = Object.entries(values).map(([key, n]) =>
           '<div><small>' + t(key) + '</small><b>' + n.toLocaleString() + '</b></div>').join('');
-        if (result.solved) {
-          const winner = choice.score > 0 ? state.side : 3 - state.side;
-          detail.textContent = t('exact') + ' · ' + name(choice.index) + ' · ' + t('win' + winner);
+        if (result.conflict) {
+          detail.textContent = t(result.conflictReason === 'distance' ? 'distanceConflict' : 'proofConflict');
+        } else if (choice.proofType === 'exact' && choice.proven) {
+          detail.textContent = t('exact') + ' · ' + name(choice.index) + ' · ' + t('win' + choice.proven);
         } else if (result.proven || choice.proven) {
-          const known = choice.proven || (choice.index === result.index || result.proven !== state.side ? result.proven : 0);
-          detail.textContent = known ?
-            name(choice.index) + ' · ' + t('proven' + known) + ' · ' + t('proof_' + (choice.proofType || result.proofType)) :
-            name(choice.index) + ' · ' + t('unverified');
+          const info = HexCompare.assessment(result, state.side, choice.index);
+          detail.textContent = name(choice.index) + ' · ' + (info?.winner ?
+            t('proven' + info.winner) + ' · ' + t('proof_' + info.type) : t('unverified'));
         } else if (result.depth === 0) {
           detail.textContent = t(cursor ? 'staticOrder' : 'opening');
         } else if (result.stats?.scouts || result.stats?.hits) {
@@ -159,12 +157,11 @@
           detail.textContent = t('tactical');
         }
         const infoParts = [detail.textContent];
-        if (result.conflict) infoParts.push(t('proofConflict'));
         if (result.shared) infoParts.push(t('sharedProof'));
         if (result.raw) infoParts.push(t('rawDecision') + ' ' + name(raw.index) + ' → ' + t('finalDecision') + ' ' + name(result.index));
         if (raw.budgetMs) infoParts.push(t('budget') + ' ' + raw.budgetMs + ' ms');
         if (result.attemptLimited || result.limited) infoParts.push(t('limited') + ' ' + (result.attemptBudget ?? result.budgetMs) + ' ms');
-        if (!result.proven && result.depth > 0) infoParts.push(t(HexReport.stable(result) ? 'confidence_stable' : 'confidence_uncertain'));
+        if (!result.conflict && !result.proven && result.depth > 0) infoParts.push(t(HexReport.stable(result) ? 'confidence_stable' : 'confidence_uncertain'));
         if (result.retained) infoParts.push(t('retained'));
         detail.textContent = infoParts.filter(Boolean).join(' · ');
       }

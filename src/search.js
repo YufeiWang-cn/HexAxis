@@ -88,6 +88,23 @@
     return fallback;
   }
 
+  // A parent just beyond the solver's range can still have solved children.
+  // Probe each legal move before a clock or width cutoff. Use the same
+  // full keys, side/rotation mapping and exact-entry checks as solve().
+  function cachedChildren(cells, side, table, remaining, onChild) {
+    if (remaining < 2 || remaining > MAX_EXACT + 1 || !table.entries.size) return;
+    const after = cells.slice(), next = 3 - side;
+    for (let i = 0; i < cells.length; i++) {
+      if (cells[i]) continue;
+      after[i] = side;
+      const child = exactRoot(after, next, table, remaining - 1, false, keyOf(after, next));
+      after[i] = 0;
+      if (!child) continue;
+      const score = -child.score + Math.sign(child.score);
+      onChild(i, score > 0 ? side : next, child.pv, score);
+    }
+  }
+
   // Solve to physical connection, with no width
   // cutoffs or static scores. Distances are relative to each cached position.
   // A move that leaves an immediate win loses in two plies at best.
@@ -343,7 +360,7 @@
     const bits = Math.min(18, order.length);
     const cache = new Int32Array(1 << bits), mask = cache.length - 1;
     const tags = order.length > bits ? new Uint8Array(cache.length) : null;
-    return stones => {
+    function wins(stones) {
       const slot = stones & mask, tag = stones >>> bits;
       const hit = cache[slot];
       if (hit && (!tags || tags[slot] === tag)) return hit - 1;
@@ -351,7 +368,24 @@
       if (tags) tags[slot] = tag;
       cache[slot] = 1 + result;
       return result;
-    };
+    }
+
+    // A vacant pivot borders both goals through free connectors, with
+    // at least two alternatives on one arm. The other arm can be cut.
+    // This is an ordering hint only, including when a link is overlooked
+    // because it runs through a newly placed stone.
+    function pivots(stones, free) {
+      const x = reach(a, stones) & free, y = reach(b, stones) & free;
+      if (!x || !y) return 0;
+      let found = 0;
+      for (let bits = free & ~(x | y); bits; bits &= bits - 1) {
+        const bit = bits & -bits, neighbors = links[31 - Math.clz32(bit)];
+        const p = neighbors & x, q = neighbors & y;
+        if (p && q && ((p & (p - 1)) || (q & (q - 1)))) found |= bit;
+      }
+      return found;
+    }
+    return { wins, pivots };
   }
 
   // Solve outcomes, not distances. Search root moves in independent slices
@@ -375,10 +409,12 @@
       }
     }
     order.sort((a, b) => center(a) - center(b) || direction * (transpose(a) - transpose(b)));
-    const wins = [null, frontier(cells, order, 1), frontier(cells, order, 2)];
+    const graph = [null, frontier(cells, order, 1), frontier(cells, order, 2)];
+    const wins = [null, graph[1].wins, graph[2].wins];
+    const wide = order.length >= 24;
     const base = 1 << order.length, full = base - 1;
     const memo = new Map(), evidence = new Map(), expired = {}, pause = {};
-    let visits = 1, limit;
+    let visits = 1, limit, defenses = full;
     // A positive move bit wins for the current player. A negative bit
     // records one continuation of a proven loss. A position's side to move
     // follows from the number of placements since this fixed root.
@@ -427,11 +463,13 @@
         }
         if (answers) forcing |= move;
       }
+      const active = wide ? graph[player].pivots(us, free) | graph[other].pivots(them, free) : 0;
       let choice = 0, reply = 0, union = 0;
       for (let pass = 0; pass <= 1; pass++) {
         let bits = pass ? defense & ~forcing : forcing;
         while (bits) {
-          const move = bits & reply || bits & -bits;
+          const pivots = bits & active;
+          const move = bits & reply || pivots & -pivots || bits & -bits;
           bits ^= move;
           if (!choice) choice = -move;
           reply = visit(them, us | move, other);
@@ -457,6 +495,7 @@
       if (!(wins[side](0) & bit)) {
         let us = 0, them = bit, player = 3 - side;
         proven = visit(us, them, player) > 0 ? player : side;
+        if (proven !== side) defenses &= carrier;
         // The outcome is final. Trace at most one move per remaining
         // cell without starting a new search or crossing a clock tick.
         // Only direct wins and double threats bypass the memo in visit().
@@ -493,9 +532,26 @@
       };
       queue.sort((a, b) => rank(a) - rank(b));
     }
+    function* stages() {
+      if (wide) {
+        const attack = graph[side].pivots(0, full), defend = graph[3 - side].pivots(0, full);
+        const priority = k => (attack & (1 << k) ? 2 : 0) + (defend & (1 << k) ? 1 : 0);
+        queue.sort((a, b) => priority(b) - priority(a));
+        const withPlayed = list => recorded >= 0 && !list.includes(recorded) ? [...list, recorded] : list;
+        // Share completed subtrees from short probes before committing to
+        // either leader. A refutation favors moves inside its carrier, but
+        // even moves outside it need their own proof before declaring loss.
+        yield [2048, withPlayed(queue.slice(0, 6))];
+        const relevant = k => defenses & (1 << k) ? 1 : 0;
+        queue.sort((a, b) => relevant(b) - relevant(a));
+        yield [24576, withPlayed(queue.filter(k => !evidence.has(order[k])).slice(0, 2))];
+        yield [8192, queue];
+      }
+      for (const slice of [order.length > 19 ? 32768 : 8192, 131072, 262144]) yield [slice, queue];
+    }
     try {
-      for (const slice of [order.length > 19 ? 32768 : 8192, 131072, 262144]) {
-        for (const k of queue) {
+      for (const [slice, list] of stages()) {
+        for (const k of list) {
           if (evidence.has(order[k]) || best?.proven === side && k !== recorded) continue;
           if (!tick(visits)) throw expired;
           if (memo.size >= 150000) memo.clear();
@@ -524,5 +580,5 @@
   // Retain the original direct proof entry point for callers on 5x5.
   const prove5 = proveFrontier;
 
-  return { Table, keyOf, WIN, MAX_EXACT, solve, prove, proveFrontier, prove5 };
+  return { Table, keyOf, WIN, MAX_EXACT, cachedChildren, solve, prove, proveFrontier, prove5 };
 });

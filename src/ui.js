@@ -47,6 +47,8 @@
     proof_forcedLoss: ['上一步已证必败', 'Forced loss before this move'],
     rawDecision: ['原始搜索', 'Original search'], finalDecision: ['最终推荐', 'Final choice'],
     beforeProof: ['落子前', 'Before'], afterProof: ['落子后', 'After'],
+    distanceConflict: ['精解手数冲突，暂停评级', 'Conflicting distances · grading withheld'],
+    fromPosition: ['依据局面', 'From position'], proofChoices: ['已证着法 · 选择落点查看变化', 'Proven moves · Select a move to inspect its line'],
     proofConflict: ['胜负证据冲突，暂停评级', 'Conflicting evidence · grading withheld'],
     proof_continuation: ['后续局面证明', 'Proven continuation'],
     coverage: ['证据分布', 'Evidence'], finalBoard: ['最终局面', 'Final position'],

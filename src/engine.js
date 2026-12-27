@@ -14,15 +14,16 @@
   }
 
   const proofs = new Set(['exact', 'tactic', 'search', 'virtual', 'dfpn', 'continuation']);
-  function validAnalysis({ index, score, candidates, pv, played, proven, proofType, solved, proofs: lines, conflict }, cells, side, requested) {
-    if (!Array.isArray(candidates) || candidates.length > 5 ||
+  function validAnalysis(result, cells, side, requested) {
+    const { index, score, candidates, pv, played, proven, proofType, solved, proofs: lines, conflict } = result;
+    if (!Array.isArray(candidates) || !candidates.length || candidates.length > 5 ||
         candidates[0]?.index !== index || candidates[0].score !== score ||
         !validLine(pv, index, cells)) return false;
     if (played !== undefined && (!played || !Number.isInteger(requested) || played.index !== requested ||
         !Number.isFinite(played.score) || !validLine(played.pv, requested, cells))) return false;
     if (proven !== undefined && (!proofs.has(proofType) || !score ||
         proven !== (score > 0 ? side : 3 - side))) return false;
-    if (solved && (proofType !== 'exact' || !proven)) return false;
+    if (!!solved !== (proofType === 'exact') || solved && !proven) return false;
     if (played?.proven && (!proofs.has(played.proofType) || !played.score ||
         played.proven !== (played.score > 0 ? side : 3 - side))) return false;
     if (proven && played?.proven && (score < 0 || played.index === index) && played.proven !== proven) return false;
@@ -50,6 +51,19 @@
       if (choice.pv !== undefined && !validLine(choice.pv, choice.index, cells)) return false;
       previous = choice.score;
       seen.add(choice.index);
+    }
+    const outcomes = new Map(), distances = new Map();
+    for (const line of [result, played, ...candidates, ...(lines || [])]) {
+      if (!line) continue;
+      if (line.proofType === 'exact') {
+        if (!evidence.validExact(line, cells, side) ||
+            distances.has(line.index) && distances.get(line.index) !== line.pv.length) return false;
+        distances.set(line.index, line.pv.length);
+      }
+      if (!line.proven) continue;
+      if (outcomes.has(line.index) && outcomes.get(line.index) !== line.proven ||
+          proven && score < 0 && line.proven !== proven) return false;
+      outcomes.set(line.index, line.proven);
     }
     return true;
   }
@@ -101,7 +115,9 @@
             reject(new Error('Invalid search result'));
           } else if (!Number.isInteger(result.index) || cells[result.index] !== 0) {
             reject(new Error('Illegal search move'));
-          } else if (options.analysis && !validAnalysis(result, cells, side, options.played)) {
+          } else if (options.analysis && (result.raw || result.shared ||
+              !validAnalysis(result, cells, side, options.played)) ||
+              !options.analysis && result.solved && !evidence.validExact(result, cells, side)) {
             reject(new Error('Invalid search analysis'));
           } else {
             resolve({ ...result, ms: Math.round(performance.now() - start) });

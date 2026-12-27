@@ -56,7 +56,12 @@ test('comparison distinguishes exact alternatives, witnessed wins and a forced l
     candidates: [{ index: 4, score: 750000 }, { index: 7, score: -888888 }] };
   assert.deepEqual(assessment(result, 1, 4), { winner: 1, type: 'virtual' });
   assert.deepEqual(assessment(result, 1, 7), {});
-  assert.deepEqual(assessment({ ...result, solved: true }, 1, 7), { winner: 2, type: 'exact' });
+  const solved = { ...result, solved: true, proofType: 'exact', candidates: [
+    { index: 4, score: 999997, proven: 1, proofType: 'exact' },
+    { index: 7, score: -999996, proven: 2, proofType: 'exact' }] };
+  assert.deepEqual(assessment(solved, 1, 7), { winner: 2, type: 'exact' });
+  assert.deepEqual(assessment({ ...result, solved: true }, 1, 7), {});
+  assert.deepEqual(assessment({ ...solved, played: { index: 10, score: 12 } }, 1, 10), {});
   assert.deepEqual(assessment({ ...result, proven: 2 }, 1, 3), { winner: 2, type: 'virtual' });
   assert.equal(assessment(result, 1, 'swap'), null);
   assert.equal(assessment(result, 1, undefined), null);

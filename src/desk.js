@@ -62,7 +62,7 @@
       const best = known(match, match.cursor);
       if (cachedKey !== identity(match)) return;
       const reviewed = complete?.results[match.cursor];
-      if (reviewed && HexEngine.prefer(best, reviewed) === reviewed) return;
+      if (reviewed && !book.conflictAt(match, match.cursor) && HexEngine.prefer(best, reviewed) === reviewed) return;
       // The board worker can finish after a quick report has been opened.
       // Refresh that snapshot, leaving an active batch to publish its own.
       if (progress?.status === 'running') return;
@@ -77,7 +77,7 @@
       const batch = complete && identity(match) === cachedKey ? complete.results : null;
       if (book.empty()) return batch;
       return Array.from({ length: match.moves.length + 1 }, (_, step) =>
-        book.resolve(match, step, HexEngine.prefer(known(match, step), batch?.[step])));
+        book.conflictAt(match, step) || book.resolve(match, step, HexEngine.prefer(known(match, step), batch?.[step])));
     }
 
     // Archive exactly the results used to build the report. Never replace
@@ -85,6 +85,7 @@
     function mergeProofs(batch) {
       const match = session.match;
       if (identity(match) !== cachedKey) return batch;
+      batch.results.forEach((r, k) => book.collect(match, k, r));
       const results = batch.results.map((r, k) => r && book.resolve(match, k, HexEngine.promote(r, known(match, k))));
       return results.some((r, k) => r !== batch.results[k]) ? { ...batch, results } : batch;
     }
@@ -127,7 +128,11 @@
       if (change) {
         const { moves, cursor } = session.match;
         const label = cursor === moves.length ? t('finalBoard') : '#' + (cursor + 1);
-        apply.textContent = t('applyReview') + ' · ' + label + ' · ' + (change.raw || change).budgetMs + ' ms';
+        const prior = complete.results[cursor];
+        const oldMs = HexEngine.measurement(prior)?.budgetMs;
+        apply.textContent = t('applyReview') + ' · ' + label + ' · ' + (change.raw || change).budgetMs + ' ms' +
+          ' · ' + name(prior.index) + ' → ' + name(change.index);
+        apply.title = t('budget') + ' ' + (oldMs || '–') + ' → ' + (change.raw || change).budgetMs + ' ms';
       }
       id('forgetScan').hidden = active || partial || !complete;
       const info = [conflict ? 'archiveConflict' : !available ? 'memoryOnly' : status === 'idle' ? 'archiveHint' :

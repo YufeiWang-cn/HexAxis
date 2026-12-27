@@ -1,9 +1,10 @@
 // Each queue operates on one immutable move prefix. Only completed results
 // survive cancellation. A nonterminal tail is evidence, not an extra move.
 ((root, factory) => {
-  if (typeof module === 'object') module.exports = factory(require('./rules.js'), require('./engine.js'), require('./report.js'));
-  else root.HexDeep = factory(root.HexRules, root.HexEngine, root.HexReport);
-})(globalThis, (rules, engine, report) => {
+  if (typeof module === 'object') module.exports = factory(require('./rules.js'), require('./engine.js'),
+    require('./report.js'), require('./review.js'));
+  else root.HexDeep = factory(root.HexRules, root.HexEngine, root.HexReport, root.HexReview);
+})(globalThis, (rules, engine, report, review) => {
   'use strict';
   function create(data, priorities, notify, {
     createEngine = engine.create, lanes = (globalThis.navigator?.hardwareConcurrency || 1) >= 4 ? 2 : 1,
@@ -50,10 +51,11 @@
 
     // A verified child can expose an incorrect preference in its parent.
     // Conversely, a winning root alone cannot grade a different played move.
-    function reason(k) {
+    function reason(k, conflicts) {
       const r = results[k], child = results[k + 1], prev = results[k - 1];
-      if (!k || !r || r.solved || r.limited) return null;
-      if (r.conflict) return 'conflict';
+      if (!k || !r) return null;
+      if (r.conflict || conflicts.has(k)) return 'conflict';
+      if (r.solved || r.limited) return null;
       const { side, cells } = cache.at(k);
       // A solved child establishes a winning continuation but does not
       // establish whether another first move would end the game sooner.
@@ -72,9 +74,9 @@
 
     // Freeze the entire shortlist before starting either lane. A completed
     // check can change a neighbour's outcome, even across a pause or reload.
-    function plan(k) {
+    function plan(k, conflicts) {
       const r = results[k];
-      return { reason: reason(k), initialBest: r.index, initialDepth: r.depth ?? 0,
+      return { reason: reason(k, conflicts), initialBest: r.index, initialDepth: r.depth ?? 0,
         initialBudgetMs: r.budgetMs ?? budgetMs, initialScore: r.score ?? null,
         initialWinner: r.proven || 0, childWinner: results[k + 1]?.proven || r.played?.proven || 0,
         previousWinner: results[k - 1]?.proven || 0 };
@@ -82,9 +84,19 @@
 
     function shortlist() {
       const urgency = { conflict: 6, missing: 5, distance: 4, critical: 3, unstable: 2, close: 1 };
-      const selected = !auto || budgetMs >= 2000 ? [] :
-        order.map(k => [k, plan(k)]).filter(([, p]) => p.reason)
-          .sort((a, b) => urgency[b[1].reason] - urgency[a[1].reason]).slice(0, 4);
+      const eligible = auto && budgetMs < 2000 ? order : [];
+      // Mark both ends of a contradiction before ranking the queue. An
+      // unsupported estimate challenged by a proof only rechecks the guess.
+      const conflicts = new Set();
+      for (const k of eligible) {
+        if (!k || k >= end) continue;
+        const { local, adjacent } = review.analysisConflict(cache.at(k), results[k], moves[k],
+          cache.at(k + 1), results[k + 1]);
+        if (local || adjacent) conflicts.add(k);
+        if (adjacent) conflicts.add(k + 1);
+      }
+      const selected = eligible.map(k => [k, plan(k, conflicts)]).filter(([, p]) => p.reason)
+        .sort((a, b) => urgency[b[1].reason] - urgency[a[1].reason]).slice(0, 4);
       checks = selected.map(([k]) => k);
       checkPlan = selected.map(([, p]) => p);
     }

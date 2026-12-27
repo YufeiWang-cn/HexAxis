@@ -214,7 +214,9 @@ footer{padding-top:15px}
     }
 
     function ledger(row) {
-      if (row.conflict) return '<small>' + t('胜负证据冲突，暂停评级', 'Conflicting evidence · grading withheld') + '</small>';
+      if (row.conflict) return '<small>' + (row.conflictReason === 'distance' ?
+        t('精解手数冲突，暂停评级', 'Conflicting distances · grading withheld') : t('胜负证据冲突，暂停评级', 'Conflicting evidence · grading withheld')) + '</small>';
+      const origin = from => Number.isInteger(from) ? ' · ' + t('依据局面', 'From position') + ' #' + from : '';
       const label = (winner, type) => player(winner) + t('必胜', ' wins with best play') +
         (Object.hasOwn(proofs, type) ? ' · ' + proofs[type] : '');
       const out = [];
@@ -222,14 +224,18 @@ footer{padding-top:15px}
         out.push(t('原始搜索', 'Original search') + ' ' + coord(row.rawBest) +
           ' · ' + number(row.nodes) + t(' 节点', ' nodes') + ' · ' + number(row.searchMs) + ' ms');
       }
-      if (row.beforeWinner) out.push(t('落子前', 'Before') + ' · ' + label(row.beforeWinner, row.beforeProofType));
-      if (row.afterWinner) out.push(t('落子后', 'After') + ' · ' + label(row.afterWinner, row.afterProofType));
+      if (row.beforeWinner) out.push(t('落子前', 'Before') + ' · ' + label(row.beforeWinner, row.beforeProofType) + origin(row.beforeFrom));
+      if (row.afterWinner) out.push(t('落子后', 'After') + ' · ' + label(row.afterWinner, row.afterProofType) + origin(row.afterFrom));
+      if (row.winner) out.push(label(row.winner, row.proofType) + origin(row.inferredFrom));
       if (row.shared && Number.isInteger(row.best)) out.push(t('沿用局面证明', 'Shared position proof') +
         ' · ' + t('最终推荐', 'Final choice') + ' ' + coord(row.best));
-      if (Array.isArray(row.proofs)) {
+      if (Array.isArray(row.proofs) && row.proofs.length) {
+        out.push(t('已证着法', 'Proven moves') + ' · ' + row.proofs.length);
         for (const p of row.proofs) {
           if (p?.proven && Object.hasOwn(proofs, p.proofType)) out.push(coord(p.index) + ' · ' +
-            label(p.proven, p.proofType) + (Array.isArray(p.pv) ? '　' + p.pv.map(coord).join(' → ') : ''));
+            label(p.proven, p.proofType) +
+            (p.proofType === 'exact' && Array.isArray(p.pv) ? ' · ' + p.pv.length + t(' 手', ' plies') : '') +
+            (Array.isArray(p.pv) ? '　' + p.pv.map(coord).join(' → ') : ''));
         }
       }
       return out.map(item => '<small>' + item + '</small>').join('');
@@ -237,17 +243,20 @@ footer{padding-top:15px}
 
     function changes(row) {
       const check = row.recheck;
+      const verdict = w => [1, 2].includes(w) ? player(w) + t('必胜', ' wins with best play') : t('待核实', 'Unverified');
       const extra = check && Object.hasOwn(reviewReasons, check.reason) ? '<small>' +
         t('追加复查', 'Recheck') + ' · ' + reviewReasons[check.reason] + ' · ' + number(check.budgetMs) + ' ms · ' +
         coord(check.initialBest) + ' → ' + coord(check.finalBest) +
         (Number.isInteger(check.initialDepth) ? ' · ' + t('深度 ', 'Depth ') + number(check.initialDepth) +
           ' → ' + number(check.finalDepth) : '') +
+        (check.initialWinner !== check.finalWinner ? ' · ' + verdict(check.initialWinner) + ' → ' + verdict(check.finalWinner) : '') +
         (check.kept ? t(' · 保留原结果', ' · Kept prior result') : '') + '</small>' : '';
       const time = ms => ms === 0 ? t('沿用局面证明', 'Shared position proof') : number(ms) + ' ms';
       return ledger(row) + extra + (Array.isArray(row.history) ? row.history.map(h =>
         '<small>' + (h?.manual ? t('手动深算', 'Manual review') : t('证明更新', 'Proof update')) +
         ' · ' + coord(h?.index) + ' (' + time(h?.budgetMs) + ') → ' +
-        coord(h?.next) + ' (' + time(h?.nextBudgetMs) + ')</small>').join('') : '');
+        coord(h?.next) + ' (' + time(h?.nextBudgetMs) + ')' +
+        (h?.winner !== h?.nextWinner ? ' · ' + verdict(h?.winner) + ' → ' + verdict(h?.nextWinner) : '') + '</small>').join('') : '');
     }
 
     function coverage(c) {
@@ -349,7 +358,7 @@ footer{padding-top:15px}
   <header>
     <div><b class="brand"><svg aria-hidden="true" width="31" height="22" viewBox="0 0 31 22">
       <path d="M5 0H14L19 8L14 16H5L0 8Z" fill="#cf432e"/>
-      <path d="M17 6H26L31 14L26 22H17L12 14Z" fill="#285ecc"/></svg>HexAxis v2.0.0</b>
+      <path d="M17 6H26L31 14L26 22H17L12 14Z" fill="#285ecc"/></svg>HexAxis v2.1.0</b>
       <h1>${title}</h1></div>
     <p>${size} × ${size}　·　${rows.length} ${t('手', 'moves')}　·　${rules}<br>
       ${deep ? t('深度复盘', 'Deep review') : t('快速复盘', 'Quick review')}</p>

@@ -493,6 +493,7 @@ async function main() {
     assert.match(await fact.textContent(), /原始搜索.*节点.*落子前红方必胜.*落子后蓝方必胜/);
     assert.match(await fact.textContent(), /C6/);
     await fact.evaluate(n => n.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await el('#deskDialog').evaluate(d => { d.scrollTop = 0; });
     await shot('ledger');
     const ledgerFile = page.waitForEvent('download');
     await click('#exportReport');
@@ -503,6 +504,83 @@ async function main() {
     await page.keyboard.press('Escape');
     console.log('PASS 23-cell fork, verified decision, 2/5/10 second budgets and evidence ledger export');
 
+    // The full solution at move 13 covers every reply. A branch may
+    // inherit those certificates, but never the first branch's played move.
+    const allChoices = base + '#pos=5.0.C2.B4.A5.D5.D4.C1.E2.A1.B1.D3.E3.C5.B3';
+    await page.goto(allChoices);
+    await stones(13);
+    await click('#study');
+    await el('#choices button').first().waitFor();
+    if (!await el('#searchInfo.solved').count()) {
+      // A loaded machine may only have time for a virtual proof at 800 ms.
+      await el('#manualBudget').selectOption('10000');
+      await click('#recheck');
+      await el('#searchInfo.solved').waitFor();
+    }
+    assert.match(await el('#searchInfo').textContent(), /残局已解.*A4/);
+    await page.goto(allChoices + '.B2');
+    await stones(14);
+    await click('#prev');
+    await click('#study');
+    await el('#choices button').first().waitFor();
+    await click('#compareOpen');
+    await el('#trialBoard1').waitFor();
+    assert.match(await el('.valuation').last().textContent(), /红方必胜/);
+    assert.match(await el('.trial-note span').last().textContent(), /精确求解/);
+    assert.match(await el('#compareView > .compare-head').textContent(), /800 ms/);
+    const chooser = el('.explorer select').first();
+    // Five ranked moves at most, plus every other certified line, actual and free play.
+    assert.equal(await chooser.locator('option').count(), 14);
+    await chooser.selectOption({ index: 10 });
+    assert.match(await el('.trial-note span').first().textContent(), /精确求解/);
+    await fit(1440, 1040);
+    await click('#reportTab');
+    await el('#runScan:enabled').waitFor();
+    assert.match(await el('.rating[data-before="14"]').textContent(), /B2.*A4.*败着/);
+    await click('[data-detail="14"]');
+    const proofPanel = '#evidence14 .proof-ledger';
+    assert.equal(await el(proofPanel + ' [data-proof]').count(), 12);
+    const explanation = el(proofPanel + ' .proof-inspector');
+    assert.match(await explanation.textContent(), /B2.*红方必胜.*精确求解.*8 手/);
+    await click(proofPanel + ' [data-proof="15"]');
+    assert.match(await explanation.textContent(), /A4.*蓝方必胜.*精确求解.*5 手/);
+    await click(proofPanel + ' [data-proof="6"]');
+    await el('.rating[data-before="14"]').evaluate(n => {
+      const list = n.closest('#ratedRows');
+      list.scrollTop += n.getBoundingClientRect().top - list.getBoundingClientRect().top;
+      n.closest('dialog').scrollTop = 0;
+    });
+    await shot('certificates');
+    const proofDownload = page.waitForEvent('download');
+    await click('#exportReport');
+    const exactHTML = await readFile(await (await proofDownload).path(), 'utf8');
+    assert.match(exactHTML, /B2 · 红方必胜 · 残局精解 · 8 手/);
+    assert.match(exactHTML, /A4 · 蓝方必胜 · 残局精解 · 5 手/);
+    await page.keyboard.press('Escape');
+    await click('#lang');
+    await click('#reportOpen');
+    await el('#runScan:enabled').waitFor();
+    await click('[data-detail="14"]');
+    await click(proofPanel + ' [data-proof="15"]');
+    assert.match(await explanation.textContent(), /A4.*Blue wins.*Exact solution.*5 plies/);
+    await el('.rating[data-before="14"]').evaluate(n => {
+      const list = n.closest('#ratedRows');
+      list.scrollTop += n.getBoundingClientRect().top - list.getBoundingClientRect().top;
+      n.closest('dialog').scrollTop = 0;
+    });
+    await shot('certificates-en');
+    const englishDownload = page.waitForEvent('download');
+    await click('#exportReport');
+    const englishHTML = await readFile(await (await englishDownload).path(), 'utf8');
+    assert.match(englishHTML, /B2 · Red wins with best play · Exact solution · 8 plies/);
+    assert.match(englishHTML, /A4 · Blue wins with best play · Exact solution · 5 plies/);
+    await fit(360, 788);
+    assert.ok(await deskFits(), 'all twelve proof choices fit a narrow English report');
+    await fit(1440, 900);
+    await page.keyboard.press('Escape');
+    await click('#lang');
+    console.log('PASS certified choices, fork isolation, interactive outcomes and bilingual export');
+
     // Compare the on-screen count with the full, script-free download,
     // including the separate nonterminal tail. Then promote a manual pass.
     await page.goto(base + '#pos=9.0.E5.D5.F5');
@@ -510,6 +588,7 @@ async function main() {
     await click('#prev');
     await click('#study');
     await el('#choices button').first().waitFor();
+    await el('#manualBudget').selectOption('2000');
     await click('#reportOpen');
     await el('#runScan:enabled').waitFor();
     await el('#scanLimit').selectOption('350');
@@ -641,7 +720,12 @@ async function main() {
     await page.waitForFunction(() => document.getElementById('searchInfo').textContent.includes('2000 ms'));
     await click('#reportOpen');
     await el('#runScan:enabled').waitFor();
-    assert.match(await el('#evidence15').textContent(), /2000 ms/);
+    // An identical virtual certificate does not auto-apply a manual budget.
+    await el('#applyReview').waitFor();
+    assert.doesNotMatch(await el('#evidence15').textContent(), /手动深算.*2000 ms/);
+    await click('#applyReview');
+    await page.waitForFunction(() => document.getElementById('evidence15')?.textContent.includes('手动深算'));
+    assert.match(await el('#evidence15').textContent(), /手动深算.*2000 ms/);
     await page.waitForFunction(() => document.getElementById('archiveInfo').textContent.includes('已保存'));
     // A stale tab cannot replace another tab's completed batch on cancel.
     await stale.bringToFront();

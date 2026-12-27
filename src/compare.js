@@ -1,9 +1,9 @@
 // Both sandboxes start from the same immutable prefix. Only an explicit
 // save copies the visible continuation into a new local variation.
 ((root, factory) => {
-  if (typeof module === 'object') module.exports = factory(require('./rules.js'), require('./review.js'));
-  else root.HexCompare = factory(root.HexRules, root.HexReview);
-})(globalThis, (rules, review) => {
+  if (typeof module === 'object') module.exports = factory(require('./rules.js'), require('./review.js'), require('./evidence.js'));
+  else root.HexCompare = factory(root.HexRules, root.HexReview, root.HexEvidence);
+})(globalThis, (rules, review, evidence) => {
   'use strict';
   function repaired(cells, size, side, index) {
     const adj = rules.neighbors(size);
@@ -45,18 +45,12 @@
   // for the mover covers every legal placement, but never a swap of seats.
   function assessment(result, side, first) {
     if (result.conflict || !Number.isInteger(first)) return null;
-    const known = result.proofs?.find(p => p.index === first);
-    if (known) return { winner: known.proven, type: known.proofType };
-    const recorded = result.played?.index === first ? result.played : null;
-    const choice = result.candidates.find(c => c.index === first) ?? recorded;
-    if (result.solved && Number.isFinite(choice?.score) && choice.score !== 0) {
-      return { winner: choice.score > 0 ? side : 3 - side, type: 'exact' };
-    }
-    // The recorded move can have a separate proof even outside the shortlist.
-    const proof = recorded?.proven ? recorded : choice;
-    if (proof?.proven) return { winner: proof.proven, type: proof.proofType };
+    const choice = result.candidates.find(c => c.index === first) ??
+      (result.played?.index === first ? result.played : null);
+    const proof = evidence.certified(result, first);
+    if (proof) return { winner: proof.proven, type: proof.proofType };
     if (result.proven && (first === result.index || result.proven !== side)) {
-      return { winner: result.proven, type: result.proofType };
+      return { winner: result.proven, type: first === result.index || !result.solved ? result.proofType : 'forcedLoss' };
     }
     const info = {};
     if (result.depth > 0 && !result.proven && Number.isFinite(choice?.score) &&
@@ -105,16 +99,23 @@
     const { size } = match.options, { side } = match.state;
     const actual = match.moves[match.cursor];
     const options = result.candidates.map((choice, rank) => ({
-      label: '#' + (rank + 1) + '  ' + name(choice.index), pv: choice.pv || [choice.index] }));
+      label: '#' + (rank + 1) + '  ' + name(choice.index),
+      pv: evidence.certified(result, choice.index)?.pv || choice.pv || [choice.index] }));
+    for (const p of result.proofs || []) {
+      if (!result.conflict && !result.candidates.some(c => c.index === p.index)) {
+        options.push({ label: t('confidence_proof') + '  ' + name(p.index), pv: p.pv });
+      }
+    }
     const recorded = legal(match.state, actual);
     if (recorded) {
       options.push({ pv: match.moves.slice(match.cursor, match.cursor + 10),
         label: t('played') + '  ' + name(actual) });
     }
     options.push({ label: t('manualLine'), pv: [] });
+    const raw = evidence.measurement(result);
+    const meta = raw ? t('depth') + ' ' + raw.depth + ' · ' + t('budget') + ' ' + raw.budgetMs + ' ms' : t('sharedProof');
     view.innerHTML = '<div class="compare-head"><b>' + t('position') + ' #' + match.cursor +
-      ' · ' + t('turn' + side) + '</b><small>' + t('depth') + ' ' + result.depth +
-      ' · ' + t('budget') + ' ' + result.budgetMs + ' ms</small></div>' +
+      ' · ' + t('turn' + side) + '</b><small>' + meta + '</small></div>' +
       '<div class="boards"></div><p>' + t('compareHint') + '</p>';
     for (const n of [0, 1]) {
       const section = document.createElement('section');
@@ -151,6 +152,7 @@
         const text = get('.valuation');
         text.textContent = '';
         if (board.winner) text.textContent = t('win' + board.winner);
+        else if (result.conflict) text.textContent = t(result.conflictReason === 'distance' ? 'distanceConflict' : 'proofConflict');
         else if (first === 'swap') text.textContent = t('swapped');
         else if (info?.winner) text.textContent = t('firstMove') + ' · ' + t('proven' + info.winner);
         else if (info?.score !== undefined) {
