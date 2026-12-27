@@ -1,8 +1,9 @@
 ((root, factory) => {
-  if (typeof module === 'object') module.exports = factory(require('./rules.js'), require('./ai.js'));
-  else root.HexReview = factory(root.HexRules, root.HexAI);
-})(globalThis, (rules, ai) => {
+  if (typeof module === 'object') module.exports = factory(require('./rules.js'), require('./ai.js'), require('./search.js'));
+  else root.HexReview = factory(root.HexRules, root.HexAI, root.HexSearch);
+})(globalThis, (rules, ai, search) => {
   'use strict';
+  const { WIN } = search;
 
   // Zero-cost edges through friendly stones, unit cost for each empty cell.
   // The deque holds at most one improvement per incoming edge plus the seeds.
@@ -47,7 +48,9 @@
   // Search scores use the mover's perspective. Keep holes in the curve for
   // unavailable positions, depth-zero ordering scores and unproved bounds.
   function searchScore(point, analysis) {
-    if (point.winner) return point.score;
+    if (analysis?.proven || analysis?.solved) {
+      return point.winner && (!analysis.proven || analysis.proven === point.winner) ? point.score : null;
+    }
     if (!Number.isInteger(analysis?.depth) || analysis.depth < 1 ||
         !Number.isFinite(analysis.score) || Math.abs(analysis.score) >= 250000) return null;
     const red = point.side === 1 ? analysis.score : -analysis.score;
@@ -59,6 +62,22 @@
   function timeline(evaluate = ai.evaluate, solveMs = 40) {
     let n, sequence = [], points = [];
     const solve = ai.createSearch(4096);
+    // Only the distance solver encodes the exact number of plies in the
+    // score. Replay its line, including the last stone, before inheriting it.
+    function exactLine(point, result, winner) {
+      const { index, score, pv } = result;
+      if (!Array.isArray(pv) || !pv.length || pv[0] !== index || pv.length > point.empty ||
+          score !== (point.side === winner ? 1 : -1) * (WIN - pv.length)) return false;
+      const cells = point.cells.slice();
+      let side = point.side;
+      for (const [k, move] of pv.entries()) {
+        if (!Number.isInteger(move) || cells[move] !== 0) return false;
+        cells[move] = side;
+        if (rules.winningPath(cells, n, side).length) return k === pv.length - 1 && side === winner;
+        side = rules.other(side);
+      }
+      return false;
+    }
     function recordProof(i, result) {
       const point = points[i];
       if (!point || !result || point.solved) return;
@@ -66,7 +85,8 @@
         ? result.score > 0 ? point.side : rules.other(point.side) : null);
       if (winner !== 1 && winner !== 2) return;
       if (point.winner && point.winner !== winner) return;
-      const exact = result.solved === true && result.pv?.length > 0;
+      const exact = result.solved === true;
+      if (exact && !exactLine(point, result, winner)) return;
       if (point.proofType === 'tactic' && !exact) return;
       point.winner = winner;
       // Reserve the endpoints for physical connections, and keep solved
@@ -90,16 +110,30 @@
     // A verified played continuation belongs to the child, never to a
     // sibling variation. A proof of its winner alone gives no mate distance.
     function recordPlayed(i, result, moves) {
-      const actual = result?.played;
-      if (!actual?.proven || actual.index !== moves[i] || !Number.isInteger(moves[i])) return;
+      if (!Number.isInteger(moves[i]) || !points[i + 1] || points[i + 1].solved) return;
+      const actual = result?.played?.index === moves[i] && result.played.proven ? result.played :
+        result?.candidates?.find(c => c.index === moves[i] && c.proven);
+      if (!actual) return;
       const pv = actual.pv?.[0] === actual.index ? actual.pv.slice(1) : [];
-      recordProof(i + 1, { proven: actual.proven, proofType: actual.proofType || 'search', index: pv[0], pv });
+      const solved = actual.proofType === 'exact';
+      if (solved && !exactLine(points[i], actual, actual.proven)) return;
+      const score = solved ? -actual.score - Math.sign(actual.score) : undefined;
+      recordProof(i + 1, { proven: actual.proven, proofType: actual.proofType || 'search',
+        index: pv[0], pv, score, solved });
+    }
+    // A single winning continuation establishes the parent's winner. It
+    // cannot establish optimal length, or a loss for the parent on its own.
+    function inheritWin(i, move) {
+      const before = points[i], after = points[i + 1];
+      if (!Number.isInteger(move) || before.winner || after.winner !== before.side) return;
+      recordProof(i, { proven: before.side, proofType: 'continuation', index: move,
+        pv: [move, ...(after.pv || [])] });
     }
     return function update(size, moves, cursor, analysis, evidence, previous) {
       if (size !== n) {
         n = size;
         sequence = [];
-        points = [{ score: 0, side: 1, cells: new Uint8Array(n * n), flag: null,
+        points = [{ score: 0, staticScore: 0, side: 1, cells: new Uint8Array(n * n), flag: null,
           empty: n * n, wins: [], blocks: [] }];
       }
       let start = 0;
@@ -121,7 +155,7 @@
         // Mark only substantial changes of leader, never the final win itself.
         if (!flag && !prev.winner && score * prev.score < 0 && Math.abs(score - prev.score) >= 30 &&
             Math.abs(score) !== 100) flag = 'swing';
-        const next = { cells, score, flag, side: rules.other(side), empty: prev.empty - 1, wins: [], blocks: [],
+        const next = { cells, score, staticScore: score, flag, side: rules.other(side), empty: prev.empty - 1, wins: [], blocks: [],
           missedWin: flag === 'missedWin', missedBlock: flag === 'missedBlock' };
         points.push(next);
         if (Math.abs(score) === 100) {
@@ -144,6 +178,8 @@
         // for positions that already have a completed exact analysis.
         const known = (cursor === k + 1 ? analysis : null) || evidence?.[k + 1];
         if (known?.solved) recordProof(k + 1, known);
+        const parent = (cursor === k + 1 ? previous : cursor === k ? analysis : null) || evidence?.[k];
+        if (parent?.played?.proofType === 'exact') recordPlayed(k, parent, moves);
         if (next.empty <= 9 && !next.solved) {
           recordProof(k + 1, solve(cells, n, next.side, { level: 'hard', timeMs: solveMs }));
         }
@@ -155,6 +191,7 @@
       if (previous) recordPlayed(cursor - 1, previous, moves);
       if (analysis) recordPlayed(cursor, analysis, moves);
       if (analysis?.solved || analysis?.proven) recordProof(cursor, analysis);
+      for (let k = 0; k < moves.length; k++) inheritWin(k, moves[k]);
       sequence = moves.slice();
       return points;
     };

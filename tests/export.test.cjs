@@ -139,7 +139,7 @@ test('a dual-curve report preserves disjoint search segments and records multipl
     source: 'proof', proofType: 'dfpn', before: -98, after: 98, missedBlock: true, lostWin: true,
     limited: true, budgetMs: 650, mustPlay: [12], carrier: [3, 4], iterations: [{ depth: 1, index: 12, score: 45 }] });
   const file = html({ report, size: 5, deep: true });
-  assert.match(file, /HexAxis v1\.7\.0/);
+  assert.match(file, /HexAxis v1\.8\.0/);
   assert.match(file, /漏防 · 胜局转败/);
   assert.match(file, /漏防<\/dt><dd>1/);
   assert.match(file, /胜局转败<\/dt><dd>1/);
@@ -152,6 +152,21 @@ test('a dual-curve report preserves disjoint search segments and records multipl
   assert.match(file, /未搜索处留空/);
   assert.match(file, /<path d="M254\.5,[\d.]+L467,[\d.]+M892,[\d.]+" fill="none" stroke="#087e75"/);
   assert.doesNotMatch(file, /NaN|undefined|<script/);
+});
+
+test('raw evaluations and proof markers remain independent of missing search scores', () => {
+  const report = fixture();
+  report.staticScores = [0, 10, 23, 55, 80];
+  report.proofScores = [null, null, 98, -98, -100];
+  report.searchScores = [null, null, null, null, null];
+  Object.assign(report.rows[2], { beforeDistance: 3, afterDistance: 4, lossOfTempo: 2,
+    recheck: { reason: 'conflict', budgetMs: 1050, initialBest: 5, finalBest: 11 } });
+  const file = html({ report, size: 5 });
+  assert.match(file, /467,64\.36 679\.5,42\.6/);
+  assert.match(file, /<title>#3 · -98<\/title>/);
+  assert.doesNotMatch(file, /stroke="#087e75"/);
+  assert.match(file, /最优手数 3 · 实战手数 5 · 延迟获胜 2 手/);
+  assert.match(file, /追加复查 · 判断冲突 · 1050 ms · A2 → B3/);
 });
 
 test('an estimated leader is marked as a pick and kept distinct from a graded best move', () => {

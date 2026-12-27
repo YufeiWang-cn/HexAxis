@@ -5,11 +5,13 @@ const rules = require('../src/rules.js');
 const ai = require('../src/ai.js');
 const { create } = require('../src/deep.js');
 const { validate, keyOf } = require('../src/archive.js');
+const archive = require('../src/archive.js');
 
 const data = { size: 5, moves: [2, 'swap', 6, 8, 7], pieRule: true };
 const delay = () => new Promise(resolve => setImmediate(resolve));
 
 test('archive keys distinguish rule and moves, omit clocks and notes', () => {
+  assert.ok(keyOf(data).startsWith(require('../package.json').version + '.'));
   assert.notEqual(keyOf(data), keyOf({ ...data, pieRule: false }));
   assert.notEqual(keyOf(data), keyOf({ ...data, moves: data.moves.slice(0, -1) }));
   assert.equal(keyOf(data), keyOf({ ...data, times: [12], note: 'local' }));
@@ -25,6 +27,15 @@ test('restore only verified snapshots for positions in this game, including its 
   await delay();
   const saved = task.snapshot();
   assert.equal(validate(data, { ...saved, tail: false }).tail, true);
+  const recheck = { budgetMs: 1050, initialBest: 8, finalBest: 6, kept: false, reason: 'missing' };
+  saved.results[2].recheck = recheck;
+  assert.deepEqual(validate(data, saved).results[2].recheck, recheck);
+  for (const edit of [{ budgetMs: 0 }, { budgetMs: 2200 }, { initialBest: 2 },
+    { finalBest: -1 }, { reason: 'invalid' }, { kept: 1 }]) {
+    const bad = structuredClone(saved);
+    Object.assign(bad.results[2].recheck, edit);
+    assert.equal(validate(data, bad), null);
+  }
   for (const edit of [s => s.results.pop(), s => s.results[2].index = 2,
     s => s.results[2].pv.push(2), s => s.results[2].pairs = [[33, 99]],
     s => s.results[2].iterations = [{ depth: 9, score: 0, index: 2 }],
@@ -71,4 +82,101 @@ test('verification is bounded and keeps stronger prior results', async () => {
   assert.equal(state.results[4].depth, 2);
   assert.ok(!state.checked.includes(8));
   assert.equal(calls.filter(x => x.timeMs === 1050).length, 4);
+});
+
+// Each transaction drains its request callbacks before the next one starts.
+// Read the current value at that point, not when the request was queued.
+function sharedStore() {
+  const records = new Map();
+  function transaction(name, mode) {
+    const queue = [];
+    function read(get) {
+      const request = {};
+      queue.push(() => {
+        request.result = structuredClone(get());
+        request.onsuccess?.();
+      });
+      return request;
+    }
+    const store = {
+      get: key => read(() => records.get(key)),
+      put(record, key) {
+        assert.equal(mode, 'readwrite');
+        records.set(key, structuredClone(record));
+      },
+      delete(key) { assert.equal(mode, 'readwrite'); records.delete(key); },
+      index: () => ({ getAllKeys: () => read(() => [...records.keys()]) })
+    };
+    const tx = { objectStore: () => store };
+    queueMicrotask(() => {
+      while (queue.length) queue.shift()();
+      tx.oncomplete();
+    });
+    return tx;
+  }
+  function openDatabase() {
+    const request = { result: { transaction } };
+    queueMicrotask(() => request.onsuccess());
+    return request;
+  }
+  return { tab: () => archive.create({ openDatabase }), records };
+}
+
+function snapshot(budgetMs, status = 'complete') {
+  const replay = rules.replayCache(data.size, data.moves, true);
+  const results = Array.from({ length: data.moves.length + 1 }, (_, step) => {
+    if (step < 2) return null;
+    const { cells, side } = replay.at(step);
+    return { ...ai.chooseMove(cells, data.size, side, { timeMs: 0, analysis: true }), ms: 1 };
+  });
+  return { budgetMs, status, auto: false, results, checks: [], checked: [] };
+}
+
+test('stale tabs cannot replace, cancel or clear a newer completed report', async () => {
+  const { tab } = sharedStore();
+  const active = tab(), stale = [tab(), tab(), tab(), tab()];
+  await active.read(data);
+  await active.write(data, snapshot(350));
+  await Promise.all(stale.map(t => t.read(data)));
+  assert.equal(await active.write(data, snapshot(800)), true);
+  assert.deepEqual(await Promise.all([stale[0].write(data, snapshot(350)), stale[1].cancel(data),
+    stale[2].clear(data), stale[3].write(data, snapshot(350, 'paused'))]), [false, false, false, false]);
+  assert.equal((await tab().read(data)).complete.budgetMs, 800);
+  assert.equal(await stale[0].clear(data), false);
+  await stale[0].read(data);
+  assert.equal(await stale[0].clear(data), true);
+  assert.equal(await active.write(data, snapshot(2000)), false);
+  assert.deepEqual(await tab().read(data), {});
+});
+
+test('two first saves race atomically, rapid progress and cancel keep the last completed copy', async () => {
+  const { tab, records } = sharedStore();
+  const tabs = [tab(), tab()];
+  await Promise.all(tabs.map(t => t.read(data)));
+  const wins = await Promise.all(tabs.map(t => t.write(data, snapshot(350))));
+  assert.equal(wins.filter(Boolean).length, 1);
+  const writer = tabs[wins.indexOf(true)], other = tab();
+  await other.read(data);
+  const saved = await Promise.all([writer.write(data, snapshot(800, 'running')),
+    writer.write(data, snapshot(800, 'paused')), writer.cancel(data)]);
+  assert.deepEqual(saved, [true, true, true]);
+  assert.equal(await other.cancel(data), false);
+  const restored = await other.read(data);
+  assert.equal(restored.complete.budgetMs, 350);
+  assert.equal(restored.pending, null);
+  assert.equal(await other.write(data, snapshot(800, 'paused')), true);
+  assert.equal(await writer.clear(data), false);
+  assert.equal((await tab().read(data)).pending.budgetMs, 800);
+  assert.equal(await other.clear(data), true);
+  assert.equal(records.size, 0);
+});
+
+test('equal serial numbers from different writers do not authorize a stale clear', async () => {
+  const { tab } = sharedStore(), a = tab(), b = tab();
+  await a.read(data);
+  assert.equal(await a.write(data, snapshot(350)), true);
+  await b.read(data);
+  assert.equal(await b.write(data, snapshot(800)), true);
+  assert.equal(await a.clear(data), false);
+  assert.equal((await tab().read(data)).complete.budgetMs, 800);
 });

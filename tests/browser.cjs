@@ -418,6 +418,35 @@ async function main() {
     await el('.rating[data-before="18"]').waitFor();
     assert.match(await el('.rating[data-before="18"]').textContent(), /A4.*D3.*败着/);
     await page.keyboard.press('Escape');
+    // At 19 open cells the sole winning choice is B3. The proof should
+    // already be available in the normal position analysis.
+    await page.goto(base + '#pos=5.0.E5.C1.C3.D4.E4.E3');
+    await stones(6);
+    await click('#study');
+    await el('#choices button').first().waitFor();
+    assert.match(await el('#prediction').textContent(), /B3/);
+    assert.match(await el('#searchInfo').textContent(), /B3.*红方必胜/);
+    await click('[data-layer=pv]');
+    await shot('middle');
+    await click('[data-layer=heat]');
+    // The local exact result already distinguishes a slow win, before a batch.
+    await page.goto(base + '#pos=5.0.A1.A4.C4.A2.B2.E4.E3.C3.D3.E2.C2.D4.B1.C1.B3');
+    await stones(15);
+    await click('#prev');
+    await click('#study');
+    await el('#searchInfo.solved').waitFor();
+    await click('#reportOpen');
+    await el('#runScan:enabled').waitFor();
+    assert.match(await el('.rating[data-before="15"]').textContent(), /B3.*D2.*优秀/);
+    assert.match(await el('#evidence15').textContent(), /最优手数 3.*实战手数 5.*延迟获胜 2 手/);
+    await page.keyboard.press('Escape');
+    // A branchless proof must not suppress a later analysis of F4.
+    const shared = base + '#pos=7.0.E1.B1.C2.A3.E2.A4.F2.D4.B3.B5.D6.B6.E7.B7';
+    await page.goto(shared);
+    await stones(14);
+    await click('#study');
+    await el('#choices button').first().waitFor();
+    assert.match(await el('#prediction').textContent(), /E4/);
     // Verified virtual connections show the paired replies and the forced defense.
     await page.goto(base + '#pos=7.0.E1.B1.C2.A3.E2.A4.F2.D4.B3.B5.D6.B6.E7.B7.F4');
     await stones(15);
@@ -432,8 +461,23 @@ async function main() {
     assert.ok(await el('.proof-map .must-play').count() > 0);
     assert.match(await el('#layerNote').textContent(), /E4/);
     await shot('proof');
+    await click('[data-rank="1"]');
+    assert.equal(await el('.proof-map .mate-pair').count(), 0);
+    await click('[data-rank="0"]');
+    await click('#compareOpen');
+    await el('#trialBoard1').waitFor();
+    assert.match(await el('.valuation').last().textContent(), /蓝方必胜/);
+    await page.keyboard.press('Escape');
     await click('#reportOpen');
     await el('#runScan:enabled').waitFor();
+    assert.match(await el('.rating[data-before="15"]').textContent(), /F4.*E4.*败着/);
+    assert.match(await el('#evidence15').textContent(), /F4 → F3/);
+    const stale = await ctx.newPage();
+    await stale.goto(shared + '.F4');
+    await stale.click('#study');
+    await stale.click('#reportOpen');
+    await stale.waitForSelector('#runScan:enabled');
+    await page.bringToFront();
     await el('#scanLimit').selectOption('350');
     await click('#runScan');
     await page.waitForFunction(() => document.getElementById('scanProgress').value > 0);
@@ -453,7 +497,25 @@ async function main() {
     assert.match(await el('#scanStatus').textContent(), /15\/15/);
     assert.match(await el('.rating[data-before="15"]').textContent(), /F4.*E4.*败着/);
     assert.match(await el('#evidence15').textContent(), /F4 → F3/);
+    const curveValues = selector => el(selector + ' title').allTextContents().then(xs => xs.slice(-2));
+    assert.deepEqual(await curveValues('.staticCurve'), ['#14 · B7 · 23', '#15 · F4 · 55']);
+    assert.deepEqual(await curveValues('.proofMarks'), ['#14 · 已证 98', '#15 · 已证 -98']);
+    const slider = el('.review-plot input');
+    await slider.press('End');
+    assert.match(await el('.readout').textContent(), /#15 F4.*快评 55.*已证 -98/);
+    await click('.readout button');
+    await el('#evidence15').waitFor();
+    assert.match(await el('.summary-card.s1 .summary-name').textContent(), /已评级 \d+ \/ 8/);
+    await shot('evidence');
     await page.waitForFunction(() => document.getElementById('archiveInfo').textContent.includes('已保存'));
+    // A stale tab cannot replace another tab's completed batch on cancel.
+    await stale.bringToFront();
+    await stale.click('#runScan');
+    await stale.click('#resetScan');
+    await stale.waitForFunction(() => document.getElementById('archiveInfo').textContent.includes('其他标签页'));
+    await stale.close();
+    await page.bringToFront();
+    console.log('PASS exact distance, branch proofs, refutations, independent curves and concurrent tabs');
     await page.reload();
     await stones(15);
     await click('#study');
@@ -550,6 +612,8 @@ async function main() {
     await click('[data-detail="3"]');
     await el('#evidence3').waitFor();
     await el('.searchCurve path').waitFor({ state: 'attached' });
+    assert.ok(await el('.check-note').count() > 0);
+    assert.equal(await el('.review-plot input').inputValue(), '3');
     await click('[data-curve=staticCurve]');
     assert.equal(await el('.review-plot').getAttribute('data-visible'), 'staticCurve');
     await click('[data-curve=bothCurves]');

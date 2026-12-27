@@ -48,23 +48,27 @@
     let cancelReport, cachedKey, cached, page, lastInsight, searchFailed;
     let scan, progress, source, quick, comparing;
     const archive = HexArchive.create();
-    let complete = null, available = true, saved = false, revision = 0;
+    let complete = null, available = true, saved = false, conflict = false, revision = 0;
     const identity = match => JSON.stringify([match.options.size, match.options.pieRule, match.moves, match.times]);
     // Keep verified outcomes separate from heuristic scores. A fast report
     // must not contradict a proof the player has already seen on the board.
     const proofs = new Map();
-    const prefix = (match, step) => [match.options.size, +match.options.pieRule,
-      ...match.moves.slice(0, step)].join('.');
+    // A result can contain two proofs: the position and the actual move.
+    // A sibling branch (or a tail with no next move) needs its own copy.
+    const proofKey = (match, step) => [match.options.size, +match.options.pieRule,
+      ...match.moves.slice(0, step), '@' + (match.moves[step] ?? '-')].join('.');
     function remember(result) {
-      if (!result?.proven && !result?.solved) return;
+      if (!result?.proven && !result?.solved && !result?.played?.proven) return;
       const { match } = session;
-      const key = prefix(match, match.cursor), previous = proofs.get(key);
-      if (previous?.solved || previous?.proven === result.proven && !result.solved) return;
-      proofs.set(key, result);
+      if (result.played && result.played.index !== match.moves[match.cursor]) return;
+      const key = proofKey(match, match.cursor), previous = proofs.get(key);
+      const best = HexEngine.prefer(result, previous);
+      if (best === previous) return;
+      proofs.set(key, best);
       if (proofs.size > 170) proofs.delete(proofs.keys().next().value);
       if (cachedKey !== identity(match)) return;
-      const reviewed = lookup(match);
-      if (reviewed?.solved || reviewed?.proven === result.proven && !result.solved) return;
+      const reviewed = complete?.results[match.cursor];
+      if (reviewed && HexEngine.prefer(best, reviewed) === reviewed) return;
       // The board worker can finish after a quick report has been opened.
       // Refresh that snapshot, leaving an active batch to publish its own.
       if (progress?.status === 'running') return;
@@ -76,7 +80,10 @@
     }
 
     function evidence(match) {
-      return complete && identity(match) === cachedKey ? complete.results : null;
+      const batch = complete && identity(match) === cachedKey ? complete.results : null;
+      if (!proofs.size) return batch;
+      return Array.from({ length: match.moves.length + 1 }, (_, step) =>
+        HexEngine.prefer(proofs.get(proofKey(match, step)), batch?.[step]));
     }
 
     function stop() {
@@ -96,7 +103,8 @@
     const toggle = step => save(step, { star: !note(step).star });
 
     function lookup(match) {
-      return evidence(match)?.[match.cursor];
+      const batch = complete && identity(match) === cachedKey ? complete.results[match.cursor] : null;
+      return HexEngine.prefer(proofs.get(proofKey(match, match.cursor)), batch);
     }
 
     function storageInfo() {
@@ -104,20 +112,21 @@
       const { checked, status } = progress;
       const active = status === 'running', partial = ['paused', 'failed'].includes(status);
       id('forgetScan').hidden = active || partial || !complete;
-      const info = [!available ? 'memoryOnly' : status === 'idle' ? 'archiveHint' :
+      const info = [conflict ? 'archiveConflict' : !available ? 'memoryOnly' : status === 'idle' ? 'archiveHint' :
         saved ? 'localCopy' : 'savingReview'];
       if ((partial || active) && complete) info.push('previousKept');
       if (complete?.tail) info.push('tailChecked');
       id('archiveInfo').textContent = info.map(t).join(' · ') +
         (status === 'complete' && checked.length ? ' · ' + t('verifiedExtra') + ' ' + checked.length : '');
     }
-    function persist() {
+    function persist(action = 'write') {
+      if (conflict || source.storageFailed) return;
       const current = source, stamp = ++revision;
-      const partial = ['paused', 'running', 'failed'].includes(progress.status);
       saved = false;
-      archive.write(source, complete, partial ? progress : null).then(() => finish(true), () => finish(false));
-      function finish(ok) {
+      archive[action](source, progress).then(ok => finish(ok, !ok), () => finish(false, false));
+      function finish(ok, stale) {
         if (stamp !== revision || source !== current) return;
+        conflict = stale;
         available = saved = ok;
         storageInfo();
       }
@@ -170,14 +179,14 @@
     };
     id('resetScan').onclick = () => {
       resetScan(complete);
-      persist();
+      persist('cancel');
       report();
     };
     id('forgetScan').onclick = () => {
       complete = null;
       cached = null;
       resetScan();
-      persist();
+      persist('clear');
       report();
     };
     id('exportReport').onclick = () => {
@@ -199,9 +208,11 @@
         cachedKey = key;
         cached = quick = scan = progress = complete = null;
         source = { size, pieRule, moves: moves.slice(), times: times.slice() };
-        saved = false;
+        saved = conflict = false;
+        available = true;
         const current = source;
         const load = archive.read(source).catch(() => {
+          current.storageFailed = true;
           if (current === source) available = false;
           return {};
         });
@@ -239,9 +250,7 @@
       }
       if (cached) return display(cached);
       id('archiveBar').hidden = id('scanBar').hidden = true;
-      const deepResults = evidence(session.match);
-      const analyses = Array.from({ length: moves.length + 1 }, (_, step) =>
-        HexEngine.prefer(proofs.get(prefix(session.match, step)), deepResults?.[step]));
+      const analyses = evidence(session.match) || [];
       const data = { size, pieRule, moves: source.moves, times: source.times, analyses };
       view.innerHTML = '<div class="processing" role="status">' + t('searching') +
         '<progress max="' + moves.length + '" value="0"></progress></div>';

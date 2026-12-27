@@ -41,17 +41,44 @@
     return true;
   }
 
-  // A retry can lose its worker or finish fewer iterations on a busy device.
-  // Keep the strongest completed evidence, regardless of requested budget.
-  function prefer(previous, next) {
-    if (!previous || !next) return next || previous;
+  // Compare whole root analyses. Never splice estimates from two searches.
+  function rootChoice(previous, next) {
     const rank = r => r.solved ? 3 : r.proven ? 2 : r.depth > 0 ? 1 : 0;
     if (rank(previous) !== rank(next)) return rank(next) > rank(previous) ? next : previous;
+    if (previous.proven && previous.proven === next.proven) {
+      // Depth can mean a single search iteration or an exact distance.
+      // A verified pairing or a fuller exact shortlist is more useful.
+      const witness = r => r.pairs?.length ? 2 : r.carrier?.length ? 1 : 0;
+      if (witness(previous) !== witness(next)) return witness(previous) > witness(next) ? previous : next;
+      if (previous.solved && previous.candidates?.length !== next.candidates?.length) {
+        return (previous.candidates?.length || 0) > (next.candidates?.length || 0) ? previous : next;
+      }
+    }
     if (previous.depth !== next.depth) return previous.depth > next.depth ? previous : next;
     if (previous.candidates?.length !== next.candidates?.length) {
       return (previous.candidates?.length || 0) > (next.candidates?.length || 0) ? previous : next;
     }
+    if (previous.proven && previous.proven === next.proven && previous.index === next.index &&
+        previous.pv?.length !== next.pv?.length) {
+      return (previous.pv?.length || 0) > (next.pv?.length || 0) ? previous : next;
+    }
     return previous.budgetMs > next.budgetMs ? previous : next;
+  }
+
+  // The actual move can have an independent proof even when the root
+  // search is inconclusive. Keep that proof when the root itself improves.
+  function prefer(previous, next) {
+    if (!previous || !next || previous === next) return next || previous;
+    const best = rootChoice(previous, next);
+    const other = best === previous ? next : previous;
+    const proof = other.played, own = best.played;
+    if (!proof?.proven || own && own.index !== proof.index ||
+        best.proven && other.proven && best.proven !== other.proven) return best;
+    const strength = p => !p?.proven ? 0 : p.proofType === 'exact' ? 4 :
+      p.pairs?.length ? 3 : p.carrier?.length ? 2 : 1;
+    if (strength(own) > strength(proof) || strength(own) === strength(proof) &&
+        (own.proven !== proof.proven || (own.pv?.length || 0) >= (proof.pv?.length || 0))) return best;
+    return { ...best, played: proof };
   }
 
   function create({

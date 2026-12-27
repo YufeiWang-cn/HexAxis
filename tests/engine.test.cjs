@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { runInNewContext } = require('node:vm');
-const { create } = require('../src/engine.js');
+const { create, prefer } = require('../src/engine.js');
 const board = () => new Uint8Array(25);
 const move = { index: 12, depth: 2, nodes: 42, score: -11 };
 const analysis = { ...move, pv: [12, 14], candidates: [{ index: 12, score: -11 }, { index: 14, score: -20 }] };
@@ -246,7 +246,6 @@ test('offline analysis can use the full worker budget and a weaker retry cannot 
   assert.equal((await task).budgetMs, 2000);
   engine.close();
   assert.ok(workers[0].stopped);
-  const { prefer } = require('../src/engine.js');
   const proven = { ...analysis, proven: 1, depth: 1 };
   assert.equal(prefer(proven, analysis), proven);
   assert.equal(prefer(analysis, proven), proven);
@@ -269,4 +268,26 @@ test('failed local search can be retried', async () => {
   } });
   await assert.rejects(engine.run(board(), 5, 1), /search failed/);
   assert.equal((await engine.run(board(), 5, 1)).index, 12);
+});
+
+test('root and actual-move proofs improve independently without mixing estimates', () => {
+  const played = { index: 14, score: -750000, proven: 2, proofType: 'virtual', pv: [14, 11] };
+  const early = { ...analysis, played, proven: 1, proofType: 'virtual', score: 750000 };
+  const richer = { ...early, played: undefined, pairs: [[7, 8]], carrier: [7, 8, 12] };
+  for (const merged of [prefer(early, richer), prefer(richer, early)]) {
+    assert.equal(merged.played, played);
+    assert.equal(merged.pairs, richer.pairs);
+    assert.equal(merged.candidates, richer.candidates);
+  }
+  const estimate = { ...analysis, depth: 4 };
+  assert.equal(prefer({ ...analysis, played }, estimate).played, played);
+  assert.equal(prefer({ ...analysis, played: { index: 14, score: -80 } }, estimate), estimate);
+  const other = { ...estimate, played: { index: 15, score: -40 } };
+  assert.equal(prefer({ ...analysis, played }, other), other);
+  const longer = { ...early, pv: [12, 14, 11], played: { ...played, pv: [14, 11, 12, 16] } };
+  assert.equal(prefer(longer, early), longer);
+  assert.equal(prefer(early, longer), longer);
+  const exact = { ...early, solved: true, proofType: 'exact', played: { ...played, proofType: 'exact' } };
+  assert.equal(prefer(early, exact), exact);
+  assert.equal(prefer(exact, { ...exact, candidates: exact.candidates.slice(0, 1) }), exact);
 });

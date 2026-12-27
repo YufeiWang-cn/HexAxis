@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { chooseMove, createSearch } = require('../src/ai.js');
-const { Table, keyOf, WIN, prove5 } = require('../src/search.js');
+const { Table, keyOf, WIN, prove5, proveFrontier } = require('../src/search.js');
 const virtual = require('../src/virtual.js');
 const { winningPath, other, replay } = require('../src/rules.js');
 const { puzzle } = require('../src/match.js');
@@ -143,7 +143,8 @@ test('exact symmetric roots reuse all choices, legal paths and the winner at zer
       assert.equal(cached.index, map(original.index));
       assert.deepEqual(cached.pv, original.pv.map(map));
       assert.deepEqual(cached.candidates, original.candidates.map(c =>
-        ({ index: map(c.index), score: c.score, pv: c.pv.map(map) })));
+        ({ index: map(c.index), score: c.score, pv: c.pv.map(map),
+          proven: exchange ? other(c.proven) : c.proven, proofType: 'exact' })));
       for (const { score, pv } of cached.candidates) {
         const testBoard = board.slice();
         let player = turn;
@@ -184,6 +185,21 @@ test('a same-root principal line wins ties when a rotated analysis supplies extr
   assert.deepEqual(enriched.pv, direct.pv);
   assert.deepEqual(enriched.candidates.map(c => c.index), [20, 21]);
   assert.deepEqual(search(rotated, 5, side, { analysis: true, timeMs: 0 }).candidates, full.candidates);
+});
+
+test('a symmetric ranking preserves the local PV for the recorded move as well as the shortlist', () => {
+  const { cells, side } = replay(5, [22, 14, 18, 1, 5, 0, 2, 12, 17, 3, 4, 7, 16, 9, 19, 20, 11], false);
+  const search = createSearch();
+  const direct = search(cells, 5, side, { timeMs: 2000 });
+  assert.deepEqual(direct.pv, [6, 8, 13]);
+  const opposite = search(cells.slice().reverse(), 5, side, { analysis: true, timeMs: 2000 });
+  assert.deepEqual(opposite.candidates.find(c => c.index === 18).pv.map(i => 24 - i), [6, 13, 8]);
+  const merged = search(cells, 5, side, { analysis: true, played: 6, timeMs: 0 });
+  assert.equal(merged.nodes, 0);
+  assert.deepEqual(merged.pv, direct.pv);
+  assert.deepEqual(merged.candidates[0].pv, direct.pv);
+  assert.deepEqual(merged.played.pv, direct.pv);
+  assert.equal(merged.played.proofType, 'exact');
 });
 
 test('symmetric probes cannot import heuristic scores, different players or non-exact bounds', () => {
@@ -309,6 +325,63 @@ test('nineteen-empty proofs include the recorded losing reply and survive interr
     assert.ok(!scan.solved);
     assert.deepEqual(cells, before);
   }
+});
+
+test('frontier proofs find the only winning B3 with changed orientation and longer goal chains', t => {
+  t.mock.method(performance, 'now', () => 0);
+  const small = replay(5, [24, 2, 12, 18, 19, 14], false).cells;
+  for (const n of [5, 7]) for (const rotate of [false, true]) for (const swap of [false, true]) {
+    const board = new Uint8Array(n * n);
+    const map = i => {
+      const local = rotate ? 24 - i : i;
+      const r = Math.floor(local / 5), c = local % 5, offset = (n - 5) / 2;
+      return (offset + (swap ? c : r)) * n + offset + (swap ? r : c);
+    };
+    if (n === 7) {
+      for (let i = 0; i < board.length; i++) {
+        const r = Math.floor(i / n), c = i % n;
+        if (r === 0 || r === 6) board[i] = 1;
+        else if (c === 0 || c === 6) board[i] = 2;
+      }
+      board[6] = board[42] = 2;
+    }
+    small.forEach((value, i) => { board[map(i)] = swap && value ? other(value) : value; });
+    const before = board.slice(), side = swap ? 2 : 1;
+    const expected = map(11), played = map(5);
+    const result = chooseMove(board, n, side, { level: 'hard', analysis: true, timeMs: 350, played });
+    assert.ok(result.stats.bitNodes > 0 && result.stats.bitNodes < 64000);
+    assert.equal(result.index, expected);
+    assert.equal(result.played.index, played);
+    assert.equal(result.proven, side);
+    assert.equal(result.played.proven, other(side));
+    assert.equal(result.solved, undefined);
+    for (const choice of [result, result.played]) {
+      assert.equal(choice.proofType, 'search');
+      const copy = board.slice();
+      for (const [k, move] of choice.pv.entries()) {
+        assert.equal(copy[move], 0);
+        copy[move] = k % 2 ? other(side) : side;
+        assert.equal(!!winningPath(copy, n, copy[move]).length, k + 1 === choice.pv.length);
+      }
+      assert.ok(winningPath(copy, n, choice.proven).length);
+    }
+    assert.deepEqual(board, before);
+  }
+});
+
+test('interruption keeps fully proved replies without inferring a loss from an incomplete root', () => {
+  const cells = replay(5, [24, 2, 12, 18, 19, 14], false).cells;
+  const known = [];
+  const interrupted = proveFrontier(cells, 1, 5, () => !known.length, proof => known.push(proof));
+  assert.equal(interrupted, null);
+  assert.equal(known.length, 1);
+  assert.equal(known[0].proven, 2);
+  assert.notEqual(known[0].index, 11);
+  const complete = proveFrontier(cells, 1, 11, visits => visits < 64000);
+  assert.equal(complete.move, 11);
+  assert.equal(complete.played.proven, 1);
+  assert.deepEqual(complete.played.pv, complete.pv);
+  assert.equal(proveFrontier(new Uint8Array(49), 1, -1, () => true), null);
 });
 
 test('nine empty cells use optimal defense and retain exact distance in the warm cache', t => {

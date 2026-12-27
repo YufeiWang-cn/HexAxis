@@ -280,9 +280,10 @@
         if (analysis) {
           const key = analysisKey(), prior = HexEngine.prefer(recentAnalysis.get(key), desk.lookup(match));
           const chosen = HexEngine.prefer(prior, result);
-          insight = { ...chosen, swap, retained: chosen !== result,
+          const retained = chosen.candidates !== result.candidates;
+          insight = { ...chosen, swap, retained,
             attemptLimited: !!result.limited, attemptBudget: result.budgetMs,
-            deep: deepScan && !result.limited && chosen === result && result.budgetMs >= analysisMs };
+            deep: deepScan && !result.limited && !retained && result.budgetMs >= analysisMs };
           recentAnalysis.delete(key);
           if (recentAnalysis.size >= 32) recentAnalysis.delete(recentAnalysis.keys().next().value);
           recentAnalysis.set(key, insight);

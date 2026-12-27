@@ -82,7 +82,8 @@
       if (result.score !== direct.score) continue;
       const first = { index: direct.index, score: direct.score, pv: direct.pv };
       const rest = result.candidates.filter(c => c.index !== first.index);
-      return { ...direct, candidates: [first, ...rest].slice(0, result.candidates.length), ranked: result.ranked };
+      const ranked = [first, ...(result.ranked || rest).filter(c => c.index !== first.index)];
+      return { ...direct, candidates: [first, ...rest].slice(0, result.candidates.length), ranked };
     }
     return fallback;
   }
@@ -159,11 +160,12 @@
     if (!result?.solved) return null;
     const { index, score, pv } = result;
     const choices = analysis && result.candidates || [result];
+    const exactChoice = ({ index, score, pv }) => ({ index, score, pv: pv.slice(),
+      proven: score > 0 ? side : 3 - side, proofType: 'exact' });
     const answer = { index, score, pv: pv.slice(), nodes: count, depth: pv.length, solved: true,
-      forced: !!result.forced, candidates: choices.map(({ index, score, pv }) => ({ index, score, pv: pv.slice() })) };
-    const actual = analysis && played >= 0 && result.ranked?.find(c => c.index === played);
-    if (actual) answer.played = { ...actual, pv: actual.pv.slice(),
-      proven: actual.score > 0 ? side : 3 - side, proofType: 'exact' };
+      forced: !!result.forced, candidates: choices.map(exactChoice) };
+    const actual = analysis && played >= 0 && (played === index ? result : result.ranked?.find(c => c.index === played));
+    if (actual) answer.played = exactChoice(actual);
     return answer;
   }
 
@@ -264,99 +266,207 @@
     return { winner: root.pn === 0 ? side : 3 - side, move: root.pv[0], pv: root.pv, type: 'dfpn' };
   }
 
-  // A 5x5 position fits in two 25-bit masks. This proof pass only answers
-  // who can force a win. It never writes distance scores into the main TT.
-  const west = 0x108421, east = west << 4, full = (1 << 25) - 1;
-  const order5 = [12, 7, 17, 8, 16, 11, 13, 6, 18, 3, 21, 14, 10, 2, 22,
-    9, 15, 4, 20, 1, 23, 5, 19, 0, 24].map(i => 1 << i);
-  function near5(bits) {
-    return ((bits & ~east) << 1) | ((bits & ~west) >>> 1) |
-      (bits << 5) | (bits >>> 5) | ((bits & ~east) >>> 4) | ((bits & ~west) << 4);
-  }
-  function reach5(stones, edge) {
-    let group = edge & stones, next;
-    while ((next = group | (stones & near5(group))) !== group) group = next;
-    return edge | near5(group);
-  }
-  function wins5(stones, player, free) {
-    const red = player === 1;
-    return free & reach5(stones, red ? 31 : west) & reach5(stones, red ? 31 << 20 : east);
-  }
-  function prove5(cells, side, played, tick) {
-    const memo = new Map(), expired = {};
-    let ours = 0, theirs = 0, visits = 0;
-    for (let i = 0; i < 25; i++) {
-      if (cells[i] === side) ours |= 1 << i;
-      else if (cells[i]) theirs |= 1 << i;
+  // Contract the stones of each color separately. Every bit is a vacant
+  // intersection. A link can cross existing stones of this color, never
+  // another vacant intersection or an enemy stone.
+  function frontier(cells, order, side) {
+    const size = Math.sqrt(cells.length), bit = new Int32Array(cells.length);
+    order.forEach((i, k) => { bit[i] = 1 << k; });
+    const first = [], last = [];
+    for (let i = 0; i < size; i++) {
+      first.push(side === 1 ? i : i * size);
+      last.push(cells.length - 1 - first[i]);
     }
+    function boundary(seed, source) {
+      const seen = new Set(seed);
+      let mask = 0;
+      for (const i of seen) {
+        if (bit[i] && source !== i) {
+          mask |= bit[i];
+          continue;
+        }
+        if (cells[i] === 3 - side) continue;
+        const col = i % size;
+        if (col) seen.add(i - 1);
+        if (col + 1 < size) seen.add(i + 1);
+        if (i >= size) {
+          seen.add(i - size);
+          if (col + 1 < size) seen.add(i - size + 1);
+        }
+        if (i + size < cells.length) {
+          seen.add(i + size);
+          if (col) seen.add(i + size - 1);
+        }
+      }
+      return mask;
+    }
+    const a = boundary(first), b = boundary(last);
+    const links = Int32Array.from(order, i => boundary([i], i));
+    function reach(edge, stones) {
+      let pending = edge & stones;
+      while (pending) {
+        const next = links[31 - Math.clz32(pending & -pending)] & ~edge;
+        edge |= next;
+        pending = (pending & (pending - 1)) | (next & stones);
+      }
+      return edge;
+    }
+    // Opponent placements only restrict which connections are still free.
+    // The two cached bitsets together require at most 4 MiB at 19 empties.
+    const cache = new Int32Array(1 << order.length);
+    return stones => {
+      if (!cache[stones]) cache[stones] = 1 + (reach(a, stones) & reach(b, stones));
+      return cache[stones] - 1;
+    };
+  }
+
+  // Solve outcomes, not distances. Search root moves in independent slices
+  // with a shared table of completed subtrees. A refutation survives a later
+  // timeout, but only a winning child or a full set of losses settles root.
+  function proveFrontier(cells, side, played, tick, onProof) {
+    const order = Array.from(cells.keys()).filter(i => !cells[i]);
+    if (!order.length || order.length > 19 || !tick(1)) return null;
+    const size = Math.sqrt(cells.length), mid = (size - 1) / 2;
+    const center = i => Math.abs(i % size - mid) + Math.abs(Math.floor(i / size) - mid);
+    const transpose = i => side === 1 ? i : i % size * size + Math.floor(i / size);
+    // Orient the mover north-south and use a canonical half-turn to
+    // break ties. Equivalent positions then visit the same moves first.
+    const color = i => cells[transpose(i)] === side ? 1 : cells[transpose(i)] ? 2 : 0;
+    let direction = 1;
+    for (let i = 0; i < cells.length; i++) {
+      const diff = color(i) - color(cells.length - 1 - i);
+      if (diff) {
+        direction = diff > 0 ? 1 : -1;
+        break;
+      }
+    }
+    order.sort((a, b) => center(a) - center(b) || direction * (transpose(a) - transpose(b)));
+    const wins = [null, frontier(cells, order, 1), frontier(cells, order, 2)];
+    const base = 1 << order.length, full = base - 1;
+    const memo = new Map(), evidence = new Map(), expired = {}, pause = {};
+    let visits = 1, limit;
     // A positive move bit wins for the current player. A negative bit
-    // indicates a proved loss and records a legal defensive continuation.
+    // records one continuation of a proven loss. A position's side to move
+    // follows from the number of placements since this fixed root.
+    // The low bits store the complete set of cells the eventual winner
+    // may use, over all replies. Both packed integers fit in 38 bits.
+    let carrier;
+    function remember(key, move, mask) {
+      carrier = mask;
+      memo.set(key, move * base + Math.sign(move) * mask);
+      return move;
+    }
     function visit(us, them, player) {
-      if ((visits++ & 127) === 0 && (!tick(visits) || memo.size >= 120000)) throw expired;
-      const key = us * (1 << 25) + them, hit = memo.get(key);
-      if (hit !== undefined) return hit;
+      if ((++visits & 127) === 0) {
+        if (!tick(visits) || visits >= 800000) throw expired;
+        if (visits >= limit || memo.size >= 160000) throw pause;
+      }
+      const key = us * base + them, hit = memo.get(key);
+      if (hit !== undefined) {
+        carrier = Math.abs(hit) & full;
+        return Math.trunc(hit / base);
+      }
       const free = full ^ (us | them), other = 3 - player;
-      const win = wins5(us, player, free);
-      if (win) return win & -win;
-      const block = wins5(them, other, free);
-      if (block && block & (block - 1)) return -(block & -block);
+      const win = wins[player](us) & free;
+      if (win) {
+        carrier = win & -win;
+        return carrier;
+      }
+      const block = wins[other](them) & free;
+      if (block && block & (block - 1)) {
+        const first = block & -block, rest = block ^ first;
+        carrier = first | (rest & -rest);
+        return -first;
+      }
       if (block) {
         const value = visit(them, us | block, other) < 0 ? block : -block;
-        memo.set(key, value);
-        return value;
+        return remember(key, value, carrier | block);
       }
-      // A fork settles a node immediately. Otherwise force replies first.
-      let threats = 0;
+      let forcing = 0, defense = free;
       for (let bits = free; bits; bits &= bits - 1) {
-        const move = bits & -bits;
-        const answers = wins5(us | move, player, free ^ move);
-        if (!answers) continue;
+        const move = bits & -bits, left = free ^ move;
+        const answers = wins[player](us | move) & left;
         if (answers & (answers - 1)) {
-          memo.set(key, move);
-          return move;
+          const first = answers & -answers, rest = answers ^ first;
+          return remember(key, move, move | first | (rest & -rest));
         }
-        threats |= move;
+        if (answers) forcing |= move;
       }
-      let choice = 0;
+      let choice = 0, reply = 0, union = 0;
       for (let pass = 0; pass <= 1; pass++) {
-        const moves = pass ? free ^ threats : threats;
-        if (!moves) continue;
-        for (const move of order5) {
-          if (!(moves & move)) continue;
+        let bits = pass ? defense & ~forcing : forcing;
+        while (bits) {
+          const move = bits & reply || bits & -bits;
+          bits ^= move;
           if (!choice) choice = -move;
-          if (visit(them, us | move, other) < 0) {
-            memo.set(key, move);
-            return move;
+          reply = visit(them, us | move, other);
+          if (reply < 0) {
+            return remember(key, move, carrier | move);
+          }
+          // If this move loses, replacing it by any move outside the
+          // winning strategy also loses. The opponent can follow the same
+          // strategy: treat the two cells as exchanged on future replies.
+          // Neither is needed by the winner. Intersect refutations to find
+          // remaining defenses; the union covers all losing alternatives.
+          union |= carrier;
+          defense &= carrier;
+          bits &= carrier;
+        }
+      }
+      return remember(key, choice, union);
+    }
+
+    function probe(k) {
+      const index = order[k], bit = 1 << k, pv = [index];
+      let proven = side;
+      if (!(wins[side](0) & bit)) {
+        let us = 0, them = bit, player = 3 - side;
+        proven = visit(us, them, player) > 0 ? player : side;
+        while ((us | them) !== full) {
+          const next = Math.abs(visit(us, them, player));
+          pv.push(order[31 - Math.clz32(next)]);
+          if (wins[player](us) & next) break;
+          [us, them] = [them, us | next];
+          player = 3 - player;
+        }
+      }
+      const proof = { index, proven, pv, proofType: 'search' };
+      evidence.set(index, proof);
+      if (onProof) onProof(proof);
+      return proof;
+    }
+    let best;
+    const recorded = order.indexOf(played);
+    try {
+      for (const slice of [8192, 131072, 262144]) {
+        for (let k = 0; k < order.length; k++) {
+          if (evidence.has(order[k]) || best?.proven === side && k !== recorded) continue;
+          if (!tick(visits)) throw expired;
+          if (memo.size >= 150000) memo.clear();
+          limit = visits + slice;
+          try {
+            const proof = probe(k);
+            if (!best || best.proven !== side && (proof.proven === side || proof.pv.length > best.pv.length)) {
+              best = proof;
+            }
+          } catch (error) {
+            if (error !== pause) throw error;
           }
         }
-      }
-      memo.set(key, choice);
-      return choice;
-    }
-    function proof(us, them, player) {
-      const winner = visit(us, them, player) > 0 ? player : 3 - player, pv = [];
-      while ((us | them) !== full) {
-        const bit = Math.abs(visit(us, them, player));
-        pv.push(31 - Math.clz32(bit));
-        if (wins5(us, player, full ^ (us | them)) & bit) break;
-        [us, them] = [them, us | bit];
-        player = 3 - player;
-      }
-      return { winner, move: pv[0], pv, type: 'search' };
-    }
-    let result = null;
-    try {
-      result = proof(ours, theirs, side);
-      if (played >= 0 && result.move !== played) {
-        const reply = proof(theirs, ours | (1 << played), 3 - side);
-        result.played = { index: played, proven: reply.winner, proofType: 'search',
-          pv: [played, ...reply.pv] };
+        if (best?.proven === side && (recorded === -1 || evidence.has(played)) || evidence.size === order.length) break;
       }
     } catch (error) {
       if (error !== expired) throw error;
     }
+    tick(visits);
+    if (!best || best.proven !== side && evidence.size !== order.length) return null;
+    const result = { winner: best.proven, move: best.index, pv: best.pv, type: 'search' };
+    if (evidence.has(played)) result.played = evidence.get(played);
     return result;
   }
 
-  return { Table, keyOf, WIN, MAX_EXACT, solve, prove, prove5 };
+  // Retain the original direct proof entry point for callers on 5x5.
+  const prove5 = proveFrontier;
+
+  return { Table, keyOf, WIN, MAX_EXACT, solve, prove, proveFrontier, prove5 };
 });

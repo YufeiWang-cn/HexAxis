@@ -74,6 +74,17 @@ test('first-move comparison keeps comparable scores for custom drafts and the re
   assert.equal(assessment({ ...result, played: { index: 12, score: -250000 } }, 1, 12).gap, undefined);
 });
 
+test('comparison retains a proved refutation of the played move, inside and outside the shortlist', () => {
+  const result = { index: 25, proven: 1, proofType: 'virtual', depth: 1,
+    candidates: [{ index: 25, score: 750000 }],
+    played: { index: 26, proven: 2, proofType: 'virtual', score: -750000, pv: [26, 19] } };
+  assert.deepEqual(assessment(result, 1, 26), { winner: 2, type: 'virtual' });
+  result.candidates.push({ index: 26, score: 2 }, { index: 28, proven: 1, proofType: 'tactic' });
+  assert.deepEqual(assessment(result, 1, 26), { winner: 2, type: 'virtual' });
+  assert.deepEqual(assessment(result, 1, 28), { winner: 1, type: 'tactic' });
+  assert.deepEqual(assessment(result, 1, 27), {});
+});
+
 test('a continuation stops immediately on a connection or illegal cell', () => {
   const match = new Match({ size: 5, moves: [0, 24, 5, 23, 10, 22, 15, 16] });
   const a = sandbox(match);

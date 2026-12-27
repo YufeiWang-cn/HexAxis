@@ -18,6 +18,27 @@ function deferred() {
   return { calls, closed, createEngine };
 }
 
+test('a proved child contradicting a failed forecast and an unresolved reply get priority', async () => {
+  const game = { size: 5, pieRule: false, moves: [24, 2, 12, 18, 19, 14, 11] };
+  const task = create(game, [2, 3, 4, 5], () => {}, { lanes: 1, createEngine: () => ({
+    close() {}, async run(cells, size, side, options) {
+      const k = cells.filter(Boolean).length, retry = options.timeMs > 350;
+      const index = k === 6 ? (retry ? 11 : 5) : cells.indexOf(0);
+      return { index, score: 3, depth: retry ? 3 : 1, pv: [index], candidates: [{ index, score: 3 }],
+        budgetMs: options.timeMs, proven: k === 7 || k === 6 && retry ? 1 : k === 3 ? 2 : undefined };
+    }
+  }) });
+  task.start(350, true);
+  await tick();
+  const snap = task.snapshot();
+  assert.deepEqual(snap.checked.slice(0, 2), [6, 4]);
+  assert.deepEqual(snap.results[6].recheck, {
+    initialBest: 5, finalBest: 11, kept: false, budgetMs: 1050, reason: 'conflict'
+  });
+  assert.equal(snap.results[4].recheck.reason, 'missing');
+  assert.equal(snap.results[6].proven, 1);
+});
+
 test('global scan prioritizes key turns, excludes swap and resumes each pending turn once', async () => {
   const { calls, closed, createEngine } = deferred();
   const updates = [];

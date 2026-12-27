@@ -54,31 +54,39 @@
     if (move === 'swap' || pieRule && (k === 0 || k === 1)) return { grade: null, reason: 'exchange' };
     const { side, cells } = before;
     const tag = (grade, best, reason, gap = null) => ({ grade, best, reason, gap });
-    const unknown = () => tag(null, before.best ?? comparison?.best?.index, 'unverified');
+    const unknown = () => {
+      // Do not continue recommending a provisional leader once its
+      // continuation is refuted. A proved best defense may still be losing.
+      const pick = comparison?.best?.index;
+      const refuted = pick === move && after.winner === 3 - side;
+      return tag(null, before.best ?? (refuted ? undefined : pick), 'unverified');
+    };
     const both = before.winner && after.winner;
     const change = () => before.winner === side ? tag(5, before.best, 'lostWin') : unknown();
-    if (both && Number.isInteger(before.distance) && Number.isInteger(after.distance)) {
-      if (before.winner !== after.winner) return change();
-      const delay = before.distance - 1 !== after.distance;
-      return tag(delay ? 1 : 0, delay ? before.best : move, 'exact');
-    }
-
-    const ours = before.wins || review.route(cells, size, side).wins;
-    const blocks = before.blocks || review.route(cells, size, 3 - side).wins;
-    if (ours.length) {
-      if (ours.includes(move)) return tag(0, move, 'forced');
+    const exact = both && Number.isInteger(before.distance) && Number.isInteger(after.distance);
+    if (exact && before.winner !== after.winner) return change();
+    const ours = before.wins || (cells ? review.route(cells, size, side).wins : []);
+    const blocks = before.blocks || (cells ? review.route(cells, size, 3 - side).wins : []);
+    // A longer calculation may establish the distance to the win, but
+    // should never reward overlooking a direct win or mandatory defense.
+    if (ours.length && !ours.includes(move)) {
       const loses = after.winner === 3 - side || blocks.some(i => i !== move);
       return tag(loses ? 5 : 4, ours[0], 'missedWin');
     }
-    if (blocks.length === 1) {
-      const forced = blocks[0];
-      // The tactical event remains visible even when the outcome changes.
+    if (!ours.length && blocks.length === 1 && blocks[0] !== move) {
       if (both && before.winner !== after.winner) return change();
-      return tag(move === forced ? 0 : 4, forced, move === forced ? 'block' : 'missedBlock');
+      return tag(4, blocks[0], 'missedBlock');
     }
+    if (exact) {
+      const delay = before.distance - 1 !== after.distance;
+      return tag(delay ? 1 : 0, delay ? before.best : move, 'exact');
+    }
+    if (ours.length) return tag(0, move, 'forced');
+    if (blocks.length === 1) return tag(0, move, 'block');
     // Multiple immediate opposing wins cannot be defended in one move.
     if (blocks.length > 1) return { grade: null, reason: 'alreadyLost' };
     if (both && before.winner !== after.winner) return change();
+    if (before.solved && before.best !== move) return unknown();
     if (after.winner === side || before.winner === side && before.best === move) {
       return tag(0, move, 'proven');
     }
@@ -137,11 +145,7 @@
       if (row.grade === 0) stats.hits++;
       if (row.grade >= 4) stats.mistakes++;
     }
-    function advance() {
-      const k = rows.length;
-      if (k === moves.length) return false;
-      prefix.push(moves[k]);
-      points = timeline(size, prefix, k + 1, analyses[k + 1], null, analyses[k]);
+    function append(k) {
       const before = points[k], after = points[k + 1], move = moves[k];
       const seat = 1 + k % 2, color = swap ? 3 - seat : seat;
       const phase = move === 'swap' ? 0 : Math.min(2, Math.floor(stones * 3 / Math.max(1, total)));
@@ -160,26 +164,45 @@
         (search?.actual?.index === best ? search?.actual : null);
       let pv = best === undefined ? [] : [best];
       if (before.best === best && before.pv?.length) pv = before.pv;
+      else if (reason === 'proven' && best === move) pv = [move, ...(after.pv || [])];
       else if (choice?.pv?.[0] === best && choice?.pv) pv = choice.pv;
       else if (search?.best?.index === best && search?.best?.pv) pv = search.best.pv;
+      const beforeDistance = before.distance ?? null, afterDistance = after.distance ?? null;
+      const lossOfTempo = beforeDistance !== null && afterDistance !== null && before.winner === after.winner &&
+        move !== 'swap' ? Math.abs(1 + afterDistance - beforeDistance) : null;
+      const proofType = source === 'tactical' ? 'tactic' : source === 'exact' ? 'exact' :
+        source !== 'proof' ? null : reason === 'proven' && best !== before.best ? 'continuation' :
+        before.proofType || after.proofType || null;
+      const playedPv = after.winner && Number.isInteger(move)
+        ? [move, ...(after.pv || [])] : search?.actual?.proofType === 'exact' ? [] : search?.actual?.pv?.slice() || [];
       const row = { step: k + 1, color, side: before.side, move, phase, ms: times[k] || 0,
         ...rating, source, confidence, before: before.score, after: after.score, pv: pv.slice(),
         flag: reason === 'exchange' ? null : after.flag,
         missedWin: !!after.missedWin, missedBlock: !!after.missedBlock,
         lostWin: !!after.lostWin || reason === 'lostWin', depth: search?.depth || 0, candidates,
-        proofType: before.proofType || after.proofType || null,
+        proofType, beforeDistance, afterDistance, lossOfTempo, recheck: analysis?.recheck ?? null,
         budgetMs: Number.isFinite(analysis?.budgetMs) ? analysis.budgetMs : null,
         limited: !!analysis?.limited,
         iterations: Array.isArray(analysis?.iterations) ? analysis.iterations.map(it => ({ ...it })) : [],
         carrier: Array.isArray(analysis?.carrier) ? analysis.carrier.slice() : [],
         mustPlay: Array.isArray(analysis?.mustPlay) ? analysis.mustPlay.slice() : [],
-        playedPv: search?.actual?.pv?.slice() || [],
+        playedPv,
         bestScore: source === 'deep' ? search.best.score : null,
         playedScore: source === 'deep' ? search.actual.score : null };
       if (row.move !== 'swap') stones++;
       rows.push(row);
       accumulate(players[color], row);
       accumulate(phases[phase][color], row);
+    }
+    function advance() {
+      const k = prefix.length;
+      if (k === moves.length) return false;
+      prefix.push(moves[k]);
+      points = timeline(size, prefix, k + 1, analyses[k + 1], null, analyses[k]);
+      // The next position can supply a winning continuation for its parent.
+      // Wait one ply before freezing a row and counting its grade.
+      if (k > 0) append(k - 1);
+      if (k + 1 === moves.length) append(k);
       return true;
     }
     function result() {
@@ -190,6 +213,8 @@
       const byImpact = keys.slice().sort((a, b) =>
         (b.grade ?? -1) - (a.grade ?? -1) || tactical(b) - tactical(a) || impact(b) - impact(a));
       return { players, phases, rows, swap, scores: points.map(p => p.score),
+        staticScores: points.map(p => p.staticScore),
+        proofScores: points.map(p => p.winner ? p.score : null),
         searchScores: points.map((point, i) => review.searchScore(point, analyses[i])),
         keys: keys.map(r => r.step), highlight: byImpact[0]?.step || 0 };
     }

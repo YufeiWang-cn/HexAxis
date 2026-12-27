@@ -45,19 +45,25 @@
       emit();
     }
 
-    // One bounded extra pass. Verify unstable critical decisions before
-    // quiet turns. A completed proof is never replaced with an estimate.
+    // A verified child can expose an incorrect preference in its parent.
+    // Conversely, a winning root alone cannot grade a different played move.
+    function reason(k) {
+      const r = results[k], child = results[k + 1], prev = results[k - 1];
+      if (!k || !r || r.solved || r.proven || r.limited) return null;
+      const { side } = cache.at(k);
+      const outcome = child?.proven || r.played?.proven;
+      if (outcome && (outcome === side) !== (moves[k] === r.index)) return 'conflict';
+      if (prev?.proven === 3 - side && prev.index !== moves[k - 1] && !prev.played?.proven) return 'missing';
+      if (priorities.includes(k + 1)) return 'critical';
+      if (!report.stable(r)) return 'unstable';
+      if (r.candidates?.length > 1 && r.score - r.candidates[1].score < 20) return 'close';
+      return null;
+    }
+
     function shortlist() {
       if (!auto || budgetMs >= 2000) return [];
-      function urgency(k) {
-        const r = results[k];
-        if (!k || !r || r.solved || r.proven || r.limited) return 0;
-        const key = priorities.includes(k + 1);
-        const uncertain = !report.stable(r);
-        const close = r.candidates?.length > 1 && r.score - r.candidates[1].score < 20;
-        return Number(key) * 4 + Number(uncertain) * 2 + Number(close);
-      }
-      return order.map(k => [k, urgency(k)]).filter(([, u]) => u)
+      const urgency = { conflict: 5, missing: 4, critical: 3, unstable: 2, close: 1 };
+      return order.map(k => [k, urgency[reason(k)]]).filter(([, u]) => u)
         .sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k]) => k);
     }
 
@@ -75,6 +81,7 @@
       status = 'running';
       emit();
       async function run(queue, repeat) {
+        const why = repeat && new Map(queue.map(k => [k, reason(k) || 'critical']));
         async function lane() {
           if (generation !== token) return;
           const worker = createEngine();
@@ -88,8 +95,15 @@
               });
               if (generation !== token) return;
               if (!result) throw Error('Interrupted search');
-              results[k] = engine.prefer(results[k], result);
-              if (repeat) checked.add(k);
+              const prior = results[k], chosen = engine.prefer(prior, result);
+              if (repeat) {
+                results[k] = { ...chosen, recheck: {
+                  reason: why.get(k), initialBest: prior.index, finalBest: result.index,
+                  budgetMs: result.budgetMs ?? Math.min(2000, budgetMs * 3),
+                  kept: chosen.candidates !== result.candidates
+                } };
+                checked.add(k);
+              } else results[k] = chosen;
               emit();
             }
           } finally {

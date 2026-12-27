@@ -7,7 +7,7 @@
 })(globalThis, function (rules, searchTools, resistance, virtual) {
   'use strict';
 
-  const { WIN, Table, keyOf, MAX_EXACT, solve, prove, prove5 } = searchTools;
+  const { WIN, Table, keyOf, MAX_EXACT, solve, prove, proveFrontier } = searchTools;
   // An outcome certificate is not a distance-to-win score.
   const PROVEN = 750000;
   const FAR = 255;
@@ -473,7 +473,8 @@
     for (const cell of cells) if (!cell) remaining++;
     const budget = new SearchBudget(start, options, config, board.n, remaining);
     const iterations = [];
-    let carrier = [], pairs = [], mustPlay = [], counter;
+    const proofs = new Map();
+    let carrier = [], pairs = [], mustPlay = [], counter, immediate;
     const diagnostics = { scouts: 0, researches: 0, retries: 0, network: false, virtual: false,
       mustPlay: null, dfpnNodes: 0, bitNodes: 0, deadCells: 0, verifiedGap: null, widenedBy: 0 };
     function complete(answer) {
@@ -481,14 +482,22 @@
         answer.proven = answer.score > 0 ? side : foe;
         answer.proofType = 'exact';
       }
+      if (answer.proven && answer.index >= 0) {
+        const first = answer.candidates.find(c => c.index === answer.index);
+        if (first) Object.assign(first, { proven: answer.proven, proofType: answer.proofType });
+      }
       if (analysis) {
         answer.carrier = carrier;
         answer.pairs = pairs;
         answer.mustPlay = mustPlay;
         answer.iterations = iterations;
-        if (played >= 0 && answer.proven && answer.index === played && !answer.played?.proven) {
+        if (played >= 0 && answer.proven && answer.index === played) {
           answer.played = { index: played, score: answer.score, pv: answer.pv.slice(),
             proven: answer.proven, proofType: answer.proofType, carrier, pairs };
+        } else if (played >= 0 && !answer.played?.proven) {
+          const known = answer.candidates.find(c => c.index === played && c.proven);
+          if (known) answer.played = { ...known, pv: known.pv.slice() };
+          else if (immediate) answer.played = immediate;
         }
         // The extra proof pass may refute a highly ranked static move.
         // Don't show two different evaluations of that move in one review.
@@ -546,6 +555,17 @@
     }
 
     const views = [null, new Connection(board, cells, 1), new Connection(board, cells, 2)];
+    // Keep direct wins and missed blocks even when omitted from a shortlist.
+    // Capture them before a deadline can interrupt a descendant's mutations.
+    if (played >= 0) {
+      if (views[side].touch[played] === 3) {
+        immediate = { index: played, score: WIN - 1, pv: [played], proven: side, proofType: 'tactic' };
+      } else {
+        const reply = views[foe].touch.findIndex((flags, i) => flags === 3 && !cells[i] && i !== played);
+        if (reply !== -1) immediate = { index: played, score: -WIN + 2, pv: [played, reply],
+          proven: foe, proofType: 'tactic' };
+      }
+    }
     const enhanced = config !== settings.easy;
     if (remaining <= MAX_EXACT) {
       // A solved root is available even when no new nodes can be searched.
@@ -578,6 +598,7 @@
     // Keep an independently proved strategy even if a shallow static
     // estimate prefers a different move, or the first iteration expires.
     function certified(answer) {
+      if (proofs.has(played)) answer.played = proofs.get(played);
       if (counter) {
         const after = input.slice();
         after[played] = side;
@@ -601,7 +622,7 @@
       // The proof witness can differ from the line at the last search
       // depth. Never attach that other line's mate distance to it.
       const score = winner === side ? PROVEN : -PROVEN;
-      const best = { index, score, pv: pv || choice?.pv || [index] };
+      const best = { index, score, pv: pv || choice?.pv || [index], proven: winner, proofType: type };
       const rest = answer.candidates.filter(c => c.index !== index);
       for (const c of rest) c.score = Math.min(score, c.score);
       if (answer.played?.index === index) answer.played = best;
@@ -746,7 +767,8 @@
           winners[ply] = player;
           if (!line.length) line.push(i);
           if (ply || !analysis) return WIN - ply - 1;
-          if (candidates.length < maxChoices) candidates.push({ index: i, score: WIN - 1, pv: [i] });
+          if (candidates.length < maxChoices) candidates.push({ index: i, score: WIN - 1, pv: [i],
+            proven: player, proofType: 'tactic' });
         }
         if (them.touch[i] === 3) {
           if (first < 0) first = i;
@@ -787,9 +809,12 @@
           if (!ply && analysis) {
             for (const length of [3, 5]) {
               for (let i = 0; i < board.n && candidates.length < maxChoices; i++) {
-                if (us.proof[i] === length) candidates.push({ index: i, score: WIN - length, pv: variations[i] });
+                if (us.proof[i] === length) candidates.push({ index: i, score: WIN - length, pv: variations[i],
+                  proven: player, proofType: 'tactic' });
               }
             }
+            if (variations[played]) actual = { index: played, score: WIN - us.proof[played],
+              pv: variations[played].slice(), proven: player, proofType: 'tactic' };
           }
           return WIN - ply - line.length;
         }
@@ -832,23 +857,16 @@
         // A broad, closely matched field merits time beyond the baseline.
         const close = count >= 10 && budget.reason !== 'opening' && weights[list[0]] - weights[list[2]] <= 12;
         budget.root(count, first < 0 && (them.line || close));
-        // Anchor a depth-zero ranking to the static position estimate.
-        // A high priority can mean an urgent defense, not a winning move.
-        const fallback = [];
-        const baseline = first >= 0 ? 0 : us.value - them.value - weights[list[0]];
-        for (let k = 0; k < Math.min(maxChoices, count); k++) {
-          const index = list[k];
-          fallback.push({ index, score: first >= 0 ? 0 : Math.round(baseline + weights[index]), pv: [index] });
-        }
-        result = { ...fallback[0], depth: 0, pv: [list[0]], candidates: fallback };
         // Give the proof search only part of the remaining budget. Its
         // preferred list may be selective, but the proof tree never is.
-        if (!certificate && enhanced && size === 5 && remaining >= 17 && remaining <= 19) {
+        if (!certificate && enhanced && remaining >= 17 && remaining <= 19) {
           const begin = now(), until = begin + (budget.deadline - begin) * .65;
-          if (until > begin) certificate = prove5(cells, side, played, visits => {
+          if (until > begin) certificate = proveFrontier(cells, side, played, visits => {
             nodes += visits - diagnostics.bitNodes;
             diagnostics.bitNodes = visits;
             return now() < until;
+          }, proof => {
+            proofs.set(proof.index, { ...proof, score: proof.proven === side ? PROVEN : -PROVEN });
           });
         } else if (!certificate && enhanced && remaining > 8 && remaining <= 16) {
           // With more empty cells the proof tree grows faster, so reserve
@@ -862,6 +880,23 @@
             return true;
           });
         }
+        // Anchor the depth-zero ranking to the static position estimate.
+        // If a first iteration expires, keep proved refutations below all
+        // unresolved defenses, including those outside the initial top five.
+        const fallback = [];
+        const baseline = first >= 0 ? 0 : us.value - them.value - weights[list[0]];
+        const limit = proofs.size ? count : Math.min(maxChoices, count);
+        for (let k = 0; k < limit; k++) {
+          const index = list[k];
+          fallback.push(proofs.get(index) ||
+            { index, score: first >= 0 ? 0 : Math.round(baseline + weights[index]), pv: [index] });
+        }
+        if (proofs.size) {
+          fallback.sort((a, b) => b.score - a.score);
+          fallback.length = Math.min(maxChoices, fallback.length);
+        }
+        const leader = fallback[0];
+        result = { index: leader.index, score: leader.score, depth: 0, pv: leader.pv.slice(), candidates: fallback };
         if (!analysis && certificate?.move !== undefined) {
           line.push(...(certificate.pv || [certificate.move]));
           return certificate.winner === side ? PROVEN : -PROVEN;
@@ -892,11 +927,18 @@
       if (extra) list[count] = played;
       for (let k = 0, end = extra ? count + 1 : count; k < end; k++) {
         const i = list[k];
-        cells[i] = player;
-        const checkpoint = us.extend(i);
+        const known = !ply && proofs.get(i);
+        if (!known) cells[i] = player;
+        const checkpoint = !known && us.extend(i);
         const childDepth = Math.max(0, depth - 1);
         let score;
-        if (pair) {
+        if (known) {
+          // A complete child remains valid even when another candidate
+          // exhausted its slice and the proof pass returned no root verdict.
+          score = known.score;
+          winners[ply + 1] = known.proven;
+          lines[ply + 1] = known.pv.slice(1);
+        } else if (pair) {
           // At depth two in actual play, establish the best two scores.
           // Any move that can beat the current runner-up gets a full value.
           // A fail-high reply only excludes a challenger from this pair.
@@ -914,20 +956,25 @@
         } else {
           score = -search(childDepth, ply + 1, opponent, -beta, fullWindow ? Infinity : -alpha);
         }
-        us.restore(checkpoint);
-        cells[i] = 0;
+        if (!known) {
+          us.restore(checkpoint);
+          cells[i] = 0;
+        }
         if (noisy && Math.abs(score) < WIN / 2) {
           score += Math.floor(Math.random() * 121) - 60;
         }
-        if (k === count) {
-          actual = { index: i, score: Math.min(score, -PROVEN), pv: [i, ...lines[ply + 1]] };
-          continue;
-        }
         if (compare) {
           const option = { index: i, score, pv: [i, ...lines[ply + 1]] };
-          candidates.push(option);
+          const winner = winners[ply + 1];
+          if (winner) {
+            option.proven = winner;
+            option.proofType = 'search';
+          }
+          if (k === count) option.score = Math.min(score, -PROVEN);
+          else candidates.push(option);
           if (i === played) actual = option;
         }
+        if (k === count) continue;
         if (winners[ply + 1] !== opponent) {
           allLost = false;
           if (!ply) survivors++;

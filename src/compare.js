@@ -45,11 +45,14 @@
   // for the mover covers every legal placement, but never a swap of seats.
   function assessment(result, side, first) {
     if (!Number.isInteger(first)) return null;
-    const choice = result.candidates.find(c => c.index === first) ??
-      (result.played?.index === first ? result.played : null);
+    const recorded = result.played?.index === first ? result.played : null;
+    const choice = result.candidates.find(c => c.index === first) ?? recorded;
     if (result.solved && Number.isFinite(choice?.score) && choice.score !== 0) {
       return { winner: choice.score > 0 ? side : 3 - side, type: 'exact' };
     }
+    // The recorded move can have a separate proof even outside the shortlist.
+    const proof = recorded?.proven ? recorded : choice;
+    if (proof?.proven) return { winner: proof.proven, type: proof.proofType };
     if (result.proven && (first === result.index || result.proven !== side)) {
       return { winner: result.proven, type: result.proofType };
     }

@@ -6,7 +6,8 @@
 })(globalThis, (rules, engine) => {
   'use strict';
   const limit = 8;
-  const keyOf = data => ['1.7.0', data.size, +data.pieRule, ...data.moves].join('.');
+  const version = '1.8.0';
+  const keyOf = data => [version, data.size, +data.pieRule, ...data.moves].join('.');
   function validate(data, snapshot) {
     if (!snapshot) return null;
     const { moves, size, pieRule } = data;
@@ -24,6 +25,12 @@
       if (!r && (status !== 'complete' || pieRule && k < 2)) continue;
       const { cells, side } = positions.at(k);
       const empty = i => Number.isInteger(i) && cells[i] === 0;
+      if (r?.recheck != null) {
+        const { budgetMs, initialBest, finalBest, kept, reason } = r.recheck;
+        if (!(Number.isFinite(budgetMs) && budgetMs > 0 && budgetMs <= 2000) ||
+            !empty(initialBest) || !empty(finalBest) || typeof kept !== 'boolean' ||
+            !['conflict', 'missing', 'unstable', 'critical', 'close'].includes(reason)) return null;
+      }
       const points = a => !a || Array.isArray(a) && a.length <= cells.length && a.every(empty);
       if (r?.pairs && (!Array.isArray(r.pairs) || r.pairs.length > cells.length / 2 ||
           !r.pairs.every(p => Array.isArray(p) && p.length === 2 && p.every(empty)))) return null;
@@ -39,11 +46,21 @@
     return { status, budgetMs, auto, tail, results, checks, checked };
   }
 
-  function create() {
+  function create({ openDatabase = () => indexedDB.open('HexAxis.reviews', 1) } = {}) {
+    const owner = globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36);
+    const versions = new WeakMap();
+    // Keep rapid progress, pause and cancel events ordered. Advance the
+    // local revision only after the transaction actually commits.
+    let tail = Promise.resolve(), serial = 0;
+    function enqueue(task) {
+      const job = tail.then(task);
+      tail = job.catch(() => {});
+      return job;
+    }
     let connection;
     function open() {
       if (!connection) connection = new Promise((resolve, reject) => {
-        const req = indexedDB.open('HexAxis.reviews', 1);
+        const req = openDatabase();
         req.onupgradeneeded = () => req.result.createObjectStore('studies').createIndex('age', 'updated');
         req.onerror = req.onblocked = () => reject(Error('Storage unavailable'));
         req.onsuccess = () => {
@@ -63,25 +80,56 @@
         tx.onabort = tx.onerror = () => reject(Error('Review transaction failed'));
       });
     }
-    async function read(data) {
-      const record = await access('readonly', store => store.get(keyOf(data)));
-      if (!record) return {};
-      const complete = validate(data, record.complete), pending = validate(data, record.pending);
-      return { complete: complete?.status === 'complete' ? complete : null,
-        pending: pending?.status !== 'complete' ? pending : null };
-    }
-    function write(data, complete, pending) {
-      return access('readwrite', store => {
+    function read(data) {
+      return enqueue(async () => {
         const key = keyOf(data);
-        if (!complete && !pending) return store.delete(key);
-        store.put({ updated: Date.now(), complete, pending }, key);
-        const age = store.index('age').getAllKeys();
-        age.onsuccess = () => {
-          for (const old of age.result.filter(k => k !== key).slice(0, -limit + 1)) store.delete(old);
-        };
+        const record = await access('readonly', store => store.get(key));
+        versions.set(data, { key, owner: record?.owner, revision: record?.revision });
+        if (!record) return {};
+        const complete = validate(data, record.complete), pending = validate(data, record.pending);
+        return { complete: complete?.status === 'complete' ? complete : null,
+          pending: pending?.status !== 'complete' ? pending : null };
       });
     }
-    return { read, write };
+    // Bind each loaded report to its observed revision. The check and the
+    // mutation share one read/write transaction, including explicit clears.
+    function change(data, action, snapshot) {
+      return enqueue(async () => {
+        const key = keyOf(data), expected = versions.get(data);
+        if (expected?.key !== key) return false;
+        let next;
+        await access('readwrite', store => {
+          const current = store.get(key);
+          current.onsuccess = () => {
+            const record = current.result;
+            if (record?.owner !== expected.owner || record?.revision !== expected.revision) return;
+            const complete = action === 'complete' ? snapshot : record?.complete;
+            const pending = action === 'pending' ? snapshot : null;
+            if (action === 'clear' || !complete && !pending) {
+              next = { key };
+              store.delete(key);
+              return;
+            }
+            const revision = ++serial;
+            next = { key, owner, revision };
+            store.put({ updated: Date.now(), owner, revision, complete, pending }, key);
+            const age = store.index('age').getAllKeys();
+            age.onsuccess = () => {
+              const older = age.result.filter(k => typeof k === 'string' && k !== key && k.startsWith(version + '.'));
+              for (const old of older.slice(0, -limit + 1)) store.delete(old);
+            };
+          };
+        });
+        if (next) versions.set(data, next);
+        else versions.delete(data); // Never retry a stale snapshot against a new head.
+        return !!next;
+      });
+    }
+    function write(data, snapshot) {
+      if (!snapshot) throw new TypeError('Missing review snapshot');
+      return change(data, snapshot.status === 'complete' ? 'complete' : 'pending', snapshot);
+    }
+    return { read, write, cancel: data => change(data, 'cancel'), clear: data => change(data, 'clear') };
   }
   return { create, validate, keyOf };
 });

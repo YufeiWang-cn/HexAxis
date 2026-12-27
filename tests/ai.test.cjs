@@ -16,7 +16,9 @@ function transpose(cells, size) {
 
 function checkVariation(cells, size, side, result) {
   assert.equal(result.pv[0], result.index);
-  assert.deepEqual(result.candidates[0], { index: result.index, score: result.score, pv: result.pv });
+  const expected = { index: result.index, score: result.score, pv: result.pv };
+  if (result.proven) Object.assign(expected, { proven: result.proven, proofType: result.proofType });
+  assert.deepEqual(result.candidates[0], expected);
   assert.ok(result.candidates.length <= 5);
   const seen = new Set();
   let last = Infinity;
@@ -211,6 +213,38 @@ test('proves a double bridge in both orientations without searching children', (
     const cut = chooseMove(cells, size, 1, { level: 'hard', timeMs: 0 });
     assert.ok(Math.abs(cut.score) < 500000);
   }
+});
+
+test('a second winning bridge is certified independently of the principal choice', () => {
+  const { cells } = rules.replay(5, [5, 24, 14, 1, 11, 18, 17, 13, 2, 4], false);
+  for (const [board, side, first, played] of [[cells, 1, 12, 16], [transpose(cells, 5), 2, 8, 12]]) {
+    const result = chooseMove(board, 5, side, { level: 'hard', timeMs: 0, analysis: true, played });
+    assert.equal(result.index, first);
+    checkVariation(board, 5, side, result);
+    assert.deepEqual(result.candidates.map(c => c.index), [first, played]);
+    assert.deepEqual(result.played, result.candidates[1]);
+    for (const c of result.candidates) {
+      assert.equal(c.pv.length, 5);
+      assert.equal(c.proven, side);
+      assert.equal(c.proofType, 'tactic');
+      // Validate either response to either intrusion, not only the PV.
+      for (const first of c.pv.slice(1, 3)) for (const last of c.pv.slice(3)) {
+        const copy = board.slice();
+        copy[c.index] = copy[first] = copy[last] = side;
+        assert.ok(rules.winningPath(copy, 5, side).length);
+      }
+    }
+  }
+});
+
+test('a missed immediate block outside the candidate list keeps its legal reply', () => {
+  const cells = new Uint8Array(49);
+  for (const i of [1, 8, 15, 29, 36, 43]) cells[i] = 1;
+  const a = chooseMove(cells, 7, 2, { analysis: true, played: 0, timeMs: 0 });
+  assert.equal(a.index, 22);
+  assert.equal(a.played.proven, 1);
+  assert.equal(a.played.proofType, 'tactic');
+  assert.deepEqual(a.played.pv, [0, 22]);
 });
 
 test('intersects threats to find the only defense before the deadline', () => {

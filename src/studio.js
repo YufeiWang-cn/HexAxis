@@ -107,7 +107,9 @@
       id('comparison').textContent = played === undefined ? '' :
         t('played') + ' ' + name(played) + (event ? ' · ' + t(event) : '');
       const candidates = result?.candidates?.slice(0, 5) || [];
-      const choice = candidates[selected];
+      const picked = candidates[selected];
+      const choice = result?.played?.proven && picked?.index === result.played.index &&
+        !result.solved && picked.index !== result.index ? result.played : picked;
       // Older workers supply a continuation only for their first choice.
       const pv = choice ? choice.pv ?? (selected === 0 ? result.pv : [choice.index]) : [];
       const rank = candidates.map(({ index }, i) => {
@@ -140,7 +142,7 @@
         if (result.solved) {
           const winner = choice.score > 0 ? state.side : 3 - state.side;
           detail.textContent = t('exact') + ' · ' + name(choice.index) + ' · ' + t('win' + winner);
-        } else if (result.proven) {
+        } else if (result.proven || choice.proven) {
           const known = choice.proven || (choice.index === result.index || result.proven !== state.side ? result.proven : 0);
           detail.textContent = known ?
             name(choice.index) + ' · ' + t('proven' + known) + ' · ' + t('proof_' + (choice.proofType || result.proofType)) :
@@ -165,14 +167,16 @@
       }
       const note = id('layerNote');
       if (layer === 'links') {
-        const { carrier = [], pairs = [], mustPlay = [] } = result || {};
-        const key = carrier.length && result.proven === state.side ? result.index : null;
+        const selectedProof = choice?.index === result?.index ? result : choice;
+        const { carrier = [], pairs = [] } = selectedProof || {};
+        const mustPlay = result?.mustPlay || [];
+        const key = carrier.length && selectedProof.proven === state.side ? selectedProof.index : null;
         const parts = [];
-        if (carrier.length) parts.push(t('routeProof') + ' ' + name(key) + ' ' +
+        if (key !== null) parts.push(t('routeProof') + ' ' + name(key) + ' ' +
           (pairs.length ? pairs.map(pair => pair.map(name).join('↔')).join(' · ') : carrier.map(name).join(' ')));
         if (mustPlay.length) parts.push(t('mustDefend') + ' ' + mustPlay.map(name).join(' '));
         note.textContent = parts.length ? parts.join(' / ') + '　' + t('proofHelp') : t('noProof');
-        return { layer, side: state.side, carrier, pairs, mustPlay, key };
+        return { layer, side: state.side, carrier: key === null ? [] : carrier, pairs: key === null ? [] : pairs, mustPlay, key };
       }
       if (layer === 'flow') {
         note.textContent = state.winner ? t('terminal') : t('flowInfo');

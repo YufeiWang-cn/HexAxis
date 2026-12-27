@@ -73,7 +73,7 @@ footer{padding-top:15px}
   a{text-decoration:none}
 }`;
 
-  function chart(scores, keys, title, searches) {
+  function chart(scores, keys, title, searches, proofs) {
     const n = scores.length - 1;
     const x = i => +(42 + 850 * i / Math.max(1, n)).toFixed(2);
     const y = i => +(80 - Math.min(100, Math.max(-100, scores[i])) * .68).toFixed(2);
@@ -86,6 +86,11 @@ footer{padding-top:15px}
       path += (Number.isFinite(searches[i - 1]) ? 'L' : 'M') + x(i) + ',' + top;
       dots += `<circle cx="${x(i)}" cy="${top}" r="2.1" fill="#087e75"/>`;
     }
+    const marks = scores.map((_, i) => {
+      const value = proofs[i];
+      if (![98, -98, 100, -100].includes(value)) return '';
+      return `<path transform="translate(${x(i)} ${+(80 - value * .68).toFixed(2)})" d="M0 -5L5 0L0 5L-5 0Z" fill="${value > 0 ? '#cf432e' : '#285ecc'}" stroke="white"><title>#${i} · ${value}</title></path>`;
+    }).join('');
     const ticks = new Set([0, Math.round(n / 4), Math.round(n / 2), Math.round(3 * n / 4), n]);
     return `<svg viewBox="0 0 914 180" role="img" aria-label="${title}">
       <defs><linearGradient id="split" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="12" y2="148">
@@ -98,6 +103,7 @@ footer{padding-top:15px}
       <polyline points="${line}" fill="none" stroke="url(#split)" stroke-width="2.6" stroke-linejoin="round"/>
       ${path ? `<path d="${path}" fill="none" stroke="#087e75" stroke-dasharray="6 3" stroke-width="2"/>${dots}` : ''}
       ${[...keys].map(i => `<circle cx="${x(i)}" cy="${y(i)}" r="4" fill="#e49a22" stroke="white"/>`).join('')}
+      ${marks}
       <g fill="#526178" font-size="13" text-anchor="end">
         <text x="35" y="17" fill="#cf432e">+100</text><text x="35" y="85">0</text>
         <text x="35" y="151" fill="#285ecc">−100</text>
@@ -109,7 +115,8 @@ footer{padding-top:15px}
 
   function html({ report, size, pieRule, lang, note, includeNotes, deep }) {
     if (!Number.isInteger(size) || size < 1 || size > 26) throw new RangeError('Invalid board size');
-    const { rows, players, phases, scores, highlight, swap, searchScores = [] } = report;
+    const { rows, players, phases, staticScores: scores = report.scores, highlight, swap,
+      searchScores = [], proofScores = [] } = report;
     const en = lang === 'en';
     const t = (zh, english) => en ? english : zh;
     const title = t('整局报告', 'Game report');
@@ -121,6 +128,7 @@ footer{padding-top:15px}
       proof: t('胜负证明', 'Proof'), unrated: t('未评级', 'Ungraded')
     };
     const proofs = {
+      continuation: t('后续局面证明', 'Proven continuation'),
       tactic: t('战术证明', 'Tactical proof'), virtual: t('虚连接证明', 'Virtual connection'),
       dfpn: t('证明数搜索', 'Proof-number search'), search: t('搜索证明', 'Search proof'),
       exact: t('残局精解', 'Exact solution'), terminal: t('终局', 'Game over')
@@ -146,6 +154,10 @@ footer{padding-top:15px}
     const confidence = {
       exact: t('精解', 'Exact'), proof: t('已证', 'Proven'), stable: t('稳定', 'Stable'),
       estimate: t('估分', 'Estimate'), uncertain: t('待核实', 'Uncertain'), opening: t('开局', 'Opening')
+    };
+    const reviewReasons = {
+      conflict: t('判断冲突', 'Conflict'), missing: t('实战待证', 'Unproven move'),
+      critical: t('关键手', 'Key move'), unstable: t('首选不稳', 'Unstable leader'), close: t('候选接近', 'Close scores')
     };
     const player = s => s === 1 ? t('红方', 'Red') : t('蓝方', 'Blue');
     const coord = i => i === 'swap' ? t('换边', 'Swap') :
@@ -223,11 +235,22 @@ footer{padding-top:15px}
         `<small>${caption}　${indices.map(coord).join(' / ')}</small>` : '';
       const pair = row.source === 'deep' ? ` (${number(row.bestScore)} / ${number(row.playedScore)})` : '';
       const extra = row.move === row.best ? '' : line(t('实战变化', 'Played line'), row.playedPv, row.move);
+      const check = row.recheck;
+      const recheck = check && Object.hasOwn(reviewReasons, check.reason) ? '<small>' +
+        t('追加复查', 'Recheck') + ' · ' + reviewReasons[check.reason] + ' · ' + number(check.budgetMs) + ' ms · ' +
+        coord(check.initialBest) + ' → ' + coord(check.finalBest) +
+        (check.kept ? t(' · 保留原结果', ' · Kept prior result') : '') + '</small>' : '';
+      const distance = Number.isInteger(row.beforeDistance) && Number.isInteger(row.afterDistance) ?
+        '<small>' + t('最优手数', 'Optimal plies') + ' ' + count(row.beforeDistance) + ' · ' +
+        t('实战手数', 'Played plies') + ' ' + count(row.afterDistance + 1) +
+        (row.lossOfTempo > 0 ? ' · ' + (row.afterDistance + 1 > row.beforeDistance ?
+          t('延迟获胜', 'Win delayed') : t('缩短防守', 'Defense shortened')) + ' ' +
+          count(row.lossOfTempo) + t(' 手', ' plies') : '') + '</small>' : '';
       return `<tbody id="move-${step}"${keys.has(step) ? ' class="flagged"' : ''}>
         <tr><td>${step}</td><td class="played ${side(row.side)}">${player(row.side)} ${coord(row.move)}</td>
           <td>${coord(row.best)}</td><td>${grade}</td><td>${number(row.gap)}</td><td>${duration(row.ms)}</td>
           <td><b>${source}${depth}${proof}${swing}${certainty}</b><small>${why}${pair}${budget}${limit}</small>
-            ${events.length ? '<small>' + events.join(' · ') + '</small>' : ''}${history}
+            ${events.length ? '<small>' + events.join(' · ') + '</small>' : ''}${history}${distance}${recheck}
             ${turns ? '<small>' + t('逐层首选', 'Iteration leaders') + '　' + turns + '</small>' : ''}
             ${connections(row.carrier, t('虚连接所需空格', 'Carrier'))}
             ${connections(row.mustPlay, t('防守交集', 'Mustplay'))}
@@ -262,7 +285,7 @@ footer{padding-top:15px}
   <header>
     <div><b class="brand"><svg aria-hidden="true" width="31" height="22" viewBox="0 0 31 22">
       <path d="M5 0H14L19 8L14 16H5L0 8Z" fill="#cf432e"/>
-      <path d="M17 6H26L31 14L26 22H17L12 14Z" fill="#285ecc"/></svg>HexAxis v1.7.0</b>
+      <path d="M17 6H26L31 14L26 22H17L12 14Z" fill="#285ecc"/></svg>HexAxis v1.8.0</b>
       <h1>${title}</h1></div>
     <p>${size} × ${size}　·　${rows.length} ${t('手', 'moves')}　·　${rules}<br>
       ${deep ? t('深度复盘', 'Deep review') : t('快速复盘', 'Quick review')}</p>
@@ -274,9 +297,9 @@ footer{padding-top:15px}
   <figure>
     ${heading(t('局势走势', 'Evaluation'), t('正值红优　负值蓝优　金点为关键手',
       'Positive favors Red · Negative favors Blue · Gold marks key moves'))}
-    ${chart(plot, keys, t('红方视角的局势评分', 'Evaluation from Red’s perspective'), searchScores)}
-    <p>${t('红蓝实线为静态局势，青色虚线与圆点为搜索结果。未搜索处留空。已证胜负记为 ±98，实际连通记为 ±100。',
-      'Red and blue show static evaluation. Teal dashes and dots show search results, with gaps for missing analysis. Proofs score ±98 and connections ±100.')}</p>
+    ${chart(plot, keys, t('红方视角的局势评分', 'Evaluation from Red’s perspective'), searchScores, proofScores)}
+    <p>${t('红蓝实线为原始快评，青色虚线与圆点为搜索结果。未搜索处留空。菱形标出已证胜负（±98）和实际连通（±100）。',
+      'Red and blue show the original static evaluation. Teal dashes and dots show search results, with gaps for missing analysis. Diamonds mark proven outcomes (±98) and connections (±100).')}</p>
   </figure>
   <figure>
     ${heading(t('逐手用时', 'Time per move'), peak ?

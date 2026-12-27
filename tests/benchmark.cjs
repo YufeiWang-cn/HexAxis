@@ -6,6 +6,7 @@ const rules = require('../src/rules.js');
 const ai = require('../src/ai.js');
 const review = require('../src/review.js');
 const report = require('../src/report.js');
+const { proveFrontier } = require('../src/search.js');
 const N = 5, cells = Array.from({ length: N * N }, (_, i) => i);
 const seed = 20260504;
 let state = seed;
@@ -133,6 +134,50 @@ for (const name of ['wrongMove','wrongBest','noWinningBest','wrongChart','wrongP
   assert.equal(counts[name], 0, name);
 }
 
+// A 19-cell challenge, with an independently verified unique win. Surround
+// the board with connected strips of each player's own target edges. This
+// preserves the game tree without introducing an extra legal placement.
+const middle = rules.replay(5, [24, 2, 12, 18, 19, 14], false).cells;
+function frame(input, size) {
+  const width = size + 2;
+  const board = new Uint8Array(width * width);
+  for (let k = 0; k < width - 1; k++) {
+    board[k] = board[board.length - 1 - k] = 1;
+    board[(k + 1) * width] = board[board.length - 1 - (k + 1) * width] = 2;
+  }
+  input.forEach((v, i) => { board[(Math.floor(i / size) + 1) * width + 1 + i % size] = v; });
+  return board;
+}
+
+// Keep a reproducible work limit independent of processor speed. Rotation
+// and color transposition are solver tests of the same strategic position.
+const coverage = { orientations: 0, correct: 0, maxVisits: 0, budget: 120000 };
+const challenges = [];
+for (let size = 5, input = middle; size <= 13; input = frame(input, size), size += 2) {
+  const key = (input.length - 1) / 2 - 1;
+  const transpose = i => i % size * size + Math.floor(i / size);
+  const blue = input.map((_, i) => input[transpose(i)] ? 3 - input[transpose(i)] : 0);
+  for (const side of [1, 2]) {
+    for (const flip of [false, true]) {
+      const cells = (side === 1 ? input : blue).slice();
+      if (flip) cells.reverse();
+      let move = side === 1 ? key : transpose(key);
+      if (flip) move = input.length - 1 - move;
+      const result = proveFrontier(cells, side, -1, visits => {
+        coverage.maxVisits = Math.max(coverage.maxVisits, visits);
+        return visits <= coverage.budget;
+      });
+      coverage.orientations++;
+      assert.equal(result?.winner, side, 'Missing or wrong winner on ' + size);
+      assert.equal(result.move, move, 'Missed unique winning connection');
+      coverage.correct++;
+    }
+  }
+  if (size <= 7) challenges.push({ cells: input, size, played: key - size, wins: [key] });
+}
+assert.equal(coverage.correct, 20);
+console.log(coverage);
+
 // Timed runs report actual proof coverage separately. Wall-clock pressure
 // may leave a result unproved, but a claimed win must always be correct.
 // The two 5x5 winning sets were computed by independent exhaustive search.
@@ -142,9 +187,10 @@ const fixtures = [
   { size: 5, cells: rules.replay(5, [10, 4, 13, 14, 23, 21], false).cells,
     played: 15, wins: [7, 8, 16] },
   { size: 7, cells: Uint8Array.from('0200100001011021000002002000020000002010000200100', Number),
-    played: 26, wins: [25] }
+    played: 26, wins: [25] },
+  ...challenges
 ];
-const timed = { attempts: 0, firstProved: 0, replyProved: 0, pairedResponses: 0 };
+const timed = { attempts: 0, correctPicks: 0, firstProved: 0, replyProved: 0, pairedResponses: 0 };
 for (const timeMs of [350, 800, 2000]) {
   for (const { size, cells, played, wins } of fixtures) {
     const before = cells.slice();
@@ -153,6 +199,7 @@ for (const timeMs of [350, 800, 2000]) {
     assert.deepEqual(cells, before);
     assert.equal(answer.budgetMs, timeMs);
     assert.equal(cells[answer.index], 0);
+    if (wins.includes(answer.index)) timed.correctPicks++;
     if (answer.proven) {
       assert.equal(answer.proven, 1);
       assert.ok(wins.includes(answer.index));
@@ -161,7 +208,7 @@ for (const timeMs of [350, 800, 2000]) {
     if (answer.played?.proven) {
       assert.equal(answer.played.index, played);
       assert.equal(answer.played.proven, 2);
-      if (size === 7) assert.deepEqual(answer.played.pv.slice(0, 2), [26, 19]);
+      if (size === 7 && played === 26) assert.deepEqual(answer.played.pv.slice(0, 2), [26, 19]);
       timed.replyProved++;
     }
     if (size === 7 && answer.pairs?.length && answer.played?.pairs?.length) {
@@ -182,3 +229,9 @@ for (const timeMs of [350, 800, 2000]) {
   }
 }
 console.log(timed);
+assert.equal(timed.attempts, 15);
+// Require strong overall coverage even when individual timed runs vary.
+assert.ok(timed.correctPicks >= 13, 'Timed leading moves regressed');
+assert.ok(timed.firstProved >= 12, 'Timed root proof coverage regressed');
+assert.ok(timed.replyProved >= 10, 'Timed refutation coverage regressed');
+assert.ok(timed.pairedResponses >= 2, 'Missing paired virtual responses');

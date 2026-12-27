@@ -185,5 +185,27 @@ test('search scores exclude mate-like bounds, missing data and depth-zero move o
     assert.equal(searchScore(point, trial), null);
   }
   assert.equal(searchScore(point, { score: 440, depth: 3 }), -72);
-  assert.equal(searchScore({ ...point, score: -98, winner: 2 }), -98);
+  const known = { ...point, score: -98, winner: 2 };
+  assert.equal(searchScore(known), null);
+  assert.equal(searchScore(known, { depth: 2, score: -440 }), 72);
+  assert.equal(searchScore(known, { proven: 2, proofType: 'virtual' }), -98);
+});
+
+test('only an exact, legal played line with the matching score proves child distance', () => {
+  const moves = [2, 5, 1, 15, 17, 0, 14, 10, 3, 24, 9, 23, 7, 18, 4];
+  const played = { index: 4, score: 999995, proven: 1, proofType: 'exact', pv: [4, 6, 12, 21, 22] };
+  const inspect = change => timeline()(5, moves, 14, { played: { ...played, ...change } })[15];
+  const child = inspect({});
+  assert.equal(child.solved, true);
+  assert.equal(child.distance, 4);
+  assert.equal(child.winner, 1);
+  assert.deepEqual(child.pv, [6, 12, 21, 22]);
+  for (const change of [{ score: -999995 }, { score: 999994 }, { proven: 2 },
+    { pv: [4, 6, 12], score: 999997 }, { pv: [4, 6, 12, 6, 22] },
+    { pv: [4, 6, 12, 21, 22, 8, 11], score: 999993 }, { pv: [4, 6, 12, 21, 17] }]) {
+    assert.equal(inspect(change).winner, undefined);
+  }
+  const partial = inspect({ proofType: 'search' });
+  assert.equal(partial.winner, 1);
+  assert.equal(partial.distance, undefined);
 });

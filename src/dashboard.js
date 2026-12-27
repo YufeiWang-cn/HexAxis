@@ -15,7 +15,7 @@
 
   function evaluation(view, report, name) {
     const root = view.querySelector('.review-plot');
-    const { scores, searchScores, rows } = report, end = rows.length;
+    const { staticScores, searchScores, proofScores, rows } = report, end = rows.length;
     const x = i => (8 + 434 * i / Math.max(1, end)).toFixed(2);
     const y = v => (52 - v * .44).toFixed(2);
     function series(values, type) {
@@ -31,16 +31,43 @@
       return '<g class="' + type + '"><path d="' + path + '"/>' + dots + '</g>';
     }
     const modes = ['bothCurves', 'staticCurve', 'searchCurve'];
+    const marks = proofScores.map((v, i) => Number.isFinite(v) ?
+      '<path transform="translate(' + x(i) + ' ' + y(v) + ')" class="diamond s' + (v > 0 ? 1 : 2) +
+      '" d="M0 -4L4 0L0 4L-4 0Z"><title>#' + i + ' · ' + t('proofMarks') + ' ' + v + '</title></path>' : '').join('');
     root.innerHTML = '<div class="curve-head"><h3>' + t('curveHeading') + '</h3><div class="switcher">' +
       modes.map(key => '<button data-curve="' + key + '">' + t(key) + '</button>').join('') +
       '</div></div><svg viewBox="0 0 450 104" role="img" aria-label="' + t('curveGuide') + '">' +
       '<defs><linearGradient id="depthColors" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="104">' +
       '<stop offset=".5" stop-color="var(--red)"/><stop offset=".5" stop-color="var(--blue)"/></linearGradient></defs>' +
-      '<path stroke="var(--stroke)" d="M8 52H442"/>' + series(scores, 'staticCurve') +
-      series(searchScores, 'searchCurve') + '</svg><small>' + t('curveGuide') + '</small>';
+      '<path stroke="var(--stroke)" d="M8 52H442"/>' + series(staticScores, 'staticCurve') +
+      series(searchScores, 'searchCurve') + '<g class="proofMarks">' + marks + '</g>' +
+      '<path class="probe" d="M0 5V99"/></svg><small>' + t('curveGuide') + '</small>' +
+      '<div class="readout"><b></b><span></span><button type="button">' + t('openPly') + '</button></div>' +
+      '<input type="range" min="0" max="' + end + '" step="1" aria-label="' + t('reviewPoint') + '">';
+    const range = root.querySelector('input'), plot = root.querySelector('svg');
+    const readout = root.querySelector('.readout'), button = readout.querySelector('button');
+    function inspect(i) {
+      range.value = i;
+      const move = i ? '#' + i + ' ' + name(rows[i - 1].move) : t('opening');
+      const values = [staticScores[i], searchScores[i], proofScores[i]];
+      const text = ['staticCurve', 'searchCurve', 'proofMarks'].map((key, j) =>
+        t(key) + ' ' + (Number.isFinite(values[j]) ? values[j] : '–')).join(' · ');
+      root.querySelector('.probe').setAttribute('transform', 'translate(' + x(i) + ' 0)');
+      readout.querySelector('b').textContent = move;
+      readout.querySelector('span').textContent = text;
+      range.setAttribute('aria-valuetext', move + ' · ' + text);
+      button.disabled = !i;
+      button.dataset.inspect = i;
+    }
+    range.oninput = () => inspect(+range.value);
+    plot.onclick = e => {
+      const box = plot.getBoundingClientRect();
+      inspect(Math.min(end, Math.max(0, Math.round(((e.clientX - box.left) * 450 / box.width - 8) * end / 434))));
+    };
+    inspect(report.highlight || end);
     function show(key) {
       root.dataset.visible = key;
-      for (const button of root.querySelectorAll('button')) {
+      for (const button of root.querySelectorAll('[data-curve]')) {
         button.setAttribute('aria-pressed', String(button.dataset.curve === key));
       }
     }
@@ -60,6 +87,7 @@
         (c.index === row.move ? ' ✓' : '') + '</span><strong>' + metric + '</strong></div>';
     }).join('');
     const tags = [t('confidence_' + row.confidence), t('depth') + ' ' + row.depth];
+    if (row.proofType && ['proof', 'exact'].includes(row.confidence)) tags.push(t('proof_' + row.proofType));
     if (row.budgetMs != null) tags.push(t('budget') + ' ' + row.budgetMs + ' ms');
     if (row.limited) tags.push(t('limited'));
     return '<p class="rank-meta">' + tags.join(' · ') + '</p>' +
@@ -69,13 +97,13 @@
       (row.carrier.length ? '<p>' + t('routeProof') + '　' + row.carrier.map(name).join(' ') + '</p>' : '');
   }
 
-  function card(stats, side) {
+  function card(stats, side, total) {
     const hit = stats.n ? Math.round(stats.hits * 100 / stats.n) + '%' : '–';
     const bar = stats.distribution.map((count, i) => count ?
       '<span class="g' + i + '" style="flex:' + count + '" title="' + t(grades[i]) + ' × ' + count + '"></span>' : '').join('');
     const details = [['agree', hit], ['missedNow', stats.misses], ['ms', duration(stats.ms)]];
     return '<div class="summary-card s' + side + '"><div class="summary-name"><b>' + t('name' + side) +
-      '</b><small>' + t('rated') + ' ' + stats.n + '</small></div><div class="accuracy"><strong>' +
+      '</b><small>' + t('rated') + ' ' + stats.n + ' / ' + total + '</small></div><div class="accuracy"><strong>' +
       accuracy(stats) + '</strong> ' + t('accuracy') + '</div><div class="distribution">' + bar + '</div>' +
       '<div class="metrics">' + details.map(([key, value]) => '<span>' + t(key) + '<b>' + value +
         '</b></span>').join('') + '</div><div class="turning">' + t('lostWins') + ' ' + stats.lostWins +
@@ -104,7 +132,8 @@
         ' #' + highlight + ' · ' + t('name' + key.side) + ' ' + name(key.move) + alt + '<b>' + t(issue) +
         '</b>' + icon('next') + '</button>';
     }
-    return '<div class="summary-pair">' + card(players[1], 1) + card(players[2], 2) +
+    const red = rows.filter(r => r.color === 1).length;
+    return '<div class="summary-pair">' + card(players[1], 1, red) + card(players[2], 2, rows.length - red) +
       '</div><div class="grade-key">' + hist + '</div>' + callout +
       (deep ? '<section class="review-plot"></section>' : '') +
       '<h3>' + t('byPhase') + '</h3><div class="phase-table">' + phaseRows.join('') +
@@ -134,8 +163,17 @@
       const score = row.source === 'deep' ? '<p>' + t('depth') + ' ' + row.depth + ' · ' +
         t('played') + ' ' + row.playedScore + ' · ' + t('best') + ' ' + row.bestScore + ' · Δ' + row.gap +
         ' ' + t('searchUnits') + '</p>' : '';
+      const check = row.recheck;
+      const recheck = check ? '<p class="check-note">' + t('verifiedExtra') + ' · ' + t('extra_' + check.reason) +
+        ' · ' + check.budgetMs + ' ms · ' + name(check.initialBest) + ' → ' + name(check.finalBest) +
+        (check.kept ? ' · ' + t('retained') : '') + '</p>' : '';
+      const distance = Number.isInteger(row.beforeDistance) && Number.isInteger(row.afterDistance) ?
+        '<p class="distance-note">' + t('distanceBest') + ' ' + row.beforeDistance + ' · ' +
+        t('distancePlayed') + ' ' + (row.afterDistance + 1) + (row.lossOfTempo > 0 ?
+          ' · ' + t(row.afterDistance + 1 > row.beforeDistance ? 'winDelayed' : 'defenseLost') +
+          ' ' + row.lossOfTempo + ' ' + t('plies') : '') + '</p>' : '';
       return '<div class="evidence" id="evidence' + row.step + '" hidden><b>' + title + '</b>' +
-        '<p>' + history + '</p>' + score + (row.pv.length ? '<p>' + t('best') + '　' +
+        '<p>' + history + '</p>' + score + distance + recheck + (row.pv.length ? '<p>' + t('best') + '　' +
           row.pv.slice(0, 9).map(name).join(' → ') + '</p>' : '') +
         (row.playedPv?.length && row.move !== row.best ? '<p>' + t('played') + '　' +
           row.playedPv.slice(0, 9).map(name).join(' → ') + '</p>' : '') + research(row, name) + '</div>';
@@ -173,13 +211,28 @@
     view.onclick = e => {
       const button = e.target.closest('button');
       if (!button) return;
-      const { before, after, star, filter: next, detail } = button.dataset;
+      const { before, after, star, filter: next, detail = button.dataset.inspect } = button.dataset;
       if (before) jump(+before - 1);
       else if (after) jump(+after);
       else if (detail) {
+        const fromPlot = !!button.closest('.review-plot');
+        if (fromPlot && !id('evidence' + detail)) {
+          filter = 'allMoves';
+          redraw();
+        }
         const panel = id('evidence' + detail);
-        panel.hidden = !panel.hidden;
-        button.setAttribute('aria-expanded', String(!panel.hidden));
+        if (!panel) return;
+        panel.hidden = !fromPlot && !panel.hidden;
+        const control = list.querySelector('[data-detail="' + detail + '"]');
+        control.setAttribute('aria-expanded', String(!panel.hidden));
+        if (fromPlot) {
+          control.focus({ preventScroll: true });
+          control.closest('.rated-row').scrollIntoView({ block: 'start', behavior: 'instant' });
+        } else if (deep && !panel.hidden) {
+          const slider = view.querySelector('.review-plot input');
+          slider.value = detail;
+          slider.oninput();
+        }
       }
       else if (star) {
         const top = list.scrollTop;
