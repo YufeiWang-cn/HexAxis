@@ -23,6 +23,8 @@
     if (proven !== undefined && (!proofs.has(proofType) || !score ||
         proven !== (score > 0 ? side : 3 - side))) return false;
     if (solved && (proofType !== 'exact' || !proven)) return false;
+    if (played?.proven && (!proofs.has(played.proofType) || !played.score ||
+        played.proven !== (played.score > 0 ? side : 3 - side))) return false;
 
     // Alternative lines may share moves, but each starts at its own candidate.
     const seen = new Set();
@@ -30,6 +32,8 @@
     let previous = score;
     for (const choice of candidates) {
       if (!free(choice?.index) || !Number.isFinite(choice.score) || choice.score > previous) return false;
+      if (choice.proven && (!proofs.has(choice.proofType) || !choice.score ||
+          choice.proven !== (choice.score > 0 ? side : 3 - side))) return false;
       if (choice.pv !== undefined && !validLine(choice.pv, choice.index, cells)) return false;
       previous = choice.score;
       seen.add(choice.index);
@@ -148,7 +152,7 @@
     return Object.freeze({ run, cancel, close });
   }
 
-  const api = Object.freeze({ create, prefer });
+  const api = Object.freeze({ create, prefer, validAnalysis });
   if (typeof module === 'object') module.exports = api;
   else globalThis.HexEngine = api;
 })();

@@ -7,7 +7,7 @@
 })(globalThis, function (rules, searchTools, resistance, virtual) {
   'use strict';
 
-  const { WIN, Table, keyOf, solve, prove } = searchTools;
+  const { WIN, Table, keyOf, MAX_EXACT, solve, prove, prove5 } = searchTools;
   // An outcome certificate is not a distance-to-win score.
   const PROVEN = 750000;
   const FAR = 255;
@@ -74,8 +74,7 @@
       this.index = index;
       if (previous === undefined) return true;
       if (this.streak === 1) this.set(this.cap, 'unstable');
-      // Require a repeated leader. Ordinary PVS may only supply proofs
-      // against alternatives. Only full-window analysis supplies a gap.
+      // Require a repeated leader and an exact comparison of the top two.
       if (this.streak === 2) {
         if (onlySurvivor || gap !== null && gap >= 160) {
           this.set(Math.max(Math.ceil(elapsed), this.ms * .9), 'clear');
@@ -473,12 +472,34 @@
     let remaining = 0, nodes = 0;
     for (const cell of cells) if (!cell) remaining++;
     const budget = new SearchBudget(start, options, config, board.n, remaining);
+    const iterations = [];
+    let carrier = [], pairs = [], mustPlay = [], counter;
     const diagnostics = { scouts: 0, researches: 0, retries: 0, network: false, virtual: false,
-      mustPlay: null, dfpnNodes: 0, deadCells: 0 };
+      mustPlay: null, dfpnNodes: 0, bitNodes: 0, deadCells: 0, verifiedGap: null, widenedBy: 0 };
     function complete(answer) {
       if (answer.solved) {
         answer.proven = answer.score > 0 ? side : foe;
         answer.proofType = 'exact';
+      }
+      if (analysis) {
+        answer.carrier = carrier;
+        answer.pairs = pairs;
+        answer.mustPlay = mustPlay;
+        answer.iterations = iterations;
+        if (played >= 0 && answer.proven && answer.index === played && !answer.played?.proven) {
+          answer.played = { index: played, score: answer.score, pv: answer.pv.slice(),
+            proven: answer.proven, proofType: answer.proofType, carrier, pairs };
+        }
+        // The extra proof pass may refute a highly ranked static move.
+        // Don't show two different evaluations of that move in one review.
+        if (answer.played?.proven && played !== answer.index && !answer.solved) {
+          answer.candidates = answer.candidates.map(c => c.index === played ? answer.played : c)
+            .sort((a, b) => b.score - a.score);
+        }
+        if (iterations.length && iterations.at(-1).depth === answer.depth) {
+          // A virtual or endgame proof can supersede the heuristic leader.
+          Object.assign(iterations.at(-1), { index: answer.index, score: answer.score });
+        }
       }
       return { ...answer, nodes, budgetMs: budget.ms, budgetReason: budget.reason,
         stats: { ...diagnostics, hits: table.hits, reused: table.reused, entries: table.entries.size } };
@@ -526,14 +547,22 @@
 
     const views = [null, new Connection(board, cells, 1), new Connection(board, cells, 2)];
     const enhanced = config !== settings.easy;
-    if (remaining <= 8) {
+    if (remaining <= MAX_EXACT) {
       // A solved root is available even when no new nodes can be searched.
+      // Above eight empties reserve time for a proof-only attempt and a
+      // normal search. A failed distance search publishes no partial root.
+      const share = remaining <= 8 ? 1 : remaining === 9 ? .75 :
+        remaining === 10 ? .5 : remaining === 11 ? .35 : .22;
+      const until = start + budget.ms * share;
       const exact = solve(cells, side, views, table, remaining, () => {
-        if (!enhanced || now() >= budget.deadline) return false;
+        if (!enhanced || now() >= until) return false;
         nodes++;
         return true;
-      }, analysis);
-      if (exact) return complete(exact);
+      }, analysis, played);
+      if (exact) {
+        if (exact.forced && nodes <= 1) budget.set(config.min, 'forced');
+        return complete(exact);
+      }
     }
     const moves = Array.from({ length: remaining }, () => new Uint8Array(board.n));
     const lines = Array.from({ length: remaining + 1 }, () => []);
@@ -544,16 +573,31 @@
     const history = [null, new Uint16Array(board.n), new Uint16Array(board.n)];
     const weights = new Float32Array(board.n);
     let result, candidates, actual, solvedBlock = false, onlySurvivor = false;
-    let restriction, certificate;
+    let restriction, certificate, verifyPair;
 
     // Keep an independently proved strategy even if a shallow static
     // estimate prefers a different move, or the first iteration expires.
     function certified(answer) {
+      if (counter) {
+        const after = input.slice();
+        after[played] = side;
+        const line = virtual.witness(after, size, foe, counter, () => now() < budget.deadline);
+        answer.played = { ...line, index: played, pv: [played, ...line.pv],
+          proven: foe, proofType: 'virtual', score: -PROVEN };
+      }
       if (!certificate) return answer;
-      const { winner, type, move, pv } = certificate;
+      const { winner, type, move, threat } = certificate;
+      if (certificate.played) {
+        answer.played = { ...certificate.played,
+          score: certificate.played.proven === side ? PROVEN : -PROVEN };
+      }
       if (answer.proven === side && winner === side && answer.index !== move) return answer;
       const index = move ?? answer.index;
       const choice = answer.candidates.find(c => c.index === index);
+      let pv = certificate.pv;
+      if (analysis && threat) {
+        ({ carrier, pairs, pv } = virtual.witness(input, size, side, threat, () => now() < budget.deadline));
+      }
       // The proof witness can differ from the line at the last search
       // depth. Never attach that other line's mate distance to it.
       const score = winner === side ? PROVEN : -PROVEN;
@@ -601,7 +645,8 @@
         const attack = virtual.analyze(cells, size, side);
         diagnostics.virtual = true;
         const key = attack.threats[0]?.key ?? attack.connection?.[0];
-        if (key !== undefined) certificate = { winner: side, type: 'virtual', move: key };
+        if (key !== undefined) certificate = { winner: side, type: 'virtual', move: key,
+          threat: attack.threats[0] || { key, carrier: attack.connection } };
         if (now() >= budget.deadline) return bonus;
         const defense = virtual.analyze(cells, size, foe);
         const mask = virtual.mustPlay(defense.threats, board.n);
@@ -613,11 +658,13 @@
           certificate = null;
           return bonus;
         }
+        if (played >= 0) counter = defense.threats.find(t => !t.carrier.includes(played));
         if (defense.connection || mask && !mask.some((ok, i) => ok && legalDefense(i))) {
           certificate = { winner: foe, type: 'virtual' };
         } else if (mask) {
           restriction = mask;
-          diagnostics.mustPlay = mask.reduce((sum, ok, i) => sum + (ok && legalDefense(i) ? 1 : 0), 0);
+          mustPlay = Array.from(mask.keys()).filter(i => mask[i] && legalDefense(i));
+          diagnostics.mustPlay = mustPlay.length;
         }
         for (let i = 0; i < board.n; i++) bonus[i] += attack.priority[i] + .9 * defense.priority[i];
       }
@@ -626,10 +673,15 @@
 
     // Widen for open positions and narrow as the board fills. Exact tactical
     // defenses and bridge repairs survive both filters, including at depth.
-    function order(us, them, ply, preferred) {
+    function order(us, them, ply, preferred, depth) {
       const list = moves[ply], left = remaining - ply;
       const width = ply === 0 ? config.root : ply === 1 ? config.reply : config.later;
-      const limit = left <= 10 ? left : Math.ceil(width * (0.65 + 0.35 * left / board.n));
+      // Reconsider excluded quiet moves at deeper roots. Tactical carriers
+      // keep their protection, and descendants keep the normal PVS width.
+      const extra = !ply && config === settings.hard && !them.line && !restriction && left > 10
+        ? Math.min(6, Math.max(0, depth - 2) * 2) : 0;
+      const limit = left <= 10 ? left : Math.ceil(width * (0.65 + 0.35 * left / board.n)) + extra;
+      if (extra) diagnostics.widenedBy = extra;
       if (!ply && !strategy) strategy = plan(them);
       const staticRoot = !ply && !result;
       const keep = i => them.line || us.tactical[i] || them.tactical[i] || i === preferred ||
@@ -713,7 +765,7 @@
         // We cannot win now and every other move loses on their next turn.
         // Only this immediate block can inherit the exact child result.
         // Probe before descending: depth one and zero time skip child keys.
-        if (!ply && left <= 9) {
+        if (!ply && left <= MAX_EXACT + 1) {
           cells[first] = player;
           const reply = table.get(keyOf(cells, opponent));
           cells[first] = 0;
@@ -754,7 +806,7 @@
           }
           return Math.round(score);
         }
-        count = order(us, them, ply, hit ? hit.move : -1);
+        count = order(us, them, ply, hit ? hit.move : -1, depth);
         if (!count) {
           winners[ply] = opponent;
           // All moves lose. Stop every three-ply fork if we can leave
@@ -791,7 +843,14 @@
         result = { ...fallback[0], depth: 0, pv: [list[0]], candidates: fallback };
         // Give the proof search only part of the remaining budget. Its
         // preferred list may be selective, but the proof tree never is.
-        if (!certificate && enhanced && remaining > 8 && remaining <= 16) {
+        if (!certificate && enhanced && size === 5 && remaining >= 17 && remaining <= 19) {
+          const begin = now(), until = begin + (budget.deadline - begin) * .65;
+          if (until > begin) certificate = prove5(cells, side, played, visits => {
+            nodes += visits - diagnostics.bitNodes;
+            diagnostics.bitNodes = visits;
+            return now() < until;
+          });
+        } else if (!certificate && enhanced && remaining > 8 && remaining <= 16) {
           // With more empty cells the proof tree grows faster, so reserve
           // more of the clock for fallback iterative deepening.
           const share = remaining <= 12 ? .45 : remaining <= 14 ? .35 : .25;
@@ -823,6 +882,8 @@
       // Ranking and randomization both need comparable scores. A bound
       // from a pruned reply could otherwise win after the noise is added.
       const compare = !ply && analysis;
+      const pair = !ply && verifyPair;
+      let secondBest = -Infinity;
       const noisy = !ply && !analysis && config === settings.easy;
       const fullWindow = compare || noisy;
       // Score a requested move outside the defensive intersection separately.
@@ -835,7 +896,13 @@
         const checkpoint = us.extend(i);
         const childDepth = Math.max(0, depth - 1);
         let score;
-        if (k && !fullWindow && alpha + 1 < beta && Number.isFinite(alpha)) {
+        if (pair) {
+          // At depth two in actual play, establish the best two scores.
+          // Any move that can beat the current runner-up gets a full value.
+          // A fail-high reply only excludes a challenger from this pair.
+          score = -search(childDepth, ply + 1, opponent, -Infinity, -secondBest);
+          secondBest = Math.max(secondBest, Math.min(score, best));
+        } else if (k && !fullWindow && alpha + 1 < beta && Number.isFinite(alpha)) {
           // Principal variation search: only pay for the full window
           // when a challenger improves the bound without cutting off.
           diagnostics.scouts++;
@@ -883,6 +950,9 @@
       }
       if (allLost) winners[ply] = opponent;
       if (!ply) onlySurvivor = !selective && count > 1 && survivors === 1;
+      if (pair && Math.max(Math.abs(best), Math.abs(secondBest)) < WIN / 4) {
+        diagnostics.verifiedGap = best - secondBest;
+      }
       // A filtered list can prove a win, but cannot prove a loss: an omitted
       // defense might work. Keep such scores out of the solved range.
       if (selective && best < -WIN / 2) best = -WIN / 4;
@@ -899,7 +969,8 @@
         candidates = [];
         actual = null;
         let score;
-        if (!analysis && depth > 1 && Math.abs(result.score) < WIN / 4) {
+        verifyPair = !analysis && enhanced && !budget.fixed && depth === 2;
+        if (!analysis && !verifyPair && depth > 1 && Math.abs(result.score) < WIN / 4) {
           const lower = result.score - 96, upper = result.score + 96;
           score = search(depth, 0, side, lower, upper);
           if (score <= lower || score >= upper) {
@@ -922,6 +993,7 @@
           for (const choice of candidates) choice.score = Math.max(score, choice.score);
         }
         result = { index, depth, score, pv, candidates };
+        if (analysis) iterations.push({ depth, index, score });
         if (winners[0]) {
           result.proven = winners[0];
           result.proofType = nodes === 1 ? 'tactic' : 'search';
@@ -931,7 +1003,7 @@
           if (nodes === 1) budget.set(config.min, 'forced');
           break;
         }
-        const gap = analysis && candidates.length > 1 &&
+        const gap = verifyPair ? diagnostics.verifiedGap : analysis && candidates.length > 1 &&
           Math.abs(score) < WIN / 4 && Math.abs(candidates[1].score) < WIN / 4
           ? score - candidates[1].score : null;
         if (!budget.another(index, now(), onlySurvivor, gap)) break;

@@ -1,5 +1,5 @@
 'use strict';
-// A reproducible check of the boundary from nine empty cells to eight.
+// Check every placement in 1,000 nine-cell endgames, plus timed tactics.
 // All positions are generated locally. No game files or matches are needed.
 const assert = require('node:assert/strict');
 const rules = require('../src/rules.js');
@@ -42,38 +42,36 @@ function oracle(moves) {
   const memo = new Map(), stones = [0, 0, 0];
   moves.forEach((v, k) => { stones[1 + k % 2] |= 1 << v; });
 
-  function force(red, blue, side) {
+  // Magnitude counts empty cells just BEFORE the winning stone lands.
+  // Maximizing signed magnitude wins early or delays an unavoidable loss.
+  // Walk every legal reply without engine ordering or tactical shortcuts.
+  function value(red, blue, side, left, cell) {
+    if (side === 1) red |= cell;
+    else blue |= cell;
+    if (win(side === 1 ? red : blue, side)) return left;
+    return -force(red, blue, 3 - side, left - 1);
+  }
+  function force(red, blue, side, left) {
     const key = red * (1 << 25) + blue;
     if (memo.has(key)) return memo.get(key);
-    const us = side === 1 ? red : blue, them = side === 1 ? blue : red;
-    const empty = full & ~(us | them);
-    let block = 0;
-    for (let p = empty; p; p &= p - 1) {
-      const cell = p & -p;
-      if (win(us | cell, side)) return true;
-      if (win(them | cell, 3 - side)) block |= cell;
+    let best = -Infinity;
+    for (let p = full & ~(red | blue); p; p &= p - 1) {
+      best = Math.max(best, value(red, blue, side, left, p & -p));
     }
-    if (block && (block & (block - 1))) return false;
-    for (let p = block || empty; p; p &= p - 1) {
-      const cell = p & -p;
-      if (!force(side === 1 ? red | cell : red, side === 2 ? blue | cell : blue, 3 - side)) {
-        memo.set(key, true);
-        return true;
-      }
-    }
-    memo.set(key, false);
-    return false;
+    memo.set(key, best);
+    return best;
   }
   const free = cells.filter(i => !((stones[1] | stones[2]) & (1 << i)));
-  return free.filter(i => {
-    const red = stones[1] | (1 << i);
-    return win(red, 1) || !force(red, stones[2], 2);
-  });
+  const scores = new Map(free.map(i => [i, value(stones[1], stones[2], 1, free.length, 1 << i)]));
+  const best = Math.max(...scores.values());
+  const distance = score => free.length + 1 - Math.abs(score);
+  return { scores, best, distance, wins: free.filter(i => scores.get(i) > 0) };
 }
 
 const seen = new Set();
-const counts = { seed, positions: 0, mixed: 0, uniqueWin: 0, wrongMove: 0,
-  wrongBest: 0, noWinningBest: 0, wrongChart: 0, wrongProof: 0 };
+const counts = { seed, positions: 0, mixed: 0, uniqueWin: 0, allWin: 0, allLost: 0,
+  placements: 0, fastestWins: 0, longestDefenses: 0, wrongMove: 0, wrongBest: 0,
+  noWinningBest: 0, wrongChart: 0, wrongProof: 0, wrongDistance: 0, wrongGrade: 0 };
 for (let trials = 0; seen.size < 1000 && trials < 12000; trials++) {
   const moves = sample();
   let board;
@@ -82,33 +80,105 @@ for (let trials = 0; seen.size < 1000 && trials < 12000; trials++) {
   if (board.winner || seen.has(key) || [1, 2].some(s => review.route(board.cells, N, s).wins.length)) continue;
   seen.add(key);
   counts.positions++;
-  const wins = oracle(moves);
-  if (!wins.length || wins.length === 9) continue;
-  counts.mixed++;
+  const { scores, best, distance, wins } = oracle(moves);
+  const mixed = wins.length > 0 && wins.length < 9;
+  if (mixed) counts.mixed++;
+  else if (wins.length) counts.allWin++;
+  else counts.allLost++;
   if (wins.length === 1) counts.uniqueWin++;
   const play = ai.chooseMove(board.cells, N, 1, { level: 'hard' });
-  if (!wins.includes(play.index)) counts.wrongMove++;
   const scan = ai.chooseMove(board.cells, N, 1, { level: 'hard', analysis: true, timeMs: 800 });
-  if (review.timeline()(N, moves, 16, scan)[16].score < 0) counts.wrongChart++;
+  const winner = best > 0 ? 1 : 2;
+  if (wins.length && !wins.includes(play.index)) counts.wrongMove++;
+  if (scores.get(play.index) === best) {
+    if (wins.length) counts.fastestWins++;
+    else counts.longestDefenses++;
+  }
+  for (const result of [play, scan]) {
+    if (!result.solved || result.proven !== winner || scores.get(result.index) !== best ||
+        result.pv.length !== distance(best)) counts.wrongDistance++;
+  }
+  const chart = review.timeline()(N, moves, 16, scan)[16];
+  if (chart.winner !== winner || Math.sign(chart.score) !== Math.sign(best)) counts.wrongChart++;
   const timeline = review.timeline(ai.evaluate, 500);
+  const root = timeline(N, moves)[16];
+  if (root.winner !== winner || root.distance !== distance(best) || scores.get(root.best) !== best) {
+    counts.wrongDistance++;
+  }
   let top = 0, correct = 0;
-  for (const cell of cells) {
-    if (board.cells[cell]) continue;
+  for (const [cell, score] of scores) {
+    counts.placements++;
     const line = [...moves, cell], points = timeline(N, line);
     const row = report.grade(points, N, line, 16, false);
-    if (points[17].winner !== (wins.includes(cell) ? 1 : 2)) counts.wrongProof++;
+    if (points[17].winner !== (score > 0 ? 1 : 2)) counts.wrongProof++;
+    if (points[17].distance !== distance(score) - 1) counts.wrongDistance++;
+    if ((row.grade === 0) !== (score === best)) counts.wrongGrade++;
     if (row.grade === 0) {
       top++;
       if (wins.includes(cell)) correct++;
     }
   }
-  if (top !== correct) counts.wrongBest++;
-  if (!correct) counts.noWinningBest++;
+  // Preserve the original mixed-position metrics. On forced losses, the
+  // longest possible defense is the correct choice and deserves top grade.
+  if (mixed && top !== correct) counts.wrongBest++;
+  if (mixed && !correct) counts.noWinningBest++;
 }
 console.log(counts);
 assert.equal(counts.positions, 1000);
 assert.equal(counts.mixed, 497);
 assert.equal(counts.uniqueWin, 92);
-for (const name of ['wrongMove','wrongBest','noWinningBest','wrongChart','wrongProof']) {
+assert.equal(counts.placements, 9000);
+assert.equal(counts.fastestWins + counts.longestDefenses, counts.positions);
+for (const name of ['wrongMove','wrongBest','noWinningBest','wrongChart','wrongProof','wrongDistance','wrongGrade']) {
   assert.equal(counts[name], 0, name);
 }
+
+// Timed runs report actual proof coverage separately. Wall-clock pressure
+// may leave a result unproved, but a claimed win must always be correct.
+// The two 5x5 winning sets were computed by independent exhaustive search.
+const fixtures = [
+  { size: 5, cells: rules.replay(5, [21, 0, 9, 13, 24, 23], false).cells,
+    played: 4, wins: [6, 7, 8, 12, 14, 15, 16] },
+  { size: 5, cells: rules.replay(5, [10, 4, 13, 14, 23, 21], false).cells,
+    played: 15, wins: [7, 8, 16] },
+  { size: 7, cells: Uint8Array.from('0200100001011021000002002000020000002010000200100', Number),
+    played: 26, wins: [25] }
+];
+const timed = { attempts: 0, firstProved: 0, replyProved: 0, pairedResponses: 0 };
+for (const timeMs of [350, 800, 2000]) {
+  for (const { size, cells, played, wins } of fixtures) {
+    const before = cells.slice();
+    const answer = ai.chooseMove(cells, size, 1, { level: 'hard', analysis: true, played, timeMs });
+    timed.attempts++;
+    assert.deepEqual(cells, before);
+    assert.equal(answer.budgetMs, timeMs);
+    assert.equal(cells[answer.index], 0);
+    if (answer.proven) {
+      assert.equal(answer.proven, 1);
+      assert.ok(wins.includes(answer.index));
+      timed.firstProved++;
+    }
+    if (answer.played?.proven) {
+      assert.equal(answer.played.index, played);
+      assert.equal(answer.played.proven, 2);
+      if (size === 7) assert.deepEqual(answer.played.pv.slice(0, 2), [26, 19]);
+      timed.replyProved++;
+    }
+    if (size === 7 && answer.pairs?.length && answer.played?.pairs?.length) {
+      for (const [proof, player, key] of [[answer, 1, 25], [answer.played, 2, 19]]) {
+        const used = [key, ...proof.pairs.flat()];
+        assert.equal(new Set(used).size, used.length);
+        assert.ok(used.every(i => !cells[i] && i !== played));
+        for (let mask = 0; mask < 2 ** proof.pairs.length; mask++) {
+          const copy = cells.slice();
+          if (player === 2) copy[played] = 1;
+          copy[key] = player;
+          proof.pairs.forEach((pair, i) => { copy[pair[(mask >> i) & 1]] = player; });
+          assert.ok(rules.winningPath(copy, size, player).length);
+        }
+      }
+      timed.pairedResponses++;
+    }
+  }
+}
+console.log(timed);

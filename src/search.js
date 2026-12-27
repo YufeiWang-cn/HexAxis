@@ -8,6 +8,7 @@
 })(globalThis, () => {
   'use strict';
   const WIN = 1000000;
+  const MAX_EXACT = 12;
   const keyOf = (cells, side) => String.fromCharCode(side) + String.fromCharCode.apply(null, cells);
 
   class Table {
@@ -46,7 +47,7 @@
   // is its own inverse. A transpose exchanges both colors AND the player to
   // move, so the score from the mover's perspective does not change sign.
   function exactRoot(cells, side, table, remaining, analysis, key) {
-    if (table.capacity === 0 || remaining > 8 || remaining < 1) return null;
+    if (table.capacity === 0 || remaining > MAX_EXACT || remaining < 1) return null;
     const exact = entry => entry?.solved === true && entry.bound === 0 && entry.depth === remaining &&
       entry.pv?.length > 0 && entry.pv.length <= remaining &&
       entry.pv.length === WIN - Math.abs(entry.score) && entry.index === entry.pv[0];
@@ -69,6 +70,7 @@
       const remap = choice => ({ index: map(choice.index), score: choice.score, pv: choice.pv.map(map) });
       const result = { ...entry, ...remap(entry), move: map(entry.move) };
       if (entry.candidates) result.candidates = entry.candidates.map(remap);
+      if (entry.ranked) result.ranked = entry.ranked.map(remap);
       if (!analysis) return result;
       if (!result.candidates) {
         fallback ??= result;
@@ -80,15 +82,15 @@
       if (result.score !== direct.score) continue;
       const first = { index: direct.index, score: direct.score, pv: direct.pv };
       const rest = result.candidates.filter(c => c.index !== first.index);
-      return { ...direct, candidates: [first, ...rest].slice(0, result.candidates.length) };
+      return { ...direct, candidates: [first, ...rest].slice(0, result.candidates.length), ranked: result.ranked };
     }
     return fallback;
   }
 
-  // At most eight free cells. Solve to physical connection, with no width
+  // Solve to physical connection, with no width
   // cutoffs or static scores. Distances are relative to each cached position.
   // A move that leaves an immediate win loses in two plies at best.
-  function solve(cells, side, views, table, remaining, tick, analysis) {
+  function solve(cells, side, views, table, remaining, tick, analysis, played = -1) {
     let count = 0;
     const rootKey = keyOf(cells, side);
     const prior = exactRoot(cells, side, table, remaining, analysis, rootKey);
@@ -124,7 +126,10 @@
           cells[i] = player;
           const mark = us.extend(i);
           let child;
-          try { child = visit(3 - player, left - 1, false); }
+          try {
+            const forced = root && blocks.length === 1 && table.get(keyOf(cells, 3 - player));
+            child = forced?.solved ? forced : visit(3 - player, left - 1, false);
+          }
           finally {
             us.restore(mark);
             cells[i] = 0;
@@ -135,10 +140,14 @@
           if (score === WIN - 3 && !root) break;
         }
       }
-      const entry = { ...best, move: best.index, solved: true, depth: left, bound: 0 };
+      const entry = { ...best, move: best.index, solved: true, depth: left, bound: 0,
+        forced: !wins.length && blocks.length === 1 };
       if (root && analysis) {
         choices.sort((a, b) => b.score - a.score);
         entry.candidates = choices.slice(0, 5);
+        // A later review may ask for a different played move on this root.
+        // Keep the entire exact ranking private even when the UI shows five.
+        entry.ranked = choices;
       }
       table.put(key, entry);
       return entry;
@@ -150,8 +159,12 @@
     if (!result?.solved) return null;
     const { index, score, pv } = result;
     const choices = analysis && result.candidates || [result];
-    return { index, score, pv: pv.slice(), nodes: count, depth: pv.length, solved: true,
-      candidates: choices.map(({ index, score, pv }) => ({ index, score, pv: pv.slice() })) };
+    const answer = { index, score, pv: pv.slice(), nodes: count, depth: pv.length, solved: true,
+      forced: !!result.forced, candidates: choices.map(({ index, score, pv }) => ({ index, score, pv: pv.slice() })) };
+    const actual = analysis && played >= 0 && result.ranked?.find(c => c.index === played);
+    if (actual) answer.played = { ...actual, pv: actual.pv.slice(),
+      proven: actual.score > 0 ? side : 3 - side, proofType: 'exact' };
+    return answer;
   }
 
   // Depth-first proof-number search. Each node asks whether the player
@@ -251,5 +264,99 @@
     return { winner: root.pn === 0 ? side : 3 - side, move: root.pv[0], pv: root.pv, type: 'dfpn' };
   }
 
-  return { Table, keyOf, WIN, solve, prove };
+  // A 5x5 position fits in two 25-bit masks. This proof pass only answers
+  // who can force a win. It never writes distance scores into the main TT.
+  const west = 0x108421, east = west << 4, full = (1 << 25) - 1;
+  const order5 = [12, 7, 17, 8, 16, 11, 13, 6, 18, 3, 21, 14, 10, 2, 22,
+    9, 15, 4, 20, 1, 23, 5, 19, 0, 24].map(i => 1 << i);
+  function near5(bits) {
+    return ((bits & ~east) << 1) | ((bits & ~west) >>> 1) |
+      (bits << 5) | (bits >>> 5) | ((bits & ~east) >>> 4) | ((bits & ~west) << 4);
+  }
+  function reach5(stones, edge) {
+    let group = edge & stones, next;
+    while ((next = group | (stones & near5(group))) !== group) group = next;
+    return edge | near5(group);
+  }
+  function wins5(stones, player, free) {
+    const red = player === 1;
+    return free & reach5(stones, red ? 31 : west) & reach5(stones, red ? 31 << 20 : east);
+  }
+  function prove5(cells, side, played, tick) {
+    const memo = new Map(), expired = {};
+    let ours = 0, theirs = 0, visits = 0;
+    for (let i = 0; i < 25; i++) {
+      if (cells[i] === side) ours |= 1 << i;
+      else if (cells[i]) theirs |= 1 << i;
+    }
+    // A positive move bit wins for the current player. A negative bit
+    // indicates a proved loss and records a legal defensive continuation.
+    function visit(us, them, player) {
+      if ((visits++ & 127) === 0 && (!tick(visits) || memo.size >= 120000)) throw expired;
+      const key = us * (1 << 25) + them, hit = memo.get(key);
+      if (hit !== undefined) return hit;
+      const free = full ^ (us | them), other = 3 - player;
+      const win = wins5(us, player, free);
+      if (win) return win & -win;
+      const block = wins5(them, other, free);
+      if (block && block & (block - 1)) return -(block & -block);
+      if (block) {
+        const value = visit(them, us | block, other) < 0 ? block : -block;
+        memo.set(key, value);
+        return value;
+      }
+      // A fork settles a node immediately. Otherwise force replies first.
+      let threats = 0;
+      for (let bits = free; bits; bits &= bits - 1) {
+        const move = bits & -bits;
+        const answers = wins5(us | move, player, free ^ move);
+        if (!answers) continue;
+        if (answers & (answers - 1)) {
+          memo.set(key, move);
+          return move;
+        }
+        threats |= move;
+      }
+      let choice = 0;
+      for (let pass = 0; pass <= 1; pass++) {
+        const moves = pass ? free ^ threats : threats;
+        if (!moves) continue;
+        for (const move of order5) {
+          if (!(moves & move)) continue;
+          if (!choice) choice = -move;
+          if (visit(them, us | move, other) < 0) {
+            memo.set(key, move);
+            return move;
+          }
+        }
+      }
+      memo.set(key, choice);
+      return choice;
+    }
+    function proof(us, them, player) {
+      const winner = visit(us, them, player) > 0 ? player : 3 - player, pv = [];
+      while ((us | them) !== full) {
+        const bit = Math.abs(visit(us, them, player));
+        pv.push(31 - Math.clz32(bit));
+        if (wins5(us, player, full ^ (us | them)) & bit) break;
+        [us, them] = [them, us | bit];
+        player = 3 - player;
+      }
+      return { winner, move: pv[0], pv, type: 'search' };
+    }
+    let result = null;
+    try {
+      result = proof(ours, theirs, side);
+      if (played >= 0 && result.move !== played) {
+        const reply = proof(theirs, ours | (1 << played), 3 - side);
+        result.played = { index: played, proven: reply.winner, proofType: 'search',
+          pv: [played, ...reply.pv] };
+      }
+    } catch (error) {
+      if (error !== expired) throw error;
+    }
+    return result;
+  }
+
+  return { Table, keyOf, WIN, MAX_EXACT, solve, prove, prove5 };
 });

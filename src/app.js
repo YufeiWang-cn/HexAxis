@@ -50,7 +50,8 @@
   });
   function analysisKey() {
     const { cells, side, canSwap } = match.state;
-    return [match.options.size, +match.options.pieRule, side, +canSwap, cells.join('')].join('/');
+    return [match.options.size, +match.options.pieRule, side, +canSwap, cells.join(''),
+      match.moves[match.cursor] ?? '-'].join('/');
   }
   const interactive = () => match.running && !match.computer && !modal() && !studying;
 

@@ -300,6 +300,35 @@ test('each branch opens at its own origin while normal open keeps the saved curs
   assert.equal(s.openParent(), false);
 });
 
+test('undo past a trial origin keeps its tree, notes and return point after a reload', () => {
+  const store = storage();
+  const s = new Session(new Library(store), () => 0);
+  const moves = [12, 'swap', 11, 13, 7], times = [120, 25, 50, 15, 70];
+  s.create({ size: 5, mode: 'local', moves, times, pieRule: true });
+  const root = s.library.current.id;
+  s.notes.set(s.match, 2, { text: 'shared' });
+  s.notes.set(s.match, 3, { text: 'original' });
+  s.match.seek(3);
+  s.branch({ variation: true });
+  s.commit(17);
+  s.undo();
+  s.undo();
+  assert.equal(s.library.current.branchAt, 2);
+  s.commit(10);
+  const reopened = new Session(new Library(store));
+  const db = reopened.library;
+  const { lines } = require('../src/lines.js').build(db.list(), db.current.id, reopened.match);
+  assert.deepEqual(lines.map(line => line.moves), [[12, 'swap', 10], moves]);
+  assert.equal(reopened.notes.get(reopened.match, 2).text, 'shared');
+  assert.equal(reopened.notes.get(reopened.match, 3).text, '');
+  assert.ok(reopened.openParent());
+  assert.equal(db.current.id, root);
+  assert.equal(reopened.match.cursor, 2);
+  assert.ok(reopened.match.state.swapped);
+  assert.deepEqual(reopened.match.times, times);
+  assert.equal(reopened.notes.get(reopened.match, 3).text, 'original');
+});
+
 test('a replaced or shortened parent cannot switch the current game to a different position', () => {
   for (const moves of [[0, 3, 2], [0]]) {
     const store = storage();

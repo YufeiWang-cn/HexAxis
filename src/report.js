@@ -11,9 +11,23 @@
     distribution: Array(6).fill(0), ms: 0, timed: 0 });
   const rank = gap => gap === 0 ? 0 : gap <= 3 ? 1 : gap <= 10 ? 2 : gap <= 24 ? 3 : 4;
   const searchGap = gap => 95 * Math.tanh(gap / 440);
+  const isEstimate = score => Number.isFinite(score) && Math.abs(score) < 250000;
+
+  // Stability is a diagnostic about consecutive completed searches, not
+  // a proof. Even stable searches can miss a winning move beyond the horizon.
+  function stable(result) {
+    if (!Array.isArray(result?.iterations) || result.depth < 3 || !Number.isInteger(result.depth)) return false;
+    const [a, b] = result.iterations.slice(-2);
+    return !!a && !!b && b.depth === result.depth && a.depth === b.depth - 1 &&
+      Number.isInteger(result.index) && result.index >= 0 && a.index === b.index && b.index === result.index &&
+      isEstimate(a.score) && isEstimate(b.score) && Math.sign(a.score) === Math.sign(b.score) &&
+      b.score === result.score;
+  }
 
   function sourceOf(rating, before, after) {
     const { grade, reason } = rating;
+    if (reason === 'estimate') return 'onePly';
+    if (reason === 'preferred' || reason === 'unstable' || reason === 'deep') return 'deep';
     if (grade === null) return 'unrated';
     if (reason === 'onePly' || reason === 'deep' || reason === 'exact') return reason;
     if (reason === 'lostWin') return before.solved && after.solved ? 'exact' : 'proof';
@@ -30,9 +44,9 @@
     const actual = valid(played) && played.index === move ? played :
       candidates.find(c => c.index === move) || (best?.index === move ? best : null);
     // Mate and selective-search bounds do not share the static evaluation scale.
-    const comparable = best && actual && !analysis.solved && !analysis.proven &&
-      Math.max(Math.abs(best.score), Math.abs(actual.score)) < 250000 && best.score >= actual.score;
-    return { candidates, depth, best, actual, comparable };
+    const comparable = best && actual && !analysis.solved && !analysis.proven && !actual.proven &&
+      isEstimate(best.score) && isEstimate(actual.score) && best.score >= actual.score;
+    return { candidates, depth, best, actual, comparable, stable: stable(analysis) };
   }
 
   function grade(points, size, moves, k, pieRule, comparison) {
@@ -40,7 +54,7 @@
     if (move === 'swap' || pieRule && (k === 0 || k === 1)) return { grade: null, reason: 'exchange' };
     const { side, cells } = before;
     const tag = (grade, best, reason, gap = null) => ({ grade, best, reason, gap });
-    const unknown = () => tag(null, before.best, 'unverified');
+    const unknown = () => tag(null, before.best ?? comparison?.best?.index, 'unverified');
     const both = before.winner && after.winner;
     const change = () => before.winner === side ? tag(5, before.best, 'lostWin') : unknown();
     if (both && Number.isInteger(before.distance) && Number.isInteger(after.distance)) {
@@ -58,6 +72,8 @@
     }
     if (blocks.length === 1) {
       const forced = blocks[0];
+      // The tactical event remains visible even when the outcome changes.
+      if (both && before.winner !== after.winner) return change();
       return tag(move === forced ? 0 : 4, forced, move === forced ? 'block' : 'missedBlock');
     }
     // Multiple immediate opposing wins cannot be defended in one move.
@@ -68,13 +84,24 @@
     }
     if (after.winner || before.winner) return unknown();
 
+    // The opening book is a policy choice, not a scored iteration. Use
+    // exactly the same offer as the engine, including on a quick report.
+    if (!k && !comparison) {
+      const start = ai.chooseMove(cells, size, side, { analysis: true, pieRule, timeMs: 0 });
+      return tag(null, start.index, 'opening');
+    }
+
+    // Keep estimates in their own distribution. Including only estimated
+    // losses and omitting estimated top moves would bias accuracy downward.
+    const estimate = (best, reason, gap, scale) =>
+      ({ ...tag(null, best, reason, gap), estimateGrade: rank(scale) });
     if (comparison?.comparable) {
       const { best, actual } = comparison;
       const gap = best.score - actual.score;
-      // Map a search-value difference to the same 95-point scale as staticScore.
-      // Preserve the raw difference for display, including nonzero near ties.
-      return tag(rank(searchGap(gap)), gap ? best.index : move, 'deep', gap);
+      const reason = !gap ? 'preferred' : comparison.stable ? 'deep' : 'unstable';
+      return estimate(best.index, reason, gap, searchGap(gap));
     }
+    if (comparison?.best) return unknown();
 
     const scores = ai.scoreMoves(cells, size, side);
     let best = move;
@@ -82,7 +109,7 @@
       if (!cells[i] && scores[i] > scores[best]) best = i;
     }
     const gap = scores[best] - scores[move];
-    return tag(rank(gap), best, 'onePly', gap);
+    return estimate(best, 'estimate', gap, gap);
   }
 
   // analyses[k] describes the position BEFORE moves[k]. Passing it inside
@@ -114,15 +141,21 @@
       const k = rows.length;
       if (k === moves.length) return false;
       prefix.push(moves[k]);
-      points = timeline(size, prefix, k + 1, analyses[k + 1]);
+      points = timeline(size, prefix, k + 1, analyses[k + 1], null, analyses[k]);
       const before = points[k], after = points[k + 1], move = moves[k];
       const seat = 1 + k % 2, color = swap ? 3 - seat : seat;
       const phase = move === 'swap' ? 0 : Math.min(2, Math.floor(stones * 3 / Math.max(1, total)));
-      const search = compare(analyses[k], before.cells, move);
+      const analysis = analyses[k];
+      const search = compare(analysis, before.cells, move);
       const rating = grade(points, size, moves, k, pieRule, search);
       const { best, reason } = rating;
       const source = sourceOf(rating, before, after);
-      const candidates = search?.candidates || [];
+      const candidates = search?.candidates || (Array.isArray(analysis?.candidates) ? analysis.candidates : []);
+      const confidence = source === 'exact' ? 'exact' :
+        source === 'proof' || source === 'tactical' ? 'proof' :
+        reason === 'exchange' || reason === 'opening' ? 'opening' :
+        source === 'deep' ? (search.stable ? 'stable' : 'uncertain') :
+        source === 'onePly' ? 'estimate' : 'uncertain';
       const choice = candidates.find(c => c.index === best) ||
         (search?.actual?.index === best ? search?.actual : null);
       let pv = best === undefined ? [] : [best];
@@ -130,11 +163,16 @@
       else if (choice?.pv?.[0] === best && choice?.pv) pv = choice.pv;
       else if (search?.best?.index === best && search?.best?.pv) pv = search.best.pv;
       const row = { step: k + 1, color, side: before.side, move, phase, ms: times[k] || 0,
-        ...rating, source, before: before.score, after: after.score, pv: pv.slice(),
+        ...rating, source, confidence, before: before.score, after: after.score, pv: pv.slice(),
         flag: reason === 'exchange' ? null : after.flag,
         missedWin: !!after.missedWin, missedBlock: !!after.missedBlock,
         lostWin: !!after.lostWin || reason === 'lostWin', depth: search?.depth || 0, candidates,
         proofType: before.proofType || after.proofType || null,
+        budgetMs: Number.isFinite(analysis?.budgetMs) ? analysis.budgetMs : null,
+        limited: !!analysis?.limited,
+        iterations: Array.isArray(analysis?.iterations) ? analysis.iterations.map(it => ({ ...it })) : [],
+        carrier: Array.isArray(analysis?.carrier) ? analysis.carrier.slice() : [],
+        mustPlay: Array.isArray(analysis?.mustPlay) ? analysis.mustPlay.slice() : [],
         playedPv: search?.actual?.pv?.slice() || [],
         bestScore: source === 'deep' ? search.best.score : null,
         playedScore: source === 'deep' ? search.actual.score : null };
@@ -146,12 +184,13 @@
     }
     function result() {
       if (rows.length !== moves.length) throw Error('Incomplete report');
-      const keys = rows.filter(r => r.grade >= 4 || r.flag);
+      const keys = rows.filter(r => r.grade >= 4 || r.estimateGrade >= 4 || r.flag);
       const tactical = row => Number(row.missedWin || row.missedBlock || row.lostWin);
       const impact = row => row.source === 'deep' ? searchGap(row.gap) : row.gap || 0;
       const byImpact = keys.slice().sort((a, b) =>
-        b.grade - a.grade || tactical(b) - tactical(a) || impact(b) - impact(a));
+        (b.grade ?? -1) - (a.grade ?? -1) || tactical(b) - tactical(a) || impact(b) - impact(a));
       return { players, phases, rows, swap, scores: points.map(p => p.score),
+        searchScores: points.map((point, i) => review.searchScore(point, analyses[i])),
         keys: keys.map(r => r.step), highlight: byImpact[0]?.step || 0 };
     }
     return { advance, result };
@@ -212,5 +251,5 @@
     }
     return stop;
   }
-  return { grades, values, grade, build, run };
+  return { grades, values, grade, build, run, stable };
 });

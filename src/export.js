@@ -73,11 +73,19 @@ footer{padding-top:15px}
   a{text-decoration:none}
 }`;
 
-  function chart(scores, keys, title) {
+  function chart(scores, keys, title, searches) {
     const n = scores.length - 1;
     const x = i => +(42 + 850 * i / Math.max(1, n)).toFixed(2);
     const y = i => +(80 - Math.min(100, Math.max(-100, scores[i])) * .68).toFixed(2);
     const line = scores.map((_, i) => x(i) + ',' + y(i)).join(' ');
+    // Break the line on missing analysis; a lone result still gets a dot.
+    let path = '', dots = '';
+    for (let i = 0; i <= n; i++) {
+      if (!Number.isFinite(searches[i])) continue;
+      const top = +(80 - Math.min(100, Math.max(-100, searches[i])) * .68).toFixed(2);
+      path += (Number.isFinite(searches[i - 1]) ? 'L' : 'M') + x(i) + ',' + top;
+      dots += `<circle cx="${x(i)}" cy="${top}" r="2.1" fill="#087e75"/>`;
+    }
     const ticks = new Set([0, Math.round(n / 4), Math.round(n / 2), Math.round(3 * n / 4), n]);
     return `<svg viewBox="0 0 914 180" role="img" aria-label="${title}">
       <defs><linearGradient id="split" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="12" y2="148">
@@ -88,6 +96,7 @@ footer{padding-top:15px}
       <path d="M42 80H892" stroke="#99a7b9"/>
       <polygon points="42,80 ${line} ${x(n)},80" fill="url(#split)" opacity=".16"/>
       <polyline points="${line}" fill="none" stroke="url(#split)" stroke-width="2.6" stroke-linejoin="round"/>
+      ${path ? `<path d="${path}" fill="none" stroke="#087e75" stroke-dasharray="6 3" stroke-width="2"/>${dots}` : ''}
       ${[...keys].map(i => `<circle cx="${x(i)}" cy="${y(i)}" r="4" fill="#e49a22" stroke="white"/>`).join('')}
       <g fill="#526178" font-size="13" text-anchor="end">
         <text x="35" y="17" fill="#cf432e">+100</text><text x="35" y="85">0</text>
@@ -100,7 +109,7 @@ footer{padding-top:15px}
 
   function html({ report, size, pieRule, lang, note, includeNotes, deep }) {
     if (!Number.isInteger(size) || size < 1 || size > 26) throw new RangeError('Invalid board size');
-    const { rows, players, phases, scores, highlight, swap } = report;
+    const { rows, players, phases, scores, highlight, swap, searchScores = [] } = report;
     const en = lang === 'en';
     const t = (zh, english) => en ? english : zh;
     const title = t('整局报告', 'Game report');
@@ -117,6 +126,10 @@ footer{padding-top:15px}
       exact: t('残局精解', 'Exact solution'), terminal: t('终局', 'Game over')
     };
     const reasons = {
+      opening: t('首着采用开局策略', 'Opening policy'),
+      estimate: t('仅有一步快评', 'One-ply estimate only'),
+      preferred: t('同深度首选，尚无胜负证明', 'Top at this depth, outcome unproved'),
+      unstable: t('搜索尚未稳定', 'Unstable search'),
       onePly: t('比较全部合法落点的静态评分', 'Static scores for all legal moves'),
       deep: t('比较同一深度下的推荐与实战评分', 'Recommended and played scores at the same depth'),
       exact: t('比较已解出的胜负和终局距离', 'Solved outcome and distance to the end'),
@@ -129,6 +142,10 @@ footer{padding-top:15px}
       exchange: t('换边决策阶段不计分', 'Pie-rule decisions are excluded'),
       unverified: t('双方结果尚不能可靠比较', 'Insufficient evidence to compare outcomes'),
       alreadyLost: t('无法同时防住所有直接胜点', 'Cannot block all immediate wins')
+    };
+    const confidence = {
+      exact: t('精解', 'Exact'), proof: t('已证', 'Proven'), stable: t('稳定', 'Stable'),
+      estimate: t('估分', 'Estimate'), uncertain: t('待核实', 'Uncertain'), opening: t('开局', 'Opening')
     };
     const player = s => s === 1 ? t('红方', 'Red') : t('蓝方', 'Blue');
     const coord = i => i === 'swap' ? t('换边', 'Swap') :
@@ -150,12 +167,14 @@ footer{padding-top:15px}
       const splits = phases.map(p => accuracy(p[s])).join(' / ');
       return `<article class="${side(s)}">
         <div class="rating"><div><h2 class="player">${player(s)}</h2>
-          <small>${t('已评级', 'Rated')} ${count(stats.n)}</small></div>
+          <small>${t('已评级', 'Rated')} ${count(stats.n)} / ${rows.filter(row => row.color === s).length}</small></div>
           <div><strong>${accuracy(stats)}</strong><small>${t('准确度', 'Accuracy')}</small></div></div>
         <div class="strip">${strip}</div>
         <dl class="metrics">
           ${metric(t('最佳着率', 'Best moves'), hit)}
           ${metric(t('错过胜点', 'Missed wins'), count(stats.misses))}
+          ${metric(t('漏防', 'Missed blocks'), count(stats.missedBlocks))}
+          ${metric(t('胜局转败', 'Wins lost'), count(stats.lostWins))}
           ${metric(t('用时', 'Time'), duration(stats.ms))}
         </dl>
         <p>${t('前 / 中 / 后段', 'Early / middle / late')}　${splits}</p>
@@ -180,19 +199,38 @@ footer{padding-top:15px}
     function move(row, i) {
       const step = i + 1;
       const g = row.grade;
-      const grade = Number.isInteger(g) && grades[g] ? dot(g) + grades[g] : sources.unrated;
+      const estimate = row.estimateGrade;
+      const label = estimate === 0 ? t('首选', 'Top pick') : grades[estimate];
+      const grade = Number.isInteger(g) && grades[g] ? dot(g) + grades[g] :
+        Number.isInteger(estimate) && label ? t('参考 · ', 'Est. · ') + label : sources.unrated;
       const source = Object.hasOwn(sources, row.source) ? sources[row.source] : dash;
       const proof = row.source === 'proof' && Object.hasOwn(proofs, row.proofType) ?
         ' · ' + proofs[row.proofType] : '';
       const why = Object.hasOwn(reasons, row.reason) ? reasons[row.reason] : dash;
       const swing = row.flag === 'swing' ? ' · ' + t('评分突变', 'Score swing') : '';
-      const depth = row.source === 'deep' ? ' · ' + t('深度 ', 'Depth ') + count(row.depth) : '';
+      const checked = Number.isFinite(row.budgetMs) && row.budgetMs >= 0;
+      const depth = checked || row.depth > 0 ? ' · ' + t('深度 ', 'Depth ') + count(row.depth) : '';
+      const budget = checked ? ' · ' + t('预算 ', 'Budget ') + row.budgetMs + ' ms' : '';
+      const limit = row.limited ? ' · ' + t('主线程降级', 'Main-thread fallback') : '';
+      const certainty = Object.hasOwn(confidence, row.confidence) ? ' · ' + confidence[row.confidence] : '';
+      const events = [row.missedWin && t('漏掉一步胜', 'Missed win'),
+        row.missedBlock && t('漏防', 'Missed block'), row.lostWin && t('胜局转败', 'Win lost')].filter(Boolean);
+      const history = Number.isFinite(row.before) && Number.isFinite(row.after) ?
+        `<small>${t('局势', 'Position')}　${row.before} → ${row.after}</small>` : '';
+      const turns = Array.isArray(row.iterations) ? row.iterations.map(it =>
+        'd' + count(it?.depth) + ' ' + coord(it?.index) + ' (' + number(it?.score) + ')').join(' → ') : '';
+      const connections = (indices, caption) => Array.isArray(indices) && indices.length ?
+        `<small>${caption}　${indices.map(coord).join(' / ')}</small>` : '';
       const pair = row.source === 'deep' ? ` (${number(row.bestScore)} / ${number(row.playedScore)})` : '';
       const extra = row.move === row.best ? '' : line(t('实战变化', 'Played line'), row.playedPv, row.move);
       return `<tbody id="move-${step}"${keys.has(step) ? ' class="flagged"' : ''}>
         <tr><td>${step}</td><td class="played ${side(row.side)}">${player(row.side)} ${coord(row.move)}</td>
           <td>${coord(row.best)}</td><td>${grade}</td><td>${number(row.gap)}</td><td>${duration(row.ms)}</td>
-          <td><b>${source}${depth}${proof}${swing}</b><small>${why}${pair}</small>
+          <td><b>${source}${depth}${proof}${swing}${certainty}</b><small>${why}${pair}${budget}${limit}</small>
+            ${events.length ? '<small>' + events.join(' · ') + '</small>' : ''}${history}
+            ${turns ? '<small>' + t('逐层首选', 'Iteration leaders') + '　' + turns + '</small>' : ''}
+            ${connections(row.carrier, t('虚连接所需空格', 'Carrier'))}
+            ${connections(row.mustPlay, t('防守交集', 'Mustplay'))}
             ${line(t('推荐变化', 'Recommended line'), row.pv, row.best)}${extra}</td></tr>
         ${memo(step)}</tbody>`;
     }
@@ -224,7 +262,7 @@ footer{padding-top:15px}
   <header>
     <div><b class="brand"><svg aria-hidden="true" width="31" height="22" viewBox="0 0 31 22">
       <path d="M5 0H14L19 8L14 16H5L0 8Z" fill="#cf432e"/>
-      <path d="M17 6H26L31 14L26 22H17L12 14Z" fill="#285ecc"/></svg>HexAxis</b>
+      <path d="M17 6H26L31 14L26 22H17L12 14Z" fill="#285ecc"/></svg>HexAxis v1.7.0</b>
       <h1>${title}</h1></div>
     <p>${size} × ${size}　·　${rows.length} ${t('手', 'moves')}　·　${rules}<br>
       ${deep ? t('深度复盘', 'Deep review') : t('快速复盘', 'Quick review')}</p>
@@ -236,7 +274,9 @@ footer{padding-top:15px}
   <figure>
     ${heading(t('局势走势', 'Evaluation'), t('正值红优　负值蓝优　金点为关键手',
       'Positive favors Red · Negative favors Blue · Gold marks key moves'))}
-    ${chart(plot, keys, t('红方视角的局势评分', 'Evaluation from Red’s perspective'))}
+    ${chart(plot, keys, t('红方视角的局势评分', 'Evaluation from Red’s perspective'), searchScores)}
+    <p>${t('红蓝实线为静态局势，青色虚线与圆点为搜索结果。未搜索处留空。已证胜负记为 ±98，实际连通记为 ±100。',
+      'Red and blue show static evaluation. Teal dashes and dots show search results, with gaps for missing analysis. Proofs score ±98 and connections ±100.')}</p>
   </figure>
   <figure>
     ${heading(t('逐手用时', 'Time per move'), peak ?
@@ -252,6 +292,8 @@ footer{padding-top:15px}
     ${start ? `<tbody>${start}</tbody>` : ''}${rows.map(move).join('')}
   </table></div>
   <footer>
+    ${t('准确度只计入精解、证明与明确攻防。参考档次、开局与待核实的走法不计分。稳定表示至少完成三层，最近两层首选相同且评分同向。',
+      'Accuracy includes exact solutions, proofs and forced tactics. Estimates, openings and uncertain moves are excluded. Stable means depth three or more with the same leader and score sign in the last two iterations.')}
     ${t('准确度按六档评级取平均值（100、95、85、65、35、0），不含未评级手。按落子数等分前、中、后三段。',
       'Accuracy averages graded moves (100, 95, 85, 65, 35, 0), excluding ungraded moves. Phases divide stone placements into thirds.')}
     ${t('一步快评与搜索分差使用不同尺度，不能直接比较。局势评分不代表胜率。横线表示无数据或不适用。',

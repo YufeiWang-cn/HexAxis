@@ -81,3 +81,50 @@
   #deskDialog > .heading .switcher button { font-size: 12px }
   #deskDialog .rank-grade small { overflow-wrap: anywhere }
 }
+.verify-setting, #archiveBar, .trial-note, .curve-head, .leaders { display: flex; align-items: center; gap: 6px; flex-wrap: wrap }
+.verify-setting, .trial-note, #archiveBar, #archiveBar button { color: var(--sub); font-size: 12px; line-height: 1.55 }
+.verify-setting { cursor: pointer }
+.verify-setting input { margin: 0 0 0 4px; accent-color: var(--blue); width: 15px; height: 15px }
+#archiveBar { justify-content: space-between; margin: -5px 0 12px; padding: 0 4px }
+#archiveBar button { height: 24px; padding: 0 6px; text-decoration: underline; text-underline-offset: 3px }
+.trial-note { margin-top: 4px }
+.swap-trial { background:var(--soft); border-radius:8px; padding:0 10px; height:30px; gap:5px; font-size:13px }
+#layers button { padding: 0 2px }
+.proof-map .mate-pair { fill: none; stroke: var(--side); stroke-width: 3.5; stroke-dasharray: 6 3 }
+.proof-map .carrier, .proof-map .proof-key circle { fill: var(--side); stroke: var(--card); stroke-width: 2 }
+.proof-map .proof-key text { fill: white; font-size: 16px; font-weight: 750 }
+.proof-map .must-play { stroke: #d78a11; stroke-width: 3.5; fill: #dfab251a }
+.review-plot { margin-top: 15px; min-width: 0 }
+.curve-head { justify-content: space-between; margin-bottom: 6px }
+.curve-head h3 { margin: 0 }
+.curve-head button { font-size: 12px; padding: 0 10px; height: 25px }
+.review-plot svg { width: 100%; max-height: 115px; display: block; border-radius: 10px; background: var(--soft) }
+.review-plot g path { fill: none; stroke-linejoin: round; stroke-width: 2 }
+.review-plot .staticCurve path { stroke: var(--sub); stroke-dasharray: 4 4; stroke-width: 1.45 }
+.review-plot .staticCurve { fill: var(--sub); opacity: .73 }
+.review-plot .searchCurve path { stroke: url(#depthColors); stroke-width: 2.3 }
+.review-plot .searchCurve { fill: url(#depthColors) }
+.review-plot[data-visible=staticCurve] .searchCurve, .review-plot[data-visible=searchCurve] .staticCurve { display: none }
+#deskDialog .review-plot small { font-size: 11px }
+.leaders { gap: 5px; margin: 7px 0; font-size: 12px; color: var(--sub) }
+.leaders span { padding: 3px 6px; background: var(--card); color: var(--ink); font-weight: 600; border-radius: 6px }
+.leaders small { color: var(--sub); font-weight: 400 }
+.rank-lines { display: grid; gap: 3px; margin-top: 8px; line-height: 1.6 }
+.rank-lines > div { display: grid; grid-template-columns: 15px 1fr auto; gap: 4px; font-size: 12px }
+.rank-lines b { color: var(--sub) }
+.rank-lines strong { color: var(--blue); font-size: 11px }
+#deskDialog .rank-meta { margin: 6px 0; padding-top: 6px; border-top: 1px solid var(--stroke) }
+#deskDialog .grade { padding: 3px 6px }
+#deskDialog .gnull { --tone: var(--sub) }
+#reportView .overview { min-width: 0 }
+@media (min-width: 841px) {
+  #reportView:has(.review-plot) .overview { max-height: clamp(460px, 67svh, 740px); overflow-y: auto; scrollbar-width: thin; padding-right: 5px }
+  #reportView:has(.review-plot) #ratedRows { height: clamp(350px, 56svh, 625px) }
+}
+@media (max-width: 500px) {
+  #deskDialog .grade { font-size: 11px; padding: 3px 4px }
+  #deskDialog .verify-setting { font-size: 11px }
+  .verify-setting input { margin-left: 0 }
+  .curve-head button { padding: 0 7px }
+  #layers:lang(en) button { font-size: 10px }
+}

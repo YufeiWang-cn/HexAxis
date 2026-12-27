@@ -32,7 +32,8 @@ test('a complete report grades each turn, ranks key decisions and reconciles the
   assert.equal(scores.at(-1), 100);
   assert.deepEqual(rows.map(row => row.move), moves);
   assert.deepEqual(rows.map(row => row.phase), [0, 0, 0, 1, 1, 1, 2, 2, 2]);
-  assert.equal(rows[0].reason, 'onePly');
+  assert.equal(rows[0].reason, 'opening');
+  assert.equal(rows[0].grade, null);
   assert.equal(rows[7].reason, 'missedBlock');
   assert.equal(rows[7].best, 20);
   assert.equal(rows[7].grade, 4);
@@ -44,7 +45,7 @@ test('a complete report grades each turn, ranks key decisions and reconciles the
   assert.equal(rows[highlight - 1].grade, Math.max(...keys.map(k => rows[k - 1].grade)));
   assert.deepEqual(report.values, [100, 95, 85, 65, 35, 0]);
   for (const color of [1, 2]) {
-    const own = rows.filter(row => row.color === color);
+    const own = rows.filter(row => row.color === color && row.grade !== null);
     const stats = players[color];
     assert.equal(stats.n, own.length);
     assert.equal(stats.ms, color === 1 ? 25 : 20);
@@ -90,10 +91,11 @@ test('swap clocks follow player seats, including the ungraded opening and exchan
   assert.equal(phases[0][2].ms, 11);
   assert.equal(phases[0][1].ms, 22);
   for (const color of [1, 2]) {
-    const rated = rows.find(row => row.color === color && row.grade !== null);
+    const estimate = rows.find(row => row.color === color && row.confidence === 'estimate');
     assert.equal(players[color].timed, 2);
-    assert.equal(players[color].n, 1);
-    assert.equal(players[color].points, report.values[rated.grade]);
+    assert.ok(Number.isInteger(estimate.estimateGrade));
+    assert.equal(players[color].n, 0);
+    assert.equal(players[color].points, 0);
   }
 });
 
@@ -115,7 +117,8 @@ test('declining swap and facing two immediate losses are ungraded, not mistakes'
   const lost = complete({ size: 5, moves: [1, 24, 6, 23, 11, 22, 16, 12] });
   assert.equal(lost.rows.at(-1).reason, 'alreadyLost');
   assert.equal(lost.rows.at(-1).grade, null);
-  assert.equal(lost.players[2].n, 3);
+  assert.equal(lost.players[2].n, 0);
+  assert.equal(lost.rows.filter(r => r.color === 2 && r.source === 'onePly').length, 3);
   assert.equal(lost.players[2].mistakes, lost.rows.slice(0, -1)
     .filter(row => row.color === 2 && row.grade >= 4).length);
 });
@@ -159,6 +162,90 @@ test('exact results distinguish optimal length, delayed wins and a lost forced w
 });
 
 const coords = text => text.split(' ').map(value => parseCoord(value, 5));
+
+test('a proved reversal keeps its blunder grade even when the immediate block was missed', () => {
+  const moves = coords('C4 A3 C2 B2 D4 E4 C3 C1 B1 E1 E5 A2 D3 A4 A1');
+  const analyses = [];
+  analyses[14] = { index: 3, proven: 1, proofType: 'dfpn', depth: 1, pv: [3, 21, 23] };
+  const row = complete({ size: 5, moves }, analyses).rows.at(-1);
+  assert.equal(row.grade, 5);
+  assert.equal(row.reason, 'lostWin');
+  assert.equal(row.missedBlock, true);
+  assert.equal(row.lostWin, true);
+  assert.equal(row.best, 3);
+  assert.equal(row.confidence, 'proof');
+  assert.deepEqual([row.before, row.after], [98, -98]);
+});
+
+test('the opening policy and static runner agree on all five boards without inflating accuracy', () => {
+  const { chooseMove } = require('../src/ai.js');
+  for (const size of [5, 7, 9, 11, 13]) {
+    const first = chooseMove(new Uint8Array(size * size), size, 1, { level: 'hard', analysis: true });
+    for (const data of [[], [first]]) {
+      const report = complete({ size, moves: [first.index] }, data);
+      assert.equal(report.rows[0].grade, null);
+      assert.equal(report.rows[0].best, first.index);
+      assert.equal(report.rows[0].confidence, 'opening');
+      assert.equal(report.players[1].n, 0);
+    }
+  }
+});
+
+test('a depth-four favorite stays provisional until a played-line proof resolves the decision', () => {
+  for (const moves of [[21, 0, 9, 13, 24, 23, 4], [10, 4, 13, 14, 23, 21, 15]]) {
+    const index = moves.at(-1), analyses = [];
+    const search = { index, score: 150, depth: 4, pv: [index], budgetMs: 350, limited: true,
+      iterations: [{ index, depth: 3, score: 95 }, { index, depth: 4, score: 150 }],
+      carrier: [2, 3], mustPlay: [3], candidates: [{ index, score: 150, pv: [index] }] };
+    analyses[6] = search;
+    const data = { size: 5, moves };
+    const result = complete(data, analyses);
+    const row = result.rows.at(-1);
+    assert.equal(row.confidence, 'stable');
+    assert.equal(row.grade, null);
+    assert.equal(row.estimateGrade, 0);
+    assert.equal(row.reason, 'preferred');
+    assert.equal(row.budgetMs, 350);
+    assert.equal(row.limited, true);
+    assert.deepEqual(row.iterations, search.iterations);
+    assert.deepEqual(row.carrier, search.carrier);
+    assert.deepEqual(row.mustPlay, search.mustPlay);
+    assert.deepEqual(row.candidates, search.candidates);
+    assert.equal(result.players[1].hits, 0);
+    assert.equal(result.players[1].n, 0);
+    search.iterations[0].score = -70;
+    assert.equal(complete(data, analyses).rows.at(-1).confidence, 'uncertain');
+    search.played = { index, score: -750000, proven: 2, pv: [index] };
+    const refuted = complete(data, analyses).rows.at(-1);
+    assert.equal(refuted.after, -98);
+    assert.equal(refuted.grade, null);
+    assert.equal(refuted.reason, 'unverified');
+    Object.assign(search, { index: 12, proven: 1, proofType: 'search', pv: [12], score: 750000 });
+    assert.equal(complete(data, analyses).rows.at(-1).grade, 5);
+  }
+});
+
+test('stability requires consecutive completed depths, matching leaders and comparable scores', () => {
+  const result = { index: 3, score: 75, depth: 3 };
+  const current = { ...result }, prior = { index: 3, score: 66, depth: 2 };
+  const check = (a, b) => report.stable({ ...result, iterations: [a, b] });
+  assert.ok(check(prior, current));
+  for (const extra of [{ depth: 1 }, { index: 4 }, { score: 750000 }, { score: -15 }]) {
+    assert.equal(check({ ...prior, ...extra }, current), false);
+  }
+  assert.equal(report.stable({ ...result, iterations: [current] }), false);
+  assert.equal(report.stable({ ...result, depth: 2, iterations: [{ ...prior, depth: 1 }, prior] }), false);
+});
+
+test('search curve is aligned, red-relative and leaves unknown positions blank', () => {
+  const analyses = [];
+  analyses[1] = { depth: 3, index: 11, score: 440 };
+  analyses[3] = { depth: 2, index: 11, score: -440 };
+  analyses[5] = { depth: 0, index: 11, score: -10 };
+  const { searchScores, scores } = complete(finished, analyses);
+  assert.deepEqual(searchScores, [null, -72, null, 72, null, null, null, null, 98, 100]);
+  assert.notDeepEqual(searchScores, scores);
+});
 
 test('independent exhaustive search verifies all nine entrances to the solved endgame', () => {
   const opening = coords('E4 B4 D3 B5 A5 A1 C3 E1 C4 D5 C5 B3 A4 D1 E3 D2');
@@ -239,7 +326,8 @@ test('the example keeps its concrete tactical labels when a missed win also lose
 test('completed searches compare only the same depth, including explicitly scored off-list moves', () => {
   const best = { index: 12, score: 125, pv: [12, 0] };
   const played = { index: 0, score: 85, pv: [0, 12] };
-  const analysis = { ...best, depth: 4, candidates: [best], played };
+  const analysis = { ...best, depth: 4, candidates: [best], played,
+    iterations: [{ index: 12, depth: 3, score: 100 }, { index: 12, depth: 4, score: 125 }] };
   const data = { size: 5, moves: [0, 1] };
   const rows = complete(data, [analysis]).rows;
   assert.equal(rows[0].reason, 'deep');
@@ -255,7 +343,8 @@ test('completed searches compare only the same depth, including explicitly score
   assert.equal(listed.rows[0].source, 'deep');
   for (const change of [{ played: null }, { played: { ...played, depth: 3 } }, { depth: 0 }]) {
     const result = complete(data, [{ ...analysis, ...change }]).rows[0];
-    assert.equal(result.source, 'onePly');
+    assert.equal(result.source, 'unrated');
+    assert.equal(result.grade, null);
     assert.equal(result.playedScore, null);
     assert.equal(result.bestScore, null);
   }
@@ -265,7 +354,8 @@ test('key-move sorting compares deep and static losses on a common scale', () =>
   const data = { size: 5, moves: [0, 24] };
   const deep = { index: 12, depth: 3, score: 130, played: { index: 0, score: 0 } };
   const mixed = complete(data, [deep]);
-  assert.deepEqual(mixed.rows.map(row => row.grade), [4, 4]);
+  assert.deepEqual(mixed.rows.map(row => row.grade), [null, null]);
+  assert.deepEqual(mixed.rows.map(row => row.estimateGrade), [4, 4]);
   assert.equal(mixed.rows[0].gap, 130);
   assert.equal(mixed.rows[1].source, 'onePly');
   assert.ok(mixed.rows[1].gap > 95 * Math.tanh(130 / 440));
@@ -278,7 +368,8 @@ test('large heuristic values alone never create a proof or a cross-depth compari
   const result = complete(data, [{ index: 12, score: 999997, depth: 3, pv: [12, 0, 1],
     candidates: [{ index: 0, score: 1 }] }]);
   const row = result.rows[0];
-  assert.equal(row.source, 'onePly');
+  assert.equal(row.source, 'unrated');
+  assert.equal(row.reason, 'unverified');
   assert.equal(row.proofType, null);
   assert.equal(row.before, 0);
   assert.equal(row.bestScore, null);

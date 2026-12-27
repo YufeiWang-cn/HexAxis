@@ -29,6 +29,7 @@
   <script defer src="src/notes.js"></script>
   <script defer src="src/dashboard.js"></script>
   <script defer src="src/deep.js"></script>
+  <script defer src="src/archive.js"></script>
   <script defer src="src/compare.js"></script>
   <script defer src="src/export.js"></script>
   <script defer src="src/desk.js"></script>
@@ -125,7 +126,7 @@
             <strong id="assessment"></strong><small id="scoreStep"></small>
           </div>
           <div id="trend" role="slider" tabindex="0" aria-valuemin="0" data-label="trend"></div>
-          <div class="legend"><span class="s1" data-t="redPlus"></span><span data-t="estimate"></span><span class="s2" data-t="bluePlus"></span></div>
+          <div class="legend"><span class="s1" data-t="redPlus"></span><span data-t="chartLabel"></span><span class="s2" data-t="bluePlus"></span></div>
           <button id="mistake" hidden data-icon="flag"></button>
           <div class="panel-top picks"><h3 data-t="choices"></h3><span id="comparison"></span></div>
           <div id="choices" aria-live="polite"></div>
@@ -137,6 +138,7 @@
             <button data-layer="heat" data-t="heat" aria-pressed="true"></button>
             <button data-layer="pv" data-t="pv"></button>
             <button data-layer="flow" data-t="flow"></button>
+            <button data-layer="links" data-t="links"></button>
             <button data-layer="red" class="s1" data-t="route1"></button>
             <button data-layer="blue" class="s2" data-t="route2"></button>
           </div>
@@ -174,10 +176,13 @@
         <option value="2000">2,000 ms</option>
       </select>
       <button id="runScan"></button>
+      <label class="verify-setting"><input type="checkbox" id="verifyTurns" checked><span data-t="verifyTurns"></span></label>
       <button id="resetScan" data-icon="x" data-label="resetScan" hidden></button>
       <div class="report-file"><label><input id="includeNotes" type="checkbox"><span data-t="includeNotes"></span></label>
       <button id="exportReport" data-icon="download"><span data-t="exportReport"></span></button></div>
     </div>
+    <div id="archiveBar" hidden><span id="archiveInfo" role="status"></span>
+      <button id="forgetScan" data-t="forgetScan" hidden></button></div>
     <section id="reportView" aria-labelledby="reportTab"></section>
     <section id="compareView" aria-labelledby="compareTab" hidden></section>
     <section id="treeView" aria-labelledby="treeTab" hidden></section>

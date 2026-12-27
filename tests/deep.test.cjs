@@ -41,9 +41,14 @@ test('global scan prioritizes key turns, excludes swap and resumes each pending 
   calls[4].resolve({ index: 11 });
   calls[3].resolve({ index: 12 });
   await tick();
+  assert.equal(task.snapshot().status, 'running');
+  assert.equal(calls[5].options.played, undefined);
+  assert.equal(calls[5].cells[17], 2);
+  calls[5].resolve({ index: 19 });
+  await tick();
   assert.equal(task.snapshot().status, 'complete');
   assert.equal(task.snapshot().total, 3);
-  assert.deepEqual(task.snapshot().results.map(r => r?.index), [undefined, undefined, 10, 12, 11]);
+  assert.deepEqual(task.snapshot().results.map(r => r?.index), [undefined, undefined, 10, 12, 11, 19]);
   assert.equal(closed.length, 4);
   assert.ok(!updates.includes('failed'));
 });
@@ -64,4 +69,42 @@ test('a failed lane is retryable and new budgets discard all previous scores', a
   calls[2].resolve({ index: 1 });
   await tick();
   assert.equal(task.snapshot().count, 0);
+});
+
+test('a completed game has no outgoing analysis, an unfinished one verifies its final position', async () => {
+  const match = { size: 5, moves: [0, 1, 5, 6, 10, 11, 15, 16, 20] };
+  for (const terminal of [false, true]) {
+    const moves = terminal ? match.moves : match.moves.slice(0, -1);
+    const calls = [];
+    const task = create({ ...match, moves }, [], () => {}, {
+      lanes: 1, createEngine: () => ({ close() {}, async run(c, n, s, o) {
+        calls.push(o.played);
+        return { index: c.indexOf(0) };
+      } })
+    });
+    task.start(350);
+    await tick();
+    assert.equal(task.snapshot().total, moves.length);
+    assert.equal(task.snapshot().count, moves.length);
+    assert.equal(task.snapshot().status, 'complete');
+    assert.deepEqual(calls, terminal ? moves : [...moves, undefined]);
+  }
+});
+
+test('the last missed win is evaluated without visiting the last position in the UI', async () => {
+  const rules = require('../src/rules.js'), ai = require('../src/ai.js'), report = require('../src/report.js');
+  const moves = 'D5 A3 C1 E3 A2 D2 B5 A1 D1 B2 E4 D4 C3 A4 B1'.split(' ').map(m => rules.parseCoord(m, 5));
+  const game = { size: 5, moves };
+  const task = create(game, [15], () => {}, { lanes: 1, createEngine: () => ({
+    close() {}, async run(cells, size, side, options) {
+      return cells.filter(Boolean).length < 14 ? { index: cells.indexOf(0), depth: 0 } :
+        ai.chooseMove(cells, size, side, options);
+    }
+  }) });
+  task.start(350);
+  await tick();
+  const review = report.build(game, task.snapshot().results);
+  while (review.advance()) {}
+  const row = review.result().rows.at(-1);
+  assert.deepEqual([row.grade, row.before, row.after, row.lostWin], [5, 98, -98, true]);
 });

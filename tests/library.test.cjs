@@ -50,6 +50,22 @@ test('branching a reopened game keeps its complete parent and lineage', () => {
   assert.equal(library.current.id, parent.id);
 });
 
+test('a rewritten child only retains its verified prefix and cannot extend the fork again', () => {
+  const store = new Storage(), lib = new Library(store);
+  const parent = lib.create(snapshot([12, 'swap', 11, 13]));
+  const branch = lib.create(snapshot([12, 'swap', 11, 17]), { branchAt: 3 });
+  const changed = lib.save(snapshot([12, 'swap', 10, 13]));
+  assert.equal(changed.id, branch.id);
+  assert.equal(changed.rootId, parent.id);
+  assert.equal(changed.parentId, parent.id);
+  assert.equal(changed.branchAt, 2);
+  assert.equal(lib.save(snapshot([12, 'swap', 11, 13])).branchAt, 2);
+  assert.equal(lib.save(snapshot([])).branchAt, 0);
+  const restored = new Library(store);
+  assert.equal(restored.current.branchAt, 0);
+  assert.deepEqual(restored.open(parent.id).snapshot, parent.snapshot);
+});
+
 test('oldest selected parent is protected when branching at capacity', () => {
   const storage = new Storage();
   const library = new Library(storage);

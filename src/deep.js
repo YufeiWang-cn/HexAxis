@@ -1,22 +1,37 @@
-// Analyse existing decisions only. Each lane owns its own engine and never
-// plays a move. A pause keeps completed positions and abandons partial depths.
+// Each queue operates on one immutable move prefix. Only completed results
+// survive cancellation. A nonterminal tail is evidence, not an extra move.
 ((root, factory) => {
-  if (typeof module === 'object') module.exports = factory(require('./rules.js'), require('./engine.js'));
-  else root.HexDeep = factory(root.HexRules, root.HexEngine);
-})(globalThis, (rules, engine) => {
+  if (typeof module === 'object') module.exports = factory(require('./rules.js'), require('./engine.js'), require('./report.js'));
+  else root.HexDeep = factory(root.HexRules, root.HexEngine, root.HexReport);
+})(globalThis, (rules, engine, report) => {
   'use strict';
   function create(data, priorities, notify, {
-    createEngine = engine.create, lanes = (globalThis.navigator?.hardwareConcurrency || 1) >= 4 ? 2 : 1
+    createEngine = engine.create, lanes = (globalThis.navigator?.hardwareConcurrency || 1) >= 4 ? 2 : 1,
+    resume = null
   } = {}) {
-    const { size, pieRule } = data, moves = data.moves.slice();
+    const { size, pieRule } = data, moves = data.moves.slice(), end = moves.length;
     const cache = rules.replayCache(size, moves, pieRule);
     const order = Array.from(new Set([...priorities.map(step => step - 1), ...moves.keys()]))
-      .filter(k => Number.isInteger(k) && k >= 0 && k < moves.length && !(pieRule && k < 2));
-    const results = Array(moves.length).fill(null);
-    const pool = new Set();
-    let status = 'idle', budgetMs = 800, generation = 0, count = 0;
-
-    function snapshot() { return { status, budgetMs, count, total: order.length, results: results.slice() }; }
+      .filter(k => Number.isInteger(k) && k >= 0 && k < end && !(pieRule && k < 2));
+    const total = order.length;
+    const tail = total > 0 && !cache.at(end).winner;
+    if (tail) order.push(end);
+    const results = Array(end + Number(tail)).fill(null);
+    const pool = new Set(), checked = new Set();
+    let status = 'idle', budgetMs = 800, generation = 0, auto = false, checks = null;
+    if (resume) {
+      budgetMs = resume.budgetMs;
+      auto = resume.auto;
+      for (const k of order) results[k] = resume.results[k] || null;
+      checks = resume.checks;
+      for (const k of resume.checked) checked.add(k);
+      status = resume.status === 'complete' ? 'complete' : 'paused';
+    }
+    function snapshot() {
+      const count = order.reduce((sum, k) => sum + Number(k < end && !!results[k]), 0);
+      return { status, budgetMs, count, total, tail, auto, results: results.slice(),
+        checks: checks?.slice() || null, checked: [...checked] };
+    }
     function emit() { notify(snapshot()); }
     function halt(next) {
       generation++;
@@ -29,42 +44,78 @@
       halt('paused');
       emit();
     }
-    function start(ms = budgetMs) {
-      if (status === 'running') return;
+
+    // One bounded extra pass. Verify unstable critical decisions before
+    // quiet turns. A completed proof is never replaced with an estimate.
+    function shortlist() {
+      if (!auto || budgetMs >= 2000) return [];
+      function urgency(k) {
+        const r = results[k];
+        if (!k || !r || r.solved || r.proven || r.limited) return 0;
+        const key = priorities.includes(k + 1);
+        const uncertain = !report.stable(r);
+        const close = r.candidates?.length > 1 && r.score - r.candidates[1].score < 20;
+        return Number(key) * 4 + Number(uncertain) * 2 + Number(close);
+      }
+      return order.map(k => [k, urgency(k)]).filter(([, u]) => u)
+        .sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k]) => k);
+    }
+
+    function start(ms = budgetMs, verify = auto) {
+      if (status === 'running' || status === 'disposed') return;
       if (!Number.isFinite(ms) || ms < 1 || ms > 2000) throw RangeError('Invalid review budget');
-      if (budgetMs !== ms || status === 'complete') {
+      if (budgetMs !== ms || status === 'complete' || auto !== verify) {
         results.fill(null);
-        count = 0;
+        checked.clear();
+        checks = null;
       }
       budgetMs = ms;
+      auto = verify;
       const token = ++generation;
-      const queue = order.filter(k => !results[k]);
-      status = queue.length ? 'running' : 'complete';
+      status = 'running';
       emit();
-      if (!queue.length || token !== generation) return;
-      async function scan() {
-        try {
+      async function run(queue, repeat) {
+        async function lane() {
+          if (generation !== token) return;
           const worker = createEngine();
           pool.add(worker);
-          while (queue.length && generation === token) {
-            const k = queue.shift(), { cells, side } = cache.at(k);
-            const result = await worker.run(cells, size, side, {
-              level: 'hard', timeMs: budgetMs, analysis: true, pieRule, played: moves[k]
-            });
-            if (generation !== token) return;
-            if (!result) throw Error('Interrupted search');
-            results[k] = result;
-            if (++count === order.length) halt('complete');
-            emit();
+          try {
+            while (queue.length && generation === token) {
+              const k = queue.shift(), { cells, side } = cache.at(k);
+              const result = await worker.run(cells, size, side, {
+                level: 'hard', timeMs: repeat ? Math.min(2000, budgetMs * 3) : budgetMs,
+                analysis: true, pieRule, played: moves[k]
+              });
+              if (generation !== token) return;
+              if (!result) throw Error('Interrupted search');
+              results[k] = engine.prefer(results[k], result);
+              if (repeat) checked.add(k);
+              emit();
+            }
+          } finally {
+            if (pool.delete(worker)) worker.close();
           }
-        } catch {
-          if (token !== generation) return;
-          halt('failed');
-          emit();
         }
+        const width = Math.min(2, Math.max(1, lanes), queue.length);
+        await Promise.all(Array.from({ length: width }, lane));
       }
-      const width = Math.min(2, Math.max(1, lanes), queue.length);
-      for (let i = 0; i < width && token === generation; i++) scan();
+      (async () => {
+        try {
+          await run(order.filter(k => !results[k]), false);
+          if (generation !== token) return;
+          checks ??= shortlist();
+          if (checks.length) {
+            emit();
+            await run(checks.filter(k => !checked.has(k)), true);
+          }
+          if (generation !== token) return;
+          halt('complete');
+        } catch {
+          if (generation !== token) return;
+          halt('failed');
+        }
+        emit();
+      })();
     }
     return Object.freeze({ start, pause, snapshot, dispose: () => halt('disposed') });
   }

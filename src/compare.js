@@ -17,6 +17,7 @@
 
   function explain(state, size, index) {
     const { cells, side } = state, foe = 3 - side;
+    if (index === 'swap' && state.canSwap) return [['swapContinue', []]];
     if (cells[index] !== 0 || state.winner) return [];
     const own = review.route(cells, size, side), threats = review.route(cells, size, foe);
     if (own.wins.includes(index)) return [['forced', [index]]];
@@ -34,6 +35,38 @@
     return ideas;
   }
 
+  function legal(board, move) {
+    if (board.winner) return false;
+    return move === 'swap' ? board.canSwap : Number.isInteger(move) && board.cells[move] === 0;
+  }
+
+  // Evidence belongs to the first move, even if the player edits its replies.
+  // A win for the mover certifies only the witnessed choice. A forced loss
+  // for the mover covers every legal placement, but never a swap of seats.
+  function assessment(result, side, first) {
+    if (!Number.isInteger(first)) return null;
+    const choice = result.candidates.find(c => c.index === first) ??
+      (result.played?.index === first ? result.played : null);
+    if (result.solved && Number.isFinite(choice?.score) && choice.score !== 0) {
+      return { winner: choice.score > 0 ? side : 3 - side, type: 'exact' };
+    }
+    if (result.proven && (first === result.index || result.proven !== side)) {
+      return { winner: result.proven, type: result.proofType };
+    }
+    const info = {};
+    if (result.depth > 0 && !result.proven && Number.isFinite(choice?.score) &&
+        result.score >= choice.score && Math.max(Math.abs(result.score), Math.abs(choice.score)) < 250000) {
+      info.score = choice.score;
+      info.gap = result.score - choice.score;
+    }
+    const iterations = result.iterations || [];
+    if (iterations.length > 1 && choice) {
+      info.leads = iterations.filter(r => r.index === first).length;
+      info.total = iterations.length;
+    }
+    return info;
+  }
+
   function sandbox(match) {
     const { size, pieRule } = match.options, prefix = match.moves.slice(0, match.cursor);
     let line = [], cursor = 0, board = match.state;
@@ -48,14 +81,14 @@
       line = [];
       board = match.state;
       for (const i of moves) {
-        if (board.winner || board.cells[i] !== 0) break;
+        if (!legal(board, i)) break;
         line.push(i);
         board = rules.replay(size, prefix.concat(line), pieRule);
       }
       return seek(Math.min(5, line.length));
     }
     function play(i) {
-      if (board.winner || board.cells[i] !== 0) return current();
+      if (!legal(board, i)) return current();
       line = line.slice(0, cursor).concat(i);
       return seek(line.length);
     }
@@ -66,13 +99,12 @@
     const { t, icon } = HexUI;
     const { size } = match.options, { side } = match.state;
     const actual = match.moves[match.cursor];
-    const options = result.candidates.map((choice, rank) => ({ ...choice,
+    const options = result.candidates.map((choice, rank) => ({
       label: '#' + (rank + 1) + '  ' + name(choice.index), pv: choice.pv || [choice.index] }));
-    if (Number.isInteger(actual)) {
-      const matchScore = options.find(o => o.index === actual) ??
-        (result.played?.index === actual ? result.played : null);
-      options.push({ index: actual, pv: match.moves.slice(match.cursor, match.cursor + 10),
-        score: matchScore?.score, actual: true, label: t('played') + '  ' + name(actual) });
+    const recorded = legal(match.state, actual);
+    if (recorded) {
+      options.push({ pv: match.moves.slice(match.cursor, match.cursor + 10),
+        label: t('played') + '  ' + name(actual) });
     }
     options.push({ label: t('manualLine'), pv: [] });
     view.innerHTML = '<div class="compare-head"><b>' + t('position') + ' #' + match.cursor +
@@ -89,40 +121,50 @@
         '<div class="compare-steps"><button data-dir="-1" aria-label="' + t('prev') + '">' + icon('prev') +
         '</button><b></b><button data-dir="1" aria-label="' + t('next') + '">' + icon('next') + '</button>' +
         '<button class="save-line">' + icon('branch') + t('keepLine') + '</button></div>' +
+        '<div class="trial-note"><span></span><button class="swap-trial" hidden>' +
+        icon('swap') + t('swap') + '</button></div>' +
         '<div class="moves-preview"></div><div class="tactic-copy"></div>';
       view.querySelector('.boards').append(section);
       const get = selector => section.querySelector(selector);
       const select = get('select'), model = sandbox(match);
-      const draw = buildBoard(get('svg'), i => {
-        if (model.current().board.cells[i] !== 0 || model.current().board.winner) return;
+      const play = i => {
+        if (!legal(model.current().board, i)) return;
         select.selectedIndex = options.length - 1;
         render(model.play(i));
-      });
+      };
+      const draw = buildBoard(get('svg'), play);
+      get('.swap-trial').onclick = () => play('swap');
       function render({ board, cursor, total, moves }) {
-        const first = moves[0], candidate = options[select.selectedIndex];
+        const first = moves[0], info = assessment(result, side, first);
         draw(board, size, { moves, numbers: true, playable: !board.winner,
           describe: (i, stone) => name(i) + ' ' + t(stone ? 'name' + stone : 'vacant') });
         get('[data-dir="-1"]').disabled = cursor === 0;
         get('[data-dir="1"]').disabled = cursor >= total;
         get('.compare-steps b').textContent = cursor + ' / ' + total;
         get('.save-line').disabled = !cursor;
+        get('.swap-trial').hidden = !board.canSwap;
         const text = get('.valuation');
         text.textContent = '';
         if (board.winner) text.textContent = t('win' + board.winner);
-        else if (first === result.index && result.proven) {
-          text.textContent = t('firstMove') + ' · ' + t('proven' + result.proven);
-        } else if (cursor && result.solved && Number.isFinite(candidate.score)) {
-          text.textContent = t('firstMove') + ' · ' + t('proven' + (candidate.score > 0 ? side : 3 - side));
-        } else if (cursor && result.depth > 0 && !result.proven && Number.isFinite(candidate.score) &&
-            Math.max(Math.abs(result.score), Math.abs(candidate.score)) < 250000) {
-          text.textContent = t('localScore') + ' ' + candidate.score + ' · Δ' + (result.score - candidate.score);
-        } else if (cursor) text.textContent = t('noScore');
+        else if (first === 'swap') text.textContent = t('swapped');
+        else if (info?.winner) text.textContent = t('firstMove') + ' · ' + t('proven' + info.winner);
+        else if (info?.score !== undefined) {
+          text.textContent = t('localScore') + ' ' + info.score + ' · Δ' + info.gap;
+        } else if (cursor) text.textContent = t(result.proven ? 'unverified' : 'noScore');
+        const meta = [];
+        if (info?.type) meta.push(t('proof_' + info.type));
+        if (info?.total) meta.push(t('leadCount') + ' ' + info.leads + '/' + info.total);
+        if (result.mustPlay?.includes(first)) meta.push(t('proof_mustplay') + ' ' + name(first));
+        if (board.canSwap) meta.push(t('exchange'));
+        const note = get('.trial-note');
+        note.hidden = !meta.length;
+        get('.trial-note span').textContent = meta.join(' · ');
         get('.moves-preview').textContent = moves.length ? moves.map(name).join(' → ') : t('branchTail');
         const copy = get('.tactic-copy');
         copy.replaceChildren();
         const ideas = moves.length ? explain(match.state, size, first) : [];
         const messages = ideas.map(([key, indices, values]) =>
-          t(key) + ' ' + (values ? values.join(' → ') : indices.map(name).join(' / ')));
+          [t(key), values ? values.join(' → ') : indices.map(name).join(' / ')].filter(Boolean).join(' '));
         if (first === result.index && result.proofType === 'virtual' && result.proven === side) {
           messages.unshift(t('virtualKey'));
         }
@@ -134,9 +176,9 @@
       }
       get('.save-line').onclick = () => save(model.current().moves);
       select.onchange = () => render(model.load(options[select.selectedIndex].pv));
-      select.selectedIndex = n && Number.isInteger(actual) && actual !== result.index ? options.length - 2 : n;
+      select.selectedIndex = n && recorded && actual !== result.index ? options.length - 2 : n;
       select.onchange();
     }
   }
-  return { show, sandbox, explain };
+  return { show, sandbox, explain, assessment };
 });

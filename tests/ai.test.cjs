@@ -461,7 +461,7 @@ test('completed iterations revise the automatic budget before starting another p
   }
 });
 
-test('only a complete full-window comparison can extend a close race by score', t => {
+test('play verifies the runner-up and extends a close race just like full analysis', t => {
   let time = 0;
   t.mock.method(performance, 'now', () => time += .8);
   const cells = new Uint8Array(49);
@@ -476,7 +476,62 @@ test('only a complete full-window comparison can extend a close race by score', 
   assert.equal(fixed.budgetMs, 238);
   assert.equal(fixed.budgetReason, 'fixed');
   const play = chooseMove(cells, 7, 2, { ...options, analysis: false });
-  assert.notEqual(play.budgetReason, 'close');
+  assert.equal(play.depth, 2);
+  assert.equal(play.index, result.index);
+  assert.equal(play.stats.verifiedGap, result.score - result.candidates[1].score);
+  assert.equal(play.budgetReason, 'close');
+  assert.equal(play.budgetMs, result.budgetMs);
+  assert.equal(play.candidates.length, 1);
+  assert.equal(fixed.stats.verifiedGap, null);
+  const interrupted = chooseMove(cells, 7, 2, { level: 'normal', maxTimeMs: 65 });
+  assert.equal(interrupted.depth, 1);
+  assert.equal(interrupted.stats.verifiedGap, null);
+});
+
+test('hard play widens the root progressively and exposes only completed iterations', t => {
+  let time = 0;
+  t.mock.method(performance, 'now', () => time++);
+  const cells = new Uint8Array(49);
+  cells[1] = 1;
+  const options = { level: 'hard', analysis: true };
+  const early = chooseMove(cells, 7, 2, { ...options, timeMs: 40 });
+  const later = chooseMove(cells, 7, 2, { ...options, timeMs: 4000 });
+  assert.equal(early.stats.widenedBy, 0);
+  assert.ok(later.depth >= 3);
+  assert.ok(later.stats.widenedBy >= 2 && later.stats.widenedBy <= 6);
+  assert.equal(later.iterations.length, later.depth);
+  later.iterations.forEach((v, k) => {
+    assert.equal(v.depth, k + 1);
+    assert.equal(cells[v.index], 0);
+    assert.ok(Number.isFinite(v.score));
+  });
+  const { index, score, depth } = later;
+  assert.deepEqual(later.iterations.at(-1), { index, score, depth });
+  const normal = chooseMove(cells, 7, 2, { ...options, level: 'normal', timeMs: 4000 });
+  assert.equal(normal.stats.widenedBy, 0);
+});
+
+test('analysis preserves the proved counter to F4 and the winning E4 pairs', t => {
+  t.mock.method(performance, 'now', () => 0);
+  const cells = Uint8Array.from('0200100001011021000002002000020000002010000200100', Number);
+  const result = chooseMove(cells, 7, 1, { level: 'hard', analysis: true, played: 26, timeMs: 350 });
+  assert.equal(result.index, 25);
+  assert.equal(result.proven, 1);
+  assert.ok(result.mustPlay.includes(25) && !result.mustPlay.includes(26));
+  assert.equal(result.played.proven, 2);
+  assert.equal(result.played.proofType, 'virtual');
+  assert.deepEqual(result.played.pv.slice(0, 2), [26, 19]);
+  for (const [resultLine, key] of [[result, 25], [result.played, 19]]) {
+    assert.ok(resultLine.pairs.length >= 2);
+    const connected = cells.slice();
+    for (const [k, move] of resultLine.pv.entries()) {
+      assert.equal(connected[move], 0);
+      connected[move] = 1 + k % 2;
+      assert.equal(!!rules.winningPath(connected, 7, connected[move]).length, k + 1 === resultLine.pv.length);
+    }
+    assert.ok(rules.winningPath(connected, 7, resultLine.proven).length);
+    assert.deepEqual([key, ...resultLine.pairs.flat()].sort((a, b) => a - b), resultLine.carrier);
+  }
 });
 
 test('returns a legal fallback on deadline without changing the board', () => {

@@ -141,8 +141,9 @@
           const winner = choice.score > 0 ? state.side : 3 - state.side;
           detail.textContent = t('exact') + ' · ' + name(choice.index) + ' · ' + t('win' + winner);
         } else if (result.proven) {
-          detail.textContent = choice.index === result.index || result.proven !== state.side ?
-            name(choice.index) + ' · ' + t('proven' + result.proven) + ' · ' + t('proof_' + result.proofType) :
+          const known = choice.proven || (choice.index === result.index || result.proven !== state.side ? result.proven : 0);
+          detail.textContent = known ?
+            name(choice.index) + ' · ' + t('proven' + known) + ' · ' + t('proof_' + (choice.proofType || result.proofType)) :
             name(choice.index) + ' · ' + t('unverified');
         } else if (result.depth === 0) {
           detail.textContent = t(cursor ? 'staticOrder' : 'opening');
@@ -154,7 +155,8 @@
         }
         const infoParts = [detail.textContent];
         if (result.budgetMs != null) infoParts.push(t('budget') + ' ' + result.budgetMs + ' ms');
-        if (result.attemptLimited) infoParts.push(t('limited') + ' ' + result.attemptBudget + ' ms');
+        if (result.attemptLimited || result.limited) infoParts.push(t('limited') + ' ' + (result.attemptBudget ?? result.budgetMs) + ' ms');
+        if (!result.proven && result.depth > 0) infoParts.push(t(HexReport.stable(result) ? 'confidence_stable' : 'confidence_uncertain'));
         if (result.retained) infoParts.push(t('retained'));
         detail.textContent = infoParts.filter(Boolean).join(' · ');
       }
@@ -162,6 +164,16 @@
         button.setAttribute('aria-pressed', String(layer === button.dataset.layer));
       }
       const note = id('layerNote');
+      if (layer === 'links') {
+        const { carrier = [], pairs = [], mustPlay = [] } = result || {};
+        const key = carrier.length && result.proven === state.side ? result.index : null;
+        const parts = [];
+        if (carrier.length) parts.push(t('routeProof') + ' ' + name(key) + ' ' +
+          (pairs.length ? pairs.map(pair => pair.map(name).join('↔')).join(' · ') : carrier.map(name).join(' ')));
+        if (mustPlay.length) parts.push(t('mustDefend') + ' ' + mustPlay.map(name).join(' '));
+        note.textContent = parts.length ? parts.join(' / ') + '　' + t('proofHelp') : t('noProof');
+        return { layer, side: state.side, carrier, pairs, mustPlay, key };
+      }
       if (layer === 'flow') {
         note.textContent = state.winner ? t('terminal') : t('flowInfo');
         return { layer, dots: state.winner ? [] : currentMap(points[cursor].cells, size) };

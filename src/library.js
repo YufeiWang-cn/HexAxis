@@ -227,12 +227,18 @@
       const replacing = !fresh && !conflict;
       if (replacing) snapshot = preserveClock(base.snapshot, snapshot);
       if (conflict) branchAt = commonPrefix(snapshot.moves, (head || base).snapshot.moves);
+      if (replacing && base.parentId) {
+        // Undo is allowed to cross the fork. Only the part of the old
+        // prefix that this child still contains can belong to the parent.
+        // Never infer a new fork from an edited parent in another tab.
+        branchAt = Math.min(base.branchAt, commonPrefix(base.snapshot.moves, snapshot.moves));
+      }
       const updatedAt = Math.max(Date.now(), (this.entries[0]?.updatedAt || 0) + 1);
       let entry = Object.freeze({ id: replacing ? base.id : revision, revision,
         rootId: fresh && branchAt === null ? revision : base.rootId,
         previous: replacing ? base.revision : null, updatedAt, snapshot,
         parentId: replacing ? base.parentId : branchAt === null ? null : base.id,
-        branchAt: replacing ? base.branchAt : branchAt });
+        branchAt });
       if (replacing) this.entries = this.entries.filter(item => item.revision !== base.revision);
       this.entries.unshift(entry);
       const retire = replacing ? [base] : [];

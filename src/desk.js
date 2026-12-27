@@ -47,6 +47,8 @@
     const note = step => notes.get(session.match, step);
     let cancelReport, cachedKey, cached, page, lastInsight, searchFailed;
     let scan, progress, source, quick, comparing;
+    const archive = HexArchive.create();
+    let complete = null, available = true, saved = false, revision = 0;
     const identity = match => JSON.stringify([match.options.size, match.options.pieRule, match.moves, match.times]);
     // Keep verified outcomes separate from heuristic scores. A fast report
     // must not contradict a proof the player has already seen on the board.
@@ -74,7 +76,7 @@
     }
 
     function evidence(match) {
-      return progress?.status === 'complete' && identity(match) === cachedKey ? progress.results : null;
+      return complete && identity(match) === cachedKey ? complete.results : null;
     }
 
     function stop() {
@@ -97,51 +99,92 @@
       return evidence(match)?.[match.cursor];
     }
 
+    function storageInfo() {
+      if (!progress) return;
+      const { checked, status } = progress;
+      const active = status === 'running', partial = ['paused', 'failed'].includes(status);
+      id('forgetScan').hidden = active || partial || !complete;
+      const info = [!available ? 'memoryOnly' : status === 'idle' ? 'archiveHint' :
+        saved ? 'localCopy' : 'savingReview'];
+      if ((partial || active) && complete) info.push('previousKept');
+      if (complete?.tail) info.push('tailChecked');
+      id('archiveInfo').textContent = info.map(t).join(' · ') +
+        (status === 'complete' && checked.length ? ' · ' + t('verifiedExtra') + ' ' + checked.length : '');
+    }
+    function persist() {
+      const current = source, stamp = ++revision;
+      const partial = ['paused', 'running', 'failed'].includes(progress.status);
+      saved = false;
+      archive.write(source, complete, partial ? progress : null).then(() => finish(true), () => finish(false));
+      function finish(ok) {
+        if (stamp !== revision || source !== current) return;
+        available = saved = ok;
+        storageInfo();
+      }
+    }
     function scanUI() {
-      const { status, count, total, results } = progress;
+      const { status, count, total, results, checks, checked, tail } = progress;
       const active = status === 'running', partial = status === 'paused' || status === 'failed';
       const label = { idle: 'batchReady', running: 'batchRun', paused: 'batchPaused',
         failed: 'batchFailed', complete: 'batchDone' }[status];
-      id('scanStatus').textContent = t(label) + (status === 'idle' ? '' : ' · ' + count + '/' + total) +
+      const extra = active && checks?.length;
+      const verifying = active && tail && count === total && !results[source.moves.length];
+      id('scanStatus').textContent = extra ? t('revisiting') + ' · ' + checked.length + '/' + checks.length :
+        verifying ? t('verifyingEnd') : t(label) + (status === 'idle' ? '' : ' · ' + count + '/' + total) +
         (results.some(r => r?.limited) ? ' · ' + t('limited') + ' 650 ms' : '');
       id('scanProgress').hidden = !active && !partial;
-      id('scanProgress').max = total || 1;
-      id('scanProgress').value = count;
+      id('scanProgress').max = total + Number(tail) + (checks?.length || 0) || 1;
+      id('scanProgress').value = count + Number(tail && !!results[source.moves.length]) + checked.length;
       id('scanLimit').disabled = active || partial;
+      id('verifyTurns').disabled = active || partial || id('scanLimit').value === '2000';
       id('runScan').disabled = !total || !cached;
       id('runScan').textContent = t(active ? 'pauseScan' : partial ? 'resumeScan' :
         status === 'complete' ? 'repeatScan' : 'batch');
       id('resetScan').hidden = !active && !partial;
       id('exportReport').disabled = active || partial || !cached;
+      storageInfo();
     }
 
-    function resetScan() {
+    function resetScan(resume) {
       scan?.dispose();
       scan = HexDeep.create(source, quick.keys, next => {
         progress = next;
         if (next.status === 'complete') {
+          complete = next;
           cached = null;
           if (dialog.open && page === 'report') report();
         }
+        persist();
         scanUI();
-      });
+      }, { resume });
       progress = scan.snapshot();
-      cached = quick;
+      if (resume) {
+        id('scanLimit').value = String(progress.budgetMs);
+        id('verifyTurns').checked = progress.auto;
+      }
     }
+    id('scanLimit').onchange = scanUI;
     id('runScan').onclick = () => {
       if (progress.status === 'running') return scan.pause();
-      if (progress.status === 'complete') {
-        resetScan();
-        report();
-      }
-      scan.start(Number(id('scanLimit').value));
+      scan.start(Number(id('scanLimit').value), id('verifyTurns').checked && id('scanLimit').value !== '2000');
     };
-    id('resetScan').onclick = () => { resetScan(); report(); };
+    id('resetScan').onclick = () => {
+      resetScan(complete);
+      persist();
+      report();
+    };
+    id('forgetScan').onclick = () => {
+      complete = null;
+      cached = null;
+      resetScan();
+      persist();
+      report();
+    };
     id('exportReport').onclick = () => {
       if (!cached || cachedKey !== identity(session.match)) return;
       const { size, pieRule } = source;
       const html = HexExport.html({ report: cached, size, pieRule, lang: document.documentElement.lang,
-        note, includeNotes: id('includeNotes').checked, deep: progress.status === 'complete' });
+        note, includeNotes: id('includeNotes').checked, deep: !!complete });
       const link = document.createElement('a');
       link.download = 'HexAxis-review-' + size + 'x' + size + '-' + cached.rows.length + '.html';
       link.href = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
@@ -154,27 +197,52 @@
       if (key !== cachedKey) {
         scan?.dispose();
         cachedKey = key;
-        cached = quick = scan = progress = null;
+        cached = quick = scan = progress = complete = null;
         source = { size, pieRule, moves: moves.slice(), times: times.slice() };
+        saved = false;
+        const current = source;
+        const load = archive.read(source).catch(() => {
+          if (current === source) available = false;
+          return {};
+        });
+        current.loading = load;
+        id('reportView').textContent = t('searching');
+        load.then(restored => {
+          if (source !== current) return;
+          delete current.loading;
+          complete = restored.complete || null;
+          current.restore = restored.pending || complete;
+          saved = !!current.restore;
+          if (dialog.open && page === 'report' && identity(session.match) === key) report();
+        });
+        return;
+      }
+      if (source.loading) {
+        id('reportView').textContent = t('searching');
+        return;
       }
       const view = id('reportView');
       function display(result) {
         if (!dialog.open || page !== 'report' || cachedKey !== key) return;
         cancelReport = null;
-        if (!quick) { quick = result; resetScan(); }
+        if (!quick) {
+          quick = result;
+          resetScan(source.restore);
+          delete source.restore;
+        }
         else if (progress.status === 'idle') quick = result;
         cached = result;
-        id('scanBar').hidden = false;
+        id('archiveBar').hidden = id('scanBar').hidden = false;
         scanUI();
         HexDashboard.show(result, { name, jump: step => go(null, step), note, toggle,
-          deep: progress.status === 'complete' });
+          deep: !!complete });
       }
       if (cached) return display(cached);
-      id('scanBar').hidden = true;
+      id('archiveBar').hidden = id('scanBar').hidden = true;
       const deepResults = evidence(session.match);
       const analyses = Array.from({ length: moves.length + 1 }, (_, step) =>
         HexEngine.prefer(proofs.get(prefix(session.match, step)), deepResults?.[step]));
-      const data = { ...source, analyses };
+      const data = { size, pieRule, moves: source.moves, times: source.times, analyses };
       view.innerHTML = '<div class="processing" role="status">' + t('searching') +
         '<progress max="' + moves.length + '" value="0"></progress></div>';
       const bar = view.querySelector('progress');
@@ -279,6 +347,7 @@
     function open(which) {
       stop();
       page = which;
+      id('verifyTurns').parentElement.title = t('verifyHelp');
       if (!dialog.open) {
         id('includeNotes').checked = false;
         id('includeNotes').parentElement.title = t('noteHelp');
@@ -287,7 +356,7 @@
       const { moves, options } = session.match;
       id('deskMeta').textContent = options.size + '×' + options.size + ' · ' + t('moves') + ' ' + moves.length;
       id('noteStatus').textContent = notes.available ? '' : t('unsaved');
-      id('scanBar').hidden = true;
+      id('archiveBar').hidden = id('scanBar').hidden = true;
       for (const key of ['tree', 'report', 'compare']) {
         id(key + 'View').hidden = page !== key;
         id(key + 'Tab').setAttribute('aria-pressed', String(page === key));

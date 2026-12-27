@@ -8,8 +8,66 @@
   const duration = ms => !ms ? '–' : ms < 1000 ? Math.round(ms) + ' ms' :
     ms < 60000 ? (ms / 1000).toFixed(1) + ' s' :
     Math.floor(ms / 60000) + ':' + String(Math.floor(ms / 1000) % 60).padStart(2, '0');
-  const label = row => t(row.grade === null ? row.reason : grades[row.grade]);
+  const label = row => Number.isInteger(row.estimateGrade) ?
+    (row.estimateGrade === 0 ? t('topPick') : t('forecast') + '·' + t(grades[row.estimateGrade])) :
+    t(row.grade === null ? row.reason : grades[row.grade]);
   const gradeBadge = row => '<span class="grade g' + row.grade + '">' + label(row) + '</span>';
+
+  function evaluation(view, report, name) {
+    const root = view.querySelector('.review-plot');
+    const { scores, searchScores, rows } = report, end = rows.length;
+    const x = i => (8 + 434 * i / Math.max(1, end)).toFixed(2);
+    const y = v => (52 - v * .44).toFixed(2);
+    function series(values, type) {
+      let path = '', dots = '';
+      for (let i = 0; i <= end; i++) {
+        const v = values[i];
+        if (!Number.isFinite(v)) continue;
+        const xy = x(i) + ' ' + y(v);
+        path += (Number.isFinite(values[i - 1]) ? ' L' : ' M') + xy;
+        dots += '<circle cx="' + x(i) + '" cy="' + y(v) + '" r="' + (end > 65 ? 1.4 : 2.4) +
+          '"><title>#' + i + ' · ' + (i ? name(rows[i - 1].move) : t('opening')) + ' · ' + v + '</title></circle>';
+      }
+      return '<g class="' + type + '"><path d="' + path + '"/>' + dots + '</g>';
+    }
+    const modes = ['bothCurves', 'staticCurve', 'searchCurve'];
+    root.innerHTML = '<div class="curve-head"><h3>' + t('curveHeading') + '</h3><div class="switcher">' +
+      modes.map(key => '<button data-curve="' + key + '">' + t(key) + '</button>').join('') +
+      '</div></div><svg viewBox="0 0 450 104" role="img" aria-label="' + t('curveGuide') + '">' +
+      '<defs><linearGradient id="depthColors" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="104">' +
+      '<stop offset=".5" stop-color="var(--red)"/><stop offset=".5" stop-color="var(--blue)"/></linearGradient></defs>' +
+      '<path stroke="var(--stroke)" d="M8 52H442"/>' + series(scores, 'staticCurve') +
+      series(searchScores, 'searchCurve') + '</svg><small>' + t('curveGuide') + '</small>';
+    function show(key) {
+      root.dataset.visible = key;
+      for (const button of root.querySelectorAll('button')) {
+        button.setAttribute('aria-pressed', String(button.dataset.curve === key));
+      }
+    }
+    show('bothCurves');
+    root.onclick = e => { if (e.target.dataset.curve) show(e.target.dataset.curve); };
+  }
+
+  function research(row, name) {
+    if (!row.depth) return '';
+    const leaders = row.iterations.map(it => '<span title="' + t('depth') + ' ' + it.depth + '">' +
+      '<small>' + it.depth + '</small> ' + name(it.index) + '</span>').join('');
+    const list = row.candidates.slice(0, 5).map((c, i) => {
+      const first = row.candidates[0];
+      const metric = row.source === 'deep' && Math.max(Math.abs(c.score), Math.abs(first.score)) < 250000 ?
+        'Δ' + (first.score - c.score) : c.proven ? t('proven' + c.proven) : '';
+      return '<div><b>' + (i + 1) + '</b><span>' + (c.pv || [c.index]).slice(0, 6).map(name).join(' → ') +
+        (c.index === row.move ? ' ✓' : '') + '</span><strong>' + metric + '</strong></div>';
+    }).join('');
+    const tags = [t('confidence_' + row.confidence), t('depth') + ' ' + row.depth];
+    if (row.budgetMs != null) tags.push(t('budget') + ' ' + row.budgetMs + ' ms');
+    if (row.limited) tags.push(t('limited'));
+    return '<p class="rank-meta">' + tags.join(' · ') + '</p>' +
+      (row.iterations.length > 1 ? '<div class="leaders">' + t('pickHistory') + leaders + '</div>' : '') +
+      (row.candidates.length > 1 ? '<div class="rank-lines"><small>' + t('rankedPV') + '</small>' + list + '</div>' : '') +
+      (row.mustPlay.length ? '<p>' + t('mustDefend') + '　' + row.mustPlay.map(name).join(' ') + '</p>' : '') +
+      (row.carrier.length ? '<p>' + t('routeProof') + '　' + row.carrier.map(name).join(' ') + '</p>' : '');
+  }
 
   function card(stats, side) {
     const hit = stats.n ? Math.round(stats.hits * 100 / stats.n) + '%' : '–';
@@ -24,7 +82,7 @@
         '　·　' + t('missedBlocks') + ' ' + stats.missedBlocks + '</div></div>';
   }
 
-  function overview(report, name) {
+  function overview(report, name, deep) {
     const { rows, players, phases, highlight } = report;
     const hist = grades.map((key, i) => '<span class="g' + i + '">' + t(key) + ' ' +
       (players[1].distribution[i] + players[2].distribution[i]) + '</span>').join('');
@@ -41,13 +99,14 @@
     let callout = '';
     if (key) {
       const alt = key.best !== undefined && key.best !== key.move ? ' → ' + name(key.best) : '';
-      const issue = key.flag || (['onePly', 'deep'].includes(key.reason) ? grades[key.grade] : key.reason);
+      const issue = key.lostWin ? 'lostWin' : key.flag || key.reason;
       callout = '<button class="callout" data-before="' + highlight + '">' + icon('flag') + t('priority') +
         ' #' + highlight + ' · ' + t('name' + key.side) + ' ' + name(key.move) + alt + '<b>' + t(issue) +
         '</b>' + icon('next') + '</button>';
     }
     return '<div class="summary-pair">' + card(players[1], 1) + card(players[2], 2) +
       '</div><div class="grade-key">' + hist + '</div>' + callout +
+      (deep ? '<section class="review-plot"></section>' : '') +
       '<h3>' + t('byPhase') + '</h3><div class="phase-table">' + phaseRows.join('') +
       '</div><h3>' + t('clockChart') + '</h3>' + clock +
       (report.swap ? '<p>' + t('swappedStats') + '</p>' : '') +
@@ -57,18 +116,17 @@
 
   function show(report, { name, jump, note, toggle, deep }) {
     const view = id('reportView');
-    view.innerHTML = '<div class="overview">' + overview(report, name) +
+    view.innerHTML = '<div class="overview">' + overview(report, name, deep) +
       '</div><div class="move-grades"><div class="heading"><h3>' + t('grading') +
       '</h3><div class="switcher">' + ['allMoves', 'keyMoves', 'stars'].map(key =>
         '<button data-filter="' + key + '">' + t(key) + '</button>').join('') +
       '</div></div><small id="jumpNote"></small><div class="row-head">' +
       ['#', t('played'), t('best'), t('gradeTitle'), t('ms')].map(a => '<span>' + a + '</span>').join('') +
       '</div><div id="ratedRows"></div></div>';
-    if (deep) view.querySelector('.overview').insertAdjacentHTML('beforeend', '<p>' + t('chooseDeep') + '</p>');
+    if (deep) evaluation(view, report, name);
+    view.querySelector('.overview').insertAdjacentHTML('beforeend', '<p>' + t('countHint') + '</p>');
     let filter = 'allMoves';
     const list = id('ratedRows');
-    const basis = { onePly: 'staticGrade', tactical: 'tacticalGrade', deep: 'depthGrade',
-      proof: 'proof', exact: 'exactGrade', unrated: 'unrated' };
     function evidence(row) {
       const events = [row.missedWin && 'missedWin', row.missedBlock && 'missedBlock', row.lostWin && 'lostWin'].filter(Boolean);
       const history = t('lineScore') + ' ' + row.before + ' → ' + row.after;
@@ -80,7 +138,7 @@
         '<p>' + history + '</p>' + score + (row.pv.length ? '<p>' + t('best') + '　' +
           row.pv.slice(0, 9).map(name).join(' → ') + '</p>' : '') +
         (row.playedPv?.length && row.move !== row.best ? '<p>' + t('played') + '　' +
-          row.playedPv.slice(0, 9).map(name).join(' → ') + '</p>' : '') + '</div>';
+          row.playedPv.slice(0, 9).map(name).join(' → ') + '</p>' : '') + research(row, name) + '</div>';
     }
     function redraw() {
       for (const button of view.querySelectorAll('[data-filter]')) {
@@ -93,13 +151,13 @@
       list.innerHTML = items.map(row => {
         const { step, move, best, side, ms, reason, gap } = row;
         const memo = note(step);
-        const title = '#' + step + ' · ' + t('name' + side) + ' · ' + t(reason) +
+        const title = '#' + step + ' · ' + t('name' + side) + ' · ' + t(reason) + ' · ' + t('confidence_' + row.confidence) +
           (gap === null || gap === undefined ? '' : ' Δ' + gap) + (memo.text ? ' · ' + t('marked') : '');
         return '<div class="rated-row"><button class="rating s' + side + '" data-' +
           (stars ? 'after' : 'before') + '="' + step + '" title="' + title +
           '"><small>' + step + (memo.text ? ' •' : '') + '</small><b>' + name(move) + '</b><span>' +
           (best === undefined ? '–' : name(best)) + '</span><span class="rank-grade">' + gradeBadge(row) +
-          '<small>' + t(basis[row.source]) + (gap != null ? ' Δ' + gap : '') + '</small></span>' +
+          '<small>' + t('confidence_' + row.confidence) + (gap != null ? ' Δ' + gap : '') + '</small></span>' +
           '<small>' + duration(ms) + '</small></button><button class="explain" data-detail="' + step +
           '" aria-label="' + t('showDecision') + ' #' + step + '" aria-controls="evidence' + step +
           '" aria-expanded="false">' + icon('next') + '</button><button class="bookmark" data-star="' + step +

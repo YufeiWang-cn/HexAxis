@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { chooseMove, createSearch } = require('../src/ai.js');
-const { Table, keyOf, WIN } = require('../src/search.js');
+const { Table, keyOf, WIN, prove5 } = require('../src/search.js');
 const virtual = require('../src/virtual.js');
 const { winningPath, other, replay } = require('../src/rules.js');
 const { puzzle } = require('../src/match.js');
@@ -200,11 +200,13 @@ test('symmetric probes cannot import heuristic scores, different players or non-
     assert.equal(result, null);
     assert.equal(table.entries.size, 1);
   }
-  const outside = Uint8Array.from('2220212101121011200102000', Number);
+  const outside = Uint8Array.from('2020210202010011020000101', Number);
+  const left = outside.filter(c => !c).length;
+  assert.ok(left > 12);
   const table = new Table(1);
   table.start();
-  table.put(keyOf(outside.slice().reverse(), 1), { ...fake, depth: 9 });
-  assert.equal(solve(outside, 1, null, table, 9, () => false, true), null);
+  table.put(keyOf(outside.slice().reverse(), 1), { ...fake, depth: left });
+  assert.equal(solve(outside, 1, null, table, left, () => false, true), null);
   assert.equal(table.hits, 0);
 });
 
@@ -234,14 +236,17 @@ test('nine-empty outcome proofs agree with exhaustive play for both winners', t 
     }
     const result = chooseMove(cells, 5, 1, { level: 'hard', analysis: true, timeMs: 2000 });
     assert.deepEqual(cells, before);
-    assert.equal(result.proofType, method);
+    if (result.solved) {
+      assert.equal(result.proofType, 'exact');
+      assert.equal(result.score, expected);
+      assert.equal(result.pv.length, WIN - Math.abs(expected));
+    } else assert.equal(result.proofType, method);
     assert.equal(result.proven, expected > 0 ? 1 : 2);
-    assert.equal(result.solved, undefined);
     assert.equal(Math.sign(result.score), Math.sign(expected));
     const after = cells.slice();
     after[result.index] = 1;
     assert.equal(Math.sign(-oracle(after, 2, memo, 1)), Math.sign(expected));
-    if (method === 'dfpn') {
+    if (result.proofType === 'dfpn') {
       assert.ok(result.stats.dfpnNodes > 0);
       for (const [i, move] of result.pv.entries()) {
         assert.equal(cells[move], 0);
@@ -270,6 +275,56 @@ test('an unfinished proof tree is discarded without polluting later analysis', t
   assert.equal(complete.proven, 2);
   assert.ok(complete.stats.dfpnNodes > short.stats.dfpnNodes);
   assert.deepEqual(cells, original);
+});
+
+test('nineteen-empty proofs include the recorded losing reply and survive interruption safely', t => {
+  let time = 0;
+  t.mock.method(performance, 'now', () => time += .01);
+  for (const [moves, played, winning] of [
+    [[21, 0, 9, 13, 24, 23], 4, [6, 7, 8, 12, 14, 15, 16]],
+    [[10, 4, 13, 14, 23, 21], 15, [7, 8, 16]]
+  ]) {
+    const { cells } = replay(5, moves, false);
+    const before = cells.slice();
+    assert.equal(prove5(cells, 1, played, visits => visits < 128), null);
+    let mainCost = 0;
+    const principal = prove5(cells, 1, -1, visits => { mainCost = visits; return true; });
+    assert.equal(principal.winner, 1);
+    assert.ok(winning.includes(principal.move));
+    const interrupted = prove5(cells, 1, played, visits => visits <= mainCost);
+    assert.deepEqual(interrupted, principal);
+    const proof = prove5(cells, 1, played, () => true);
+    assert.equal(proof.move, principal.move);
+    assert.equal(proof.played.index, played);
+    assert.equal(proof.played.proven, 2);
+    for (const [pv, winner] of [[proof.pv, 1], [proof.played.pv, 2]]) {
+      assert.equal(replay(5, moves.concat(pv), false).winner, winner);
+    }
+    const scan = chooseMove(cells, 5, 1, { level: 'hard', analysis: true, played, timeMs: 350 });
+    assert.ok(scan.stats.bitNodes > 0);
+    assert.equal(scan.proven, 1);
+    assert.ok(winning.includes(scan.index));
+    assert.equal(scan.played.proven, 2);
+    assert.deepEqual(scan.played.pv, proof.played.pv);
+    assert.ok(!scan.solved);
+    assert.deepEqual(cells, before);
+  }
+});
+
+test('nine empty cells use optimal defense and retain exact distance in the warm cache', t => {
+  t.mock.method(performance, 'now', () => 0);
+  const { cells } = replay(5, [11, 12, 17, 2, 14, 19, 20, 4, 23, 5, 6, 16, 9, 21, 0, 10], false);
+  const search = createSearch();
+  const exact = search(cells, 5, 1, { level: 'hard', analysis: true, timeMs: 350 });
+  assert.equal(exact.score, oracle(cells, 1));
+  assert.equal(exact.index, 15); // A4 defends for eight plies, versus six for D2.
+  assert.equal(exact.score, -WIN + 8);
+  assert.equal(exact.solved, true);
+  assert.equal(exact.pv.length, 8);
+  const cached = search(cells, 5, 1, { level: 'hard', analysis: true, timeMs: 0 });
+  assert.equal(cached.solved, true);
+  assert.equal(cached.nodes, 0);
+  assert.deepEqual(cached.pv, exact.pv);
 });
 
 test('partial analysis preserves an exact main line until a full shortlist is available', t => {

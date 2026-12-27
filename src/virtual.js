@@ -213,5 +213,48 @@
     return mask;
   }
 
-  return Object.freeze({ analyze, mustPlay });
+  // Some H-search carriers admit a simple response strategy: whenever
+  // the opponent takes a cell in a pair, take its mate. Verify *every*
+  // combination before displaying such a strategy. Larger/irregular
+  // carriers keep their original certificate and just show the key.
+  function witness(cells, size, side, threat, tick) {
+    const { key, carrier } = threat;
+    const free = carrier.filter(i => i !== key);
+    const result = { carrier: carrier.slice(), pv: [key], pairs: [] };
+    if (!free.length || free.length % 2 || free.length > 8) return result;
+    const board = cells.slice(), pairs = [];
+    board[key] = side;
+    const connected = () => rules.winningPath(board, size, side).length > 0;
+    function all(k) {
+      if (k === pairs.length) return connected();
+      for (const i of pairs[k]) {
+        board[i] = side;
+        const ok = all(k + 1);
+        board[i] = 0;
+        if (!ok) return false;
+      }
+      return true;
+    }
+    function match(rest) {
+      if (!rest.length) return all(0);
+      if (!tick()) return false;
+      for (let k = 1; k < rest.length; k++) {
+        pairs.push([rest[0], rest[k]]);
+        if (match(rest.filter((_, j) => j && j !== k))) return true;
+        pairs.pop();
+      }
+      return false;
+    }
+    if (match(free)) {
+      result.pairs = pairs;
+      for (const [cut, reply] of pairs) {
+        if (connected()) break;
+        result.pv.push(cut, reply);
+        board[reply] = side;
+      }
+    }
+    return result;
+  }
+
+  return Object.freeze({ analyze, mustPlay, witness });
 });

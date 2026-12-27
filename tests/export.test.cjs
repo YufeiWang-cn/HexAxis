@@ -90,7 +90,10 @@ test('only controlled labels and numeric display fields can reach the output', (
   report.players[1].distribution[0] = bad;
   report.scores[1] = bad;
   Object.assign(report.rows[2], { move: bad, step: bad, best: bad, pv: [bad, bad],
-    depth: bad, gap: bad, grade: bad, reason: 'constructor', source: '__proto__', ms: bad });
+    depth: bad, gap: bad, grade: bad, reason: 'constructor', source: '__proto__', ms: bad,
+    iterations: [null, { depth: bad, index: bad, score: bad }], confidence: 'constructor',
+    mustPlay: [bad], carrier: [bad], estimateGrade: bad, budgetMs: bad, before: bad, after: bad });
+  report.searchScores = [bad, 30, null, bad, -40];
   const file = html({ report, size: 5, lang: bad });
   assert.doesNotMatch(file, /<img|onerror|constructor|__proto__|NaN|undefined|\[object Object\]/);
   assert.throws(() => html({ report, size: bad }), RangeError);
@@ -125,4 +128,40 @@ test('a nonzero search gap is not printed as a tie, and exact grades stay distin
   assert.match(file, /评分突变/);
   assert.match(file, /残局精解/);
   assert.match(file, /95 × tanh/);
+});
+
+test('a dual-curve report preserves disjoint search segments and records multiple reasons', () => {
+  const report = fixture();
+  report.searchScores = [null, 45, -35, null, -98];
+  report.players[2].lostWins = 1;
+  report.players[2].missedBlocks = 1;
+  Object.assign(report.rows[2], { reason: 'lostWin', grade: 5, gap: null, confidence: 'proof',
+    source: 'proof', proofType: 'dfpn', before: -98, after: 98, missedBlock: true, lostWin: true,
+    limited: true, budgetMs: 650, mustPlay: [12], carrier: [3, 4], iterations: [{ depth: 1, index: 12, score: 45 }] });
+  const file = html({ report, size: 5, deep: true });
+  assert.match(file, /HexAxis v1\.7\.0/);
+  assert.match(file, /漏防 · 胜局转败/);
+  assert.match(file, /漏防<\/dt><dd>1/);
+  assert.match(file, /胜局转败<\/dt><dd>1/);
+  assert.match(file, /局势　-98 → 98/);
+  assert.match(file, /预算 650 ms · 主线程降级/);
+  assert.match(file, /胜负证明 · 深度 4 · 证明数搜索 · 已证/);
+  assert.match(file, /逐层首选　d1 C3 \(45\)/);
+  assert.match(file, /防守交集　C3/);
+  assert.match(file, /虚连接所需空格　D1 \/ E1/);
+  assert.match(file, /未搜索处留空/);
+  assert.match(file, /<path d="M254\.5,[\d.]+L467,[\d.]+M892,[\d.]+" fill="none" stroke="#087e75"/);
+  assert.doesNotMatch(file, /NaN|undefined|<script/);
+});
+
+test('an estimated leader is marked as a pick and kept distinct from a graded best move', () => {
+  const report = fixture();
+  Object.assign(report.rows[2], { grade: null, reason: 'preferred', estimateGrade: 0, confidence: 'stable',
+    gap: 0, playedScore: 120, budgetMs: 350 });
+  const file = html({ report, size: 5, lang: 'en', deep: true });
+  assert.match(file, /Est\. · Top pick/);
+  assert.match(file, /Stable/);
+  assert.match(file, /Budget 350 ms/);
+  assert.match(file, /Estimates, openings and uncertain moves are excluded/);
+  assert.doesNotMatch(file, /[\u4e00-\u9fa5]/);
 });

@@ -44,34 +44,14 @@
     return { path: path.reverse(), missing: best < 0 ? null : cost[best], wins };
   }
 
-  // The engine solves eight empties. Compare the nine possible entrances to
-  // that range under ONE budget, so a proved loss cannot outrank a proved win.
-  function boundary(solve, point, size, budget) {
-    const { cells, side } = point;
-    const other = rules.other(side);
-    const until = performance.now() + budget;
-    const win = point.wins[0];
-    if (win !== undefined) return { solved: true, proven: side, index: win, pv: [win] };
-    let best, complete = true;
-    for (let i = 0; i < cells.length; i++) {
-      if (cells[i]) continue;
-      const timeMs = until - performance.now();
-      if (timeMs <= 0) { complete = false; break; }
-      const child = cells.slice();
-      child[i] = side;
-      const answer = solve(child, size, other, { level: 'hard', timeMs });
-      if (!answer?.solved) { complete = false; continue; }
-      const winner = answer.score > 0 ? other : side;
-      const pv = [i, ...answer.pv];
-      // Shortest forced win, otherwise longest defense.
-      if (!best || (winner === side
-        ? best.proven !== side || pv.length < best.pv.length
-        : best.proven !== side && pv.length > best.pv.length)) {
-        best = { index: i, pv, proven: winner };
-      }
-    }
-    if (!best || !complete && best.proven !== side) return null;
-    return { ...best, solved: complete, proofType: complete ? 'exact' : 'search' };
+  // Search scores use the mover's perspective. Keep holes in the curve for
+  // unavailable positions, depth-zero ordering scores and unproved bounds.
+  function searchScore(point, analysis) {
+    if (point.winner) return point.score;
+    if (!Number.isInteger(analysis?.depth) || analysis.depth < 1 ||
+        !Number.isFinite(analysis.score) || Math.abs(analysis.score) >= 250000) return null;
+    const red = point.side === 1 ? analysis.score : -analysis.score;
+    return Math.sign(red) * Math.round(95 * Math.tanh(Math.abs(red) / 440)) || 0;
   }
 
   // Cache only the common prefix. Seeking does no analysis, and a branch
@@ -107,7 +87,15 @@
         } else if (after.flag === 'swing') after.flag = null;
       }
     }
-    return function update(size, moves, cursor, analysis, evidence) {
+    // A verified played continuation belongs to the child, never to a
+    // sibling variation. A proof of its winner alone gives no mate distance.
+    function recordPlayed(i, result, moves) {
+      const actual = result?.played;
+      if (!actual?.proven || actual.index !== moves[i] || !Number.isInteger(moves[i])) return;
+      const pv = actual.pv?.[0] === actual.index ? actual.pv.slice(1) : [];
+      recordProof(i + 1, { proven: actual.proven, proofType: actual.proofType || 'search', index: pv[0], pv });
+    }
+    return function update(size, moves, cursor, analysis, evidence, previous) {
       if (size !== n) {
         n = size;
         sequence = [];
@@ -152,16 +140,20 @@
             recordProof(k + 1, { proven: side, proofType: 'tactic' });
           }
         }
-        if (next.empty === 9) {
-          recordProof(k + 1, boundary(solve, next, n, solveMs));
-        } else if (next.empty <= 8) {
-          // Also check the played move when it fell outside the top five.
+        // Share the engine's exact solver and its cache. Never rerun it
+        // for positions that already have a completed exact analysis.
+        const known = (cursor === k + 1 ? analysis : null) || evidence?.[k + 1];
+        if (known?.solved) recordProof(k + 1, known);
+        if (next.empty <= 9 && !next.solved) {
           recordProof(k + 1, solve(cells, n, next.side, { level: 'hard', timeMs: solveMs }));
         }
       }
       evidence?.forEach((proof, i) => {
+        recordPlayed(i, proof, moves);
         if (proof?.solved || proof?.proven) recordProof(i, proof);
       });
+      if (previous) recordPlayed(cursor - 1, previous, moves);
+      if (analysis) recordPlayed(cursor, analysis, moves);
       if (analysis?.solved || analysis?.proven) recordProof(cursor, analysis);
       sequence = moves.slice();
       return points;
@@ -183,5 +175,5 @@
     return { ...rules.decodeRecord(JSON.stringify(record)), mode: 'local' };
   }
 
-  return { route, timeline, share, parse };
+  return { route, timeline, searchScore, share, parse };
 });

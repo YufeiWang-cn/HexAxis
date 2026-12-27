@@ -1,12 +1,12 @@
 [![HexAxis · 纵横](docs/cover.svg)](https://yufeiwang-cn.github.io/HexAxis/)
 
-<p align="center"><a href="https://yufeiwang-cn.github.io/HexAxis/"><strong>Play Hex</strong></a> · <a href="https://yufeiwang-cn.github.io/HexAxis/?puzzle=1"><strong>Solve move 27</strong></a> · <a href="https://yufeiwang-cn.github.io/HexAxis/?puzzle=1&amp;analysis=11"><strong>Try analysis</strong></a> · <a href="https://yufeiwang-cn.github.io/HexAxis/?puzzle=1&amp;analysis=23&amp;report=1"><strong>Game report</strong></a> · <a href="https://github.com/YufeiWang-cn/HexAxis/archive/refs/tags/v1.6.0.zip">Download v1.6.0</a> · <a href="README.md">简体中文</a></p>
+<p align="center"><a href="https://yufeiwang-cn.github.io/HexAxis/"><strong>Play Hex</strong></a> · <a href="https://yufeiwang-cn.github.io/HexAxis/?puzzle=1"><strong>Solve move 27</strong></a> · <a href="https://yufeiwang-cn.github.io/HexAxis/?puzzle=1&amp;analysis=11"><strong>Try analysis</strong></a> · <a href="https://yufeiwang-cn.github.io/HexAxis/?puzzle=1&amp;analysis=23&amp;report=1"><strong>Game report</strong></a> · <a href="https://github.com/YufeiWang-cn/HexAxis/archive/refs/tags/v1.7.0.zip">Download v1.7.0</a> · <a href="README.md">简体中文</a></p>
 
 **HexAxis** brings a Hex board, a local search engine and interactive game review into one browser tab. Play against the computer or a friend, find the move where the game turned, then take a different path while keeping the original game intact.
 
 The name refers to the two axes of the board. The Chinese title, **纵横**, echoes an expression for alliances built across and along geographic lines. In Hex, connecting your two edges also cuts off your opponent.
 
-**New in v1.6.0** · Review a whole game at a chosen time budget, compare two lines on separate boards and save a continuation of your own. The engine distinguishes proven wins from search estimates. Export a self-contained HTML report to read offline.
+**New in v1.7.0** · Follow a winning connection across the board, inspect the leading move at each depth and compare the search curve against a quick evaluation. Accuracy now counts only moves with tactical or proven evidence. Estimates carry their own labels.
 
 ## Find the move that does both
 
@@ -25,13 +25,22 @@ Play **E5**. Red joins E4 to D6 and connects the two red borders. If red plays e
 
 </details>
 
+## Why does E4 win?
+
+[Open the 7×7 exercise](https://yufeiwang-cn.github.io/HexAxis/#pos=7.0.E1.B1.C2.A3.E2.A4.F2.D4.B3.B5.D6.B6.E7.B7.F4). Red has just played **F4**, allowing Blue to strike at **F3**. Go back one move, select **Analyze** and switch to **Proof**. Look one cell left of F4.
+
+[![E4 with three pairs of replies and the defensive region marked in gold](docs/proof.png)](https://yufeiwang-cn.github.io/HexAxis/#pos=7.0.E1.B1.C2.A3.E2.A4.F2.D4.B3.B5.D6.B6.E7.B7.F4)
+
+- **Read the board** · The number 1 marks the suggested move. Dots show cells used in a virtual connection. If Blue takes one end of a linked pair, Red can reply at the other. Gold outlines mark cells that intersect the threats found. Each defense still needs checking.
+- **Compare the replies** · Start a deep review and expand move 15. Compare the suggested E4 line with the F3 reply to the played F4. A winning strategy may have many possible continuations. Proving the winner alone does not establish the shortest win.
+
 ## One position, two boards
 
 [Start after move 11](https://yufeiwang-cn.github.io/HexAxis/?puzzle=1&analysis=11) and choose **Compare**. Both the recorded **B6** and the suggested **E5** bring blue closer to the far edge. Look at E5 on the left. The engine found a virtual connection to both borders. When red takes one of the connecting cells, blue has another way through.
 
 [![Compare the forecast starting at E5 with five moves of the recorded line starting at B6](docs/compare.png)](https://yufeiwang-cn.github.io/HexAxis/?puzzle=1&analysis=11)
 
-- Select a candidate, the recorded line or a custom line on either board. Step through them independently. Numbers show the order of the new stones. Scores refer to the first move when comparable evidence is available.
+- Select a candidate, the recorded line or a custom line on either board. Step through them independently, including a recorded swap, or swap colors yourself when eligible. Numbers show the order of the new stones. Scores refer to the first move when comparable evidence is available.
 - Select an empty cell to replace the rest of that draft. **Save line** creates a two-player branch through the visible move and preserves the original game.
 
 ## From report to replay
@@ -50,21 +59,24 @@ The screenshot uses a constructed 9×9 exercise and a simulated browser clock. R
 
 ### Look inside a decision
 
-Open **Report**, choose **350, 800 or 2,000 ms** per move and start **Deep review**. The engine checks key decisions first, then processes the remaining moves. Expand a row to compare the position before and after the move, the basis for its grade and the continuations available for both choices.
+Open **Report**, choose **350, 800 or 2,000 ms** per move and start **Deep review**. It checks critical moves first, completes the other decisions and verifies the final position of unfinished games. **Recheck** is enabled by default for the two shorter budgets. It revisits up to four critical, unstable or closely ranked decisions at 1,050 or 2,000 ms. Uncheck it to keep a single pass.
+
+Expand a row to inspect the leading move at successive depths, up to five candidate lines and the actual search budget. Choose **Both**, **Static** or **Search** to compare the curves from Red's perspective. The dashed line shows quick evaluations and the solid line shows available search results. Missing scores leave gaps.
 
 ![Deep review of the same exercise with one decision expanded to show depth, score gap and lines](docs/deep.png)
 
-- **Pause and resume** · Closing the report, switching review panels or hiding the page pauses the queue. Reopen the same report to resume in this tab. Refreshing the page, opening a different report or cancelling clears progress.
-- **Export HTML** · Save a completed quick or deep report with its moves, chart, grades and available times. The file works offline. Notes and stars are included only if you select the checkbox. Check the contents before sharing.
+- **Pause and resume** · Closing the report, switching panels or hiding the page pauses the queue. Starting a new review keeps the previous complete report available until the new one finishes. Cancel to recover it.
+- **Local history** · [IndexedDB](src/archive.js) holds up to eight reviews and their progress, keyed by version, board size, swap rule and moves. Open the same record after a reload to resume. **Clear this review** removes that analysis. The cache excludes annotations, stars and game clocks. When storage is unavailable, progress stays in this tab.
+- **Export HTML** · Save a completed quick or deep report with its moves, charts, evidence, version, search budgets, fallback warnings and recorded times. The file works offline. Notes and stars are included only if you select the checkbox. Check the contents before sharing.
 - **Verify a reversal** · [Open this 5×5 exercise](https://yufeiwang-cn.github.io/HexAxis/#pos=5.0.D3.C3.E4.A2.E2.C5.A5.A4.A1.D4.D2.B2.B4.D1.B5.E5.E1) and choose **Analyze** and **Report**. Red gave up a forced win by playing **E1** on move 17. Select the row to return to the position with nine cells left. Try **C2**, the only winning move.
 
 <details>
 <summary><strong>How are the grades calculated?</strong></summary>
 
-- The [quick report](src/report.js) compares every legal placement from the mover's perspective. Gaps of 0, 1–3, 4–10, 11–24 and 25+ points below the top one-ply score correspond to Best, Excellent, Good, Inaccuracy and Mistake. Ties count as Best.
-- Deep review tries to include the played move even outside the top five. Only comparable scores from the same completed iteration count. The row shows the raw gap Δ. The grade uses `95 × tanh(Δ / 440)` on the quick report scale. When a comparison is unavailable the report labels its fallback or leaves the move ungraded.
+- The [quick report](src/report.js) compares all legal moves from the mover’s perspective. Gaps of 0, 1–3, 4–10, 11–24 and 25+ give provisional labels of Pick, Excellent, Good, Inaccuracy and Mistake. Pick means the move matches the highest estimate, including ties. The first move follows the engine’s opening policy.
+- Deep review tries to include the played move even outside the top five. Only comparable scores from the same completed iteration count. The row shows the raw gap Δ. The grade uses `95 × tanh(Δ / 440)` on the quick report scale. At depth three or more, consecutive iterations with the same leader and score sign earn a Stable label. Estimates at every depth stay outside the accuracy calculation.
 - Immediate wins, unique blocks and proven outcomes take priority. Exact solutions also compare the distance to the end. Missed immediate wins, missed blocks and proven reversals have separate counts. A player can miss an immediate win and still have a winning position.
-- Accuracy averages 100, 95, 85, 65, 35 and 0 points for the six grades. The Best move percentage counts top grades among rated moves. Phases split the number of placements into thirds. The first two turns under the swap rule and unresolved positions with multiple unblockable winning threats are ungraded. The swap itself belongs to the opening phase and adds no stone. Totals follow final colors.
+- Accuracy averages 100, 95, 85, 65, 35 and 0 points for the six grades across tactical and proven decisions only. Good and Inaccuracy currently appear only as provisional grades. The Best move percentage counts top grades among rated moves. Phases split the number of placements into thirds. The first two turns under the swap rule and unresolved positions with multiple unblockable winning threats are ungraded. The swap itself belongs to the opening phase and adds no stone. Totals follow final colors.
 - Accuracy describes this grading system. It cannot predict win probability or assign a player rating. Deeper local analysis may suggest a different move.
 
 </details>
@@ -90,9 +102,9 @@ The screenshot follows one possible ending through move 28. The interactive exam
 | Where did the game turn? | Click the graph or use Left, Right, Home and End. Gold dots identify missed immediate wins, missed unique blocks, proven reversals and changes of leader worth at least 30 points. |
 | What else could I play? | The heatmap ranks up to five candidates. A check mark identifies the actual move. **Line** previews the selected candidate and its continuation when available. |
 | Where are both sides competing? | **Flow** models the borders as electrodes. Friendly stones have low resistance and enemy stones block the flow. Larger dots indicate higher relative importance within that color. |
-| Is the endgame solved? | With eight or fewer empty cells, Standard, Hard and analysis try an exact search first. **Solved** reports the outcome for the selected move under optimal responses. |
+| Is the endgame solved? | With twelve or fewer empty cells, Standard, Hard and analysis try an exact search first. **Solved** reports the outcome for the selected move under optimal responses. |
 | How close is a connection? | **Red** and **Blue** trace paths that need the fewest additional stones, assuming no further interference. |
-| Can I test another move? | Choose **Branch here** at an earlier turn. **Parent game** returns to the corresponding turn in the original game. Review and analysis pause the clock. |
+| Can I test another move? | Choose **Branch here** at an earlier turn. **Parent game** returns to the branch point. Undoing past it moves that point back to the shared prefix. Review and analysis pause the clock. |
 
 **Try the solver** · [Open a 5×5 exercise with eight cells left](https://yufeiwang-cn.github.io/HexAxis/#pos=5.0.A3.C3.C1.A2.E1.E2.A1.B3.E3.D1.E5.D5.B4.A5.C5.C4.D2). Blue moves next. Select **Analyze**, compare D3 and B1, then switch to **Line** to see how the winner changes.
 
@@ -125,7 +137,7 @@ Tactical checks cover immediate wins, forced blocks, forks and double bridges wi
 - **Principal variation search** · Iterative deepening and alpha–beta pruning use narrow probes to test challengers. During play, the engine widens the window when the previous score proves a poor guide. History and cutoff moves inform ordering.
 - **[Endgames and caching](src/search.js)** · A bounded table keeps up to 16,384 positions per search instance. Later turns can reuse ordering hints and exact endgame results. Rotated and color-transposed solutions map back to the original board, including their moves and continuations. The solver seeks the fastest win or the longest defense. Interrupted searches never mark a position as solved.
 
-- **Proving a win** · With 9–16 empty cells, Standard, Hard and analysis can spend part of the budget on depth-first proof-number search (DFPN). A proof establishes the winner without necessarily finding the shortest win. Review also tries each of the nine moves leading into the exact solver's eight-cell range.
+- **Proving a win** · With 9–16 empty cells, Standard, Hard and analysis can spend part of the budget on depth-first proof-number search (DFPN). A proof establishes the winner without necessarily finding the shortest win. A specialized bitboard solver tries to establish game outcomes with 17–19 cells open on a 5×5 board. The shared distance solver gets first use of the budget with up to eight cells open. At 9, 10, 11 and 12 cells it can spend up to 75%, 50%, 35% and 22% respectively before falling back to regular search.
 
 Candidate filtering above ten empty cells can miss strong moves. The bounded inference covers only a subset of virtual connections. Swapping is heuristic. The tab caches up to 32 completed analyses in memory.
 
@@ -137,7 +149,7 @@ Candidate filtering above ten empty cells can miss strong moves. The bounded inf
 | Standard | 340 ms | 120–480 ms |
 | Hard | 1,170 ms | 400–1,550 ms |
 
-Forced moves get short budgets. Contested positions get more time. A change of best move can raise the budget to its cap, while three stable iterations or a single surviving defense can shorten it. The engine estimates the cost of the next iteration before starting it. Actual response times depend on the device and scheduling.
+Forced moves get short budgets. Standard and Hard compare the two leading scores on the second iteration when possible. Close decisions can receive more time. With more than ten cells open and no forced defense, Hard and analysis using the same settings consider two more root candidates per depth starting at depth three, up to six extra. A change of best move can raise the budget to its cap, while three stable iterations or a single surviving defense can shorten it. The engine estimates the cost of the next iteration before starting it. Actual response times depend on the device and scheduling.
 
 Position analysis requests 800 ms. **Deep scan** requests 2,000 ms. An explicit `timeMs` keeps its fixed budget, including zero. The engine can reuse an exact endgame both directly and after a unique forced block. A separate [worker](src/analyst.js) computes quick reports online. [Deep review](src/deep.js) processes one or two positions at a time based on available logical processors. [Compare](src/compare.js) keeps the two drafts independent. The [HTML exporter](src/export.js) needs no scripts or remote assets in the saved file.
 
@@ -145,7 +157,7 @@ The panel reports completed depth, nodes, nodes per second and elapsed time. Dep
 
 ## Run locally
 
-Unzip the [download](https://github.com/YufeiWang-cn/HexAxis/archive/refs/tags/v1.6.0.zip) and open `index.html`. The app needs no build, dependencies, account or API keys. Local files can use the full budget with an [offline worker](src/offline.js). When workers are unavailable the interface shows the 650 ms main-thread limit and keeps stronger prior results. Alternatively, serve the folder locally and open [localhost:8000](http://localhost:8000/).
+Unzip the [download](https://github.com/YufeiWang-cn/HexAxis/archive/refs/tags/v1.7.0.zip) and open `index.html`. The app needs no build, dependencies, account or API keys. Local files can use the full budget with an [offline worker](src/offline.js). When workers are unavailable the interface shows the 650 ms main-thread limit and keeps stronger prior results. Alternatively, serve the folder locally and open [localhost:8000](http://localhost:8000/).
 
 ```bash
 python -m http.server 8000 --bind 127.0.0.1
@@ -155,18 +167,17 @@ Run `npm test` on Node.js 22 or later. The [test suite](tests) compares connecti
 
 ### Checking engine decisions and grades
 
-Run `npm run benchmark` to repeat the [endgame checks](tests/benchmark.cjs). Seed `20260504` generates 1,000 distinct 5×5 positions with nine cells left and no immediate win for either side. An independent exhaustive solver finds 497 positions with both winning and losing moves, including 92 with exactly one winning move. The checks cover all 4,473 next moves in those 497 positions.
+Run `npm run benchmark` to repeat the [endgame checks](tests/benchmark.cjs). Seed `20260504` generates 1,000 distinct 5×5 positions with nine cells left and no immediate win for either side. An independent exhaustive solver checks the winner, optimal distance and top grade across all **9,000 possible next moves**. There are 497 positions with both winning and losing moves, including 92 with exactly one winning move.
 
-| Positions affected | v1.5.0 | v1.6.0 |
+| Hard mode on the same positions | v1.6.0 | v1.7.0 |
 | --- | ---: | ---: |
-| A losing move received Best | 12 | 0 |
-| No winning move received Best | 9 | 0 |
-| The graph favored the wrong side after analysis | 226 | 0 |
-| Hard played a losing move | 0 | 0 |
+| Fastest win found in 724 winning positions | 716 | 724 |
+| Longest defense found in 276 forced losses | 269 | 276 |
+| Positions missing the optimal distance | 15 | 0 |
 
-These counts describe the generated endgames only. They do not measure win rates in games on larger boards.
+The suite also probes two 5×5 middlegames and the 7×7 exercise at all three time budgets. Proof coverage varies with device speed and load. The distance figures apply only to these endgames and do not measure playing strength on larger boards.
 
-Optional browser checks use an installed Chrome, an isolated profile and a loopback server. The last command regenerates the twelve screenshots in `docs/`.
+Optional browser checks use an installed Chrome, an isolated profile and a loopback server. The last command regenerates the thirteen screenshots in `docs/`.
 
 ```bash
 npm install --no-save --package-lock=false playwright

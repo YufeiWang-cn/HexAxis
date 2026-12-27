@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { winningPath } = require('../src/rules.js');
-const { analyze, mustPlay } = require('../src/virtual.js');
+const { analyze, mustPlay, witness } = require('../src/virtual.js');
 
 test('only the intersection of every carrier can defend all proved threats', () => {
   assert.equal(mustPlay([], 25), null);
@@ -79,6 +79,30 @@ test('a missing anchor must be played before both virtual arms are usable', () =
   assert.equal(priority[key], Math.max(...priority));
   cells[key] = 1;
   checkChoices(cells, pairs, 9, 1);
+});
+
+test('witness verifies disjoint responses and drops incomplete pairings on timeout', () => {
+  const cells = Uint8Array.from('0200100001011021000002002000020000002010000200100', Number);
+  for (const [side, key] of [[1, 25], [2, 19]]) {
+    if (side === 2) cells[26] = 1;
+    const original = cells.slice();
+    const threat = analyze(cells, 7, side).threats.find(t => t.key === key);
+    assert.ok(threat);
+    const interrupted = witness(cells, 7, side, threat, () => false);
+    assert.deepEqual(interrupted, { carrier: threat.carrier, pv: [key], pairs: [] });
+    const proof = witness(cells, 7, side, threat, () => true);
+    const used = [key, ...proof.pairs.flat()];
+    assert.equal(used.length, new Set(used).size);
+    assert.deepEqual(used.sort((a, b) => a - b), threat.carrier);
+    const board = cells.slice();
+    board[key] = side;
+    checkChoices(board, proof.pairs, 7, side);
+    assert.deepEqual(cells, original);
+    proof.carrier.length = 0;
+    assert.ok(threat.carrier.length);
+  }
+  const unrelated = witness(new Uint8Array(25), 5, 1, { key: 12, carrier: [1, 2, 12] }, () => true);
+  assert.deepEqual(unrelated.pairs, []);
 });
 
 test('a shared bottleneck is never counted as two independent routes', () => {

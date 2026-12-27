@@ -144,7 +144,15 @@
       layer.replaceChildren();
       if (!overlay || path.length) return;
       const at = i => ' transform="translate(' + center(i, n) + ')"';
-      if (overlay.layer === 'flow') {
+      if (overlay.layer === 'links') {
+        const { carrier, mustPlay, pairs, key } = overlay;
+        layer.innerHTML = '<g class="proof-map s' + side + '">' +
+          pairs.map(([a, b]) => '<polyline class="mate-pair" points="' + center(a, n) + ' ' + center(b, n) + '"/>').join('') +
+          carrier.map(i => '<circle class="carrier"' + at(i) + ' r="8"/>').join('') +
+          mustPlay.map(i => '<circle class="must-play"' + at(i) + ' r="17"/>').join('') +
+          (key == null ? '' : '<g class="proof-key"' + at(key) + '><circle r="13"/><text y="5">1</text></g>') +
+          '</g>';
+      } else if (overlay.layer === 'flow') {
         layer.innerHTML = overlay.dots.map(({ index, side, radius }) =>
           '<circle class="current-dot s' + side + '"' + at(index) + ' cx="' +
           (side === 1 ? -9 : 9) + '" r="' + radius + '"/>').join('');

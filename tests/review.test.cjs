@@ -161,3 +161,29 @@ test('bad links cannot bypass legality checks or append moves after a win', () =
     assert.throws(() => parse(hash));
   }
 });
+
+test('a played proof belongs only to its matching branch and never supplies a fake distance', () => {
+  const update = timeline();
+  const proof = { index: 11, proven: 1, proofType: 'search', pv: [11],
+    played: { index: 4, pv: [4, 8], proven: 2, proofType: 'virtual' } };
+  const moves = [21, 0, 9, 13, 24, 23];
+  const series = update(5, [...moves, 4], 6, proof);
+  assert.equal(series[7].winner, 2);
+  assert.equal(series[7].distance, undefined);
+  assert.equal(series[7].flag, 'lostWin');
+  assert.deepEqual(series[7].pv, [8]);
+  const other = update(5, [...moves, 12], 6, proof);
+  assert.equal(other[7].winner, undefined);
+  assert.notEqual(other[7].flag, 'lostWin');
+});
+
+test('search scores exclude mate-like bounds, missing data and depth-zero move ordering', () => {
+  const { searchScore } = require('../src/review.js');
+  const point = { side: 2, score: 12 };
+  for (const trial of [undefined, { score: 90, depth: 0 }, { score: 750000, depth: 3 },
+    { score: -250000, depth: 3 }, { score: NaN, depth: 3 }]) {
+    assert.equal(searchScore(point, trial), null);
+  }
+  assert.equal(searchScore(point, { score: 440, depth: 3 }), -72);
+  assert.equal(searchScore({ ...point, score: -98, winner: 2 }), -98);
+});
