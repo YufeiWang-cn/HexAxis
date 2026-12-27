@@ -76,7 +76,7 @@
     // check can change a neighbour's outcome, even across a pause or reload.
     function plan(k, conflicts) {
       const r = results[k];
-      return { reason: reason(k, conflicts), initialBest: r.index, initialDepth: r.depth ?? 0,
+      return { step: k, reason: reason(k, conflicts), initialBest: r.index, initialDepth: r.depth ?? 0,
         initialBudgetMs: r.budgetMs ?? budgetMs, initialScore: r.score ?? null,
         initialWinner: r.proven || 0, childWinner: results[k + 1]?.proven || r.played?.proven || 0,
         previousWinner: results[k - 1]?.proven || 0 };

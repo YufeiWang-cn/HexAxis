@@ -32,6 +32,34 @@ function setup(overrides = {}) {
     } };
 }
 
+test('switching directly from a completed or restored scan uses its fresh assessment', async () => {
+  for (const restored of [false, true]) {
+    const old = { depth: 1, index: 4, score: 1, budgetMs: 800, candidates: [{ index: 4, score: 1 }] };
+    const fresh = { ...old, depth: 5, score: 17, budgetMs: 350, candidates: [{ index: 4, score: 17 }] };
+    const batch = { status: 'complete', total: 3, count: 3, checked: [],
+      results: [null, null, fresh], budgetMs: 350 };
+    let seen;
+    const { id, remember } = setup({
+      HexArchive: { create: () => ({ read: async () => restored ? { complete: batch } : {}, write: async () => true }) },
+      HexReport: { run(data, update, done) { done({ keys: [] }); } },
+      HexDashboard: { show() {} },
+      HexCompare: { show(view, match, r) { seen = r; } },
+      HexDeep: { create(data, priorities, notify, { resume }) {
+        return { snapshot: () => resume || { ...batch, status: 'idle', results: [] },
+          start: () => notify(batch), pause() {} };
+      } }
+    });
+    remember(old);
+    id('reportOpen').onclick();
+    await new Promise(resolve => setImmediate(resolve));
+    if (!restored) id('runScan').onclick();
+    id('compareTab').onclick();
+    assert.equal(seen.depth, 5);
+    assert.equal(seen.budgetMs, 350);
+    assert.equal(seen.score, 17);
+  }
+});
+
 test('a late position proof cannot disable pause and resume on a batch', async () => {
   let emit, paused = false;
   const idle = { status: 'idle', results: [], checked: [], total: 3, count: 0 };

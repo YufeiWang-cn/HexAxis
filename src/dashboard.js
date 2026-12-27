@@ -75,10 +75,11 @@
     root.onclick = e => { if (e.target.dataset.curve) show(e.target.dataset.curve); };
   }
 
-  function proofLine(p, name) {
+  function proofLine(p, name, row) {
     const distance = p.proofType === 'exact' ? ' · ' + p.pv.length + ' ' + t('plies') : '';
     return '<strong>' + name(p.index) + ' · ' + t('proven' + p.proven) + '</strong> · ' +
-      t('proof_' + p.proofType) + distance + '<span>' + (p.pv || [p.index]).map(name).join(' → ') + '</span>';
+      t('proof_' + p.proofType) + distance + ' · ' + t(row.origins[p.index]) +
+      '<span>' + (p.pv || [p.index]).map(name).join(' → ') + '</span>';
   }
 
   function ledger(row, name) {
@@ -90,7 +91,11 @@
     const entry = (key, value) => lines.push('<div><dt>' + t(key) + '</dt><dd>' + value + '</dd></div>');
     if (Number.isInteger(row.rawBest)) {
       entry('rawDecision', name(row.rawBest) + ' · ' + t('depth') + ' ' + row.depth +
-        ' · ' + (row.nodes ?? '–').toLocaleString() + ' ' + t('nodes') + ' · ' + (row.searchMs ?? '–') + ' ms');
+        ' · ' + (row.nodes ?? '–').toLocaleString() + ' ' + t(row.nodes === 1 ? 'oneNode' : 'nodes') + ' · ' + (row.searchMs ?? '–') + ' ms' +
+          (row.reusedPosition ? ' · ' + t('reusedPosition') : ''));
+    }
+    if (Number.isFinite(row.rawPlayedScore) && row.proofs.some(p => p.index === row.move)) {
+      entry('rawPlayed', name(row.move) + ' · ' + (row.rawPlayedScore > 0 ? '+' : '') + row.rawPlayedScore);
     }
     if (row.beforeWinner) entry('beforeProof', result(row.beforeWinner, row.beforeProofType, row.beforeFrom));
     if (row.afterWinner) entry('afterProof', result(row.afterWinner, row.afterProofType, row.afterFrom));
@@ -112,8 +117,9 @@
     if (!lines.length) return '';
     return '<section class="proof-ledger" data-record="' + (row.move == null ? 'tail' : row.step) +
       '"><dl>' + lines.join('') + '</dl>' + (focus ? '<div class="proof-inspector">' +
-      '<small>' + t('proofChoices') + ' · ' + proofs.length + '</small><div aria-live="polite">' +
-      proofLine(focus, name) + '</div></div>' : '') + '</section>';
+      '<small>' + t('proofChoices') + ' · ' + proofs.length +
+      (row.added ? '　' + t('proofDirect') + ' ' + (proofs.length - row.added) + ' · ' + t('addedProofs') + ' ' + row.added : '') + '</small><div aria-live="polite">' +
+      proofLine(focus, name, row) + '</div></div>' : '') + '</section>';
   }
 
   function changes(row, name) {
@@ -121,7 +127,8 @@
     const time = ms => ms ? ms + ' ms' : t('sharedProof');
     const verdict = w => w ? t('proven' + w) : t('unverified');
     const revisions = (row.history || []).map(h => '<p class="revision-note">' +
-      t(h.manual ? 'manualReview' : 'proofUpdate') + ' · ' + name(h.index) + ' (' + time(h.budgetMs) +
+      t(h.manual ? 'manualReview' : 'proofUpdate') + (h.reusedPosition ? ' · ' + t('reusedPosition') : '') +
+      ' · ' + name(h.index) + ' (' + time(h.budgetMs) +
       ') → ' + name(h.next) + ' (' + time(h.nextBudgetMs) + ')' +
       (h.winner !== h.nextWinner ? ' · ' + verdict(h.winner) + ' → ' + verdict(h.nextWinner) : '') + '</p>').join('');
     return (check ? '<p class="check-note">' + t('verifiedExtra') + ' · ' + t('extra_' + check.reason) +
@@ -169,7 +176,7 @@
   const categories = ['exact', 'proof', 'stable', 'estimate', 'uncertain', 'opening', 'noChoice'];
   const category = row => row.reason === 'alreadyLost' ? 'noChoice' : row.confidence;
 
-  function coverage(c) {
+  function coverage(c, added) {
     const rate = Math.round(100 * c.rated / (c.total || 1));
     const active = categories.filter(k => c[k]);
     return '<section class="coverage"><div><b>' + t('coverage') + '</b><small>' + t('coverageRate') +
@@ -179,7 +186,9 @@
       active.map(k => '<button class="cat-' + k + '" data-group="' + k + '">' +
         t('confidence_' + k) + ' <b>' + c[k] + '</b></button>').join('') +
       (c.preserved ? '<button data-group="preserved">' + t('confidence_preserved') +
-        ' <b>' + c.preserved + '</b></button>' : '') + '</div></section>';
+        ' <b>' + c.preserved + '</b></button>' : '') +
+      (added ? '<button data-group="added">' + t('confidence_added') + ' <b>' + added + '</b></button>' : '') +
+      '</div></section>';
   }
   function finalBoard(tail, name) {
     if (!tail) return '';
@@ -216,7 +225,7 @@
     }
     const red = rows.filter(r => r.color === 1).length;
     return '<div class="summary-pair">' + card(players[1], 1, red) + card(players[2], 2, rows.length - red) +
-      '</div><div class="grade-key">' + hist + '</div>' + coverage(report.coverage) + callout +
+      '</div><div class="grade-key">' + hist + '</div>' + coverage(report.coverage, rows.filter(r => r.added).length) + callout +
       (deep ? '<section class="review-plot"></section>' : '') +
       finalBoard(report.tail, name) +
       '<h3>' + t('byPhase') + '</h3><div class="phase-table">' + phaseRows.join('') +
@@ -265,13 +274,13 @@
         button.setAttribute('aria-pressed', String(button.dataset.filter === filter));
       }
       const stars = filter === 'stars';
-      const group = categories.includes(filter) || filter === 'preserved';
+      const group = categories.includes(filter) || filter === 'preserved' || filter === 'added';
       for (const button of view.querySelectorAll('[data-group]')) {
         button.setAttribute('aria-pressed', String(button.dataset.group === filter));
       }
       id('jumpNote').textContent = (group ? t('confidence_' + filter) + ' · ' : '') + t(stars ? 'goAfter' : 'jumpBack');
       const items = report.rows.filter(row => stars ? note(row.step).star :
-        filter === 'preserved' ? row.reason === 'proven' : group ? category(row) === filter :
+        filter === 'added' ? row.added : filter === 'preserved' ? row.reason === 'proven' : group ? category(row) === filter :
         filter === 'allMoves' || report.keys.includes(row.step));
       list.innerHTML = items.map(row => {
         const { step, move, best, side, ms, reason, gap } = row;
@@ -306,7 +315,7 @@
         for (const option of panel.querySelectorAll('[data-proof]')) {
           option.setAttribute('aria-pressed', String(option === button));
         }
-        panel.querySelector('.proof-inspector div').innerHTML = proofLine(proof, name);
+        panel.querySelector('.proof-inspector div').innerHTML = proofLine(proof, name, row);
         return;
       }
       const { before, after, star, filter: next, detail = button.dataset.inspect } = button.dataset;

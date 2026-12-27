@@ -1,12 +1,12 @@
 [![HexAxis · 纵横](docs/cover.svg)](https://yufeiwang-cn.github.io/HexAxis/)
 
-<p align="center"><a href="https://yufeiwang-cn.github.io/HexAxis/"><strong>Play Hex</strong></a> · <a href="https://yufeiwang-cn.github.io/HexAxis/?puzzle=1"><strong>Solve move 27</strong></a> · <a href="https://yufeiwang-cn.github.io/HexAxis/?puzzle=1&amp;analysis=11"><strong>Try analysis</strong></a> · <a href="https://yufeiwang-cn.github.io/HexAxis/?puzzle=1&amp;analysis=23&amp;report=1"><strong>Game report</strong></a> · <a href="https://github.com/YufeiWang-cn/HexAxis/archive/refs/tags/v2.1.0.zip">Download v2.1.0</a> · <a href="README.md">简体中文</a></p>
+<p align="center"><a href="https://yufeiwang-cn.github.io/HexAxis/"><strong>Play Hex</strong></a> · <a href="https://yufeiwang-cn.github.io/HexAxis/?puzzle=1"><strong>Solve move 27</strong></a> · <a href="https://yufeiwang-cn.github.io/HexAxis/?puzzle=1&amp;analysis=11"><strong>Try analysis</strong></a> · <a href="https://yufeiwang-cn.github.io/HexAxis/?puzzle=1&amp;analysis=23&amp;report=1"><strong>Game report</strong></a> · <a href="https://github.com/YufeiWang-cn/HexAxis/archive/refs/tags/v2.2.0.zip">Download v2.2.0</a> · <a href="README.md">简体中文</a></p>
 
 **HexAxis** brings a Hex board, a local search engine and interactive game review into one browser tab. Play against the computer or a friend, find the move where the game turned, then take a different path while keeping the original game intact.
 
 The name refers to the two axes of the board. The Chinese title, **纵横**, echoes an expression for alliances built across and along geographic lines. In Hex, connecting your two edges also cuts off your opponent.
 
-**New in v2.1.0** · [Find the only win among twelve choices](https://yufeiwang-cn.github.io/HexAxis/#pos=5.0.C2.B4.A5.D5.D4.C1.E2.A1.B1.D3.E3.C5.B3.B2). Select a proven move to see who wins and how the line unfolds. Midgame search now checks several alternatives before committing more time to the leaders. The board, hints, comparison boards and game report use the [same evidence](src/evidence.js).
+**New in v2.2.0** · [Red has just two winning moves among 27 open cells](https://yufeiwang-cn.github.io/HexAxis/#pos=7.0.G7.A2.F6.B2.G2.B7.A6.C7.A4.C5.E1.C6.D2.C3.B5.G6.B4.B3.C2.D6.D5.C1). Pick one and see how Blue can reply. The review now shows which lines the original search established and which came from later analysis. [Trace the evidence for move 15](https://yufeiwang-cn.github.io/HexAxis/#pos=5.0.C2.A4.D4.C5.D5.A1.C4.A2.B5.A3.C1.E2.B1.E5.E4) · [Compare the two engines](#27-open-cells-and-large-board-tactics)
 
 ## Find the move that does both
 
@@ -41,6 +41,17 @@ Play **E5**. Red joins E4 to D6 and connects the two red borders. If red plays e
 [![The five-ply win for Blue after A4, with all twelve choices grouped by winner](docs/certificates-en.png)](https://yufeiwang-cn.github.io/HexAxis/#pos=5.0.C2.B4.A5.D5.D4.C1.E2.A1.B1.D3.E3.C5.B3.B2)
 
 [See the B2 line in Chinese](docs/certificates.png)
+
+</details>
+
+## 27 open cells. Can F5 hold?
+
+[Play as Red](https://yufeiwang-cn.github.io/HexAxis/#pos=7.0.G7.A2.F6.B2.G2.B7.A6.C7.A4.C5.E1.C6.D2.C3.B5.G6.B4.B3.C2.D6.D5.C1). Near the right edge, F5, E5 and G4 are only a cell or two apart. Which choices keep the win?
+
+<details>
+<summary><strong>Reveal the two winning moves</strong></summary>
+
+**Red wins with G4 or E5.** [Try F5](https://yufeiwang-cn.github.io/HexAxis/#pos=7.0.G7.A2.F6.B2.G2.B7.A6.C7.A4.C5.E1.C6.D2.C3.B5.G6.B4.B3.C2.D6.D5.C1.F5) and choose **Analyze** to look for Blue’s reply. Once Blue’s win is established, return to the previous position in the same tab. Hints will avoid F5. A short search may only find one win. The full answer comes from [independently solving all 27 choices](tests/corpus22.cjs).
 
 </details>
 
@@ -146,6 +157,16 @@ Expand a row to inspect the leading move at successive depths, up to five candid
 
 ### Follow the evidence
 
+[Open move 15, E4](https://yufeiwang-cn.github.io/HexAxis/#pos=5.0.C2.A4.D4.C5.D5.A1.C4.A2.B5.A3.C1.E2.B1.E5.E4), step back and choose **Analyze**. Red can connect immediately at **C3**. Step forward, let the engine solve Blue’s position, then step back. Open **Report**, select **Moves with added proofs** and expand move 15. Choose **C3** to inspect the immediate win from the original search. Choose **E4** to see Blue win in six plies, a result derived from the next position. Both counts start with Red’s move.
+
+[![The original search proves C3. Solving the next position establishes what happens after E4.](docs/sources-en.png)](https://yufeiwang-cn.github.io/HexAxis/#pos=5.0.C2.A4.D4.C5.D5.A1.C4.A2.B5.A3.C1.E2.B1.E5.E4)
+
+[See the Chinese interface](docs/sources.png)
+
+- **Read the source** · “This search” identifies lines returned by the original search. “From child” uses a result from the position after a move. “Merged proof” comes from another analysis. New evidence can upgrade a line while preserving the original move estimate. The filter counts affected turns, which also appear in the grading categories. The offline report retains these sources.
+- **Switch views** · After a scan, open Compare or the variation tree to see the updated lines immediately. When different move orders lead to the same position, the app labels any reused analysis. Applying it to a report leaves the same label in the revision history.
+- **Withdraw a claim** · The [evidence manager](src/evidence.js) tracks which choices depend on a child position. A conflict withdraws affected conclusions across branches. Reloading rebuilds claims from independent evidence and validates references and recheck plans. An invalid pause record leaves the last valid report available.
+
 - **Inspect a decision** · Each line keeps the original search, certified choices and final pick separate. A proven win through one continuation leaves the optimal distance unknown. When the mover has a proven loss, every legal placement preserves the opponent’s win. The report carries that outcome forward without inventing a reply or distance. Inferred outcomes identify the supporting position. Conflicting winners or exact distances suspend the affected grades and move both positions to the front of the recheck queue.
 - **Verify exact lines** · On receipt and reload, the app replays each exact line to check turn order, first connection, winner and distance. Replay verifies that the line reaches its stated outcome. Optimal play still depends on the solver.
 - **Pause and resume** · Rechecks keep their original reason and starting assessment even when two workers finish out of order. An offline HTML report preserves the search and proof details. Deep reviews are versioned. Run them again after upgrading. Saved games and notes carry over.
@@ -235,6 +256,8 @@ Tactical checks cover immediate wins, forced blocks, forks and double bridges wi
 
 - **Proving a win** · With 9–16 empty cells, Standard, Hard and analysis can spend part of the budget on depth-first proof-number search (DFPN). A proof establishes the winner without necessarily finding the shortest win. With 17–26 open cells on any supported size, a bitboard solver compresses existing connections into links between the remaining cells. It reserves up to 65%, 45%, 30%, 22% or 16% of the remaining budget at 17–20, 21, 22–23, 24 or 25–26 cells respectively. At 24–26 open cells the first pass gives up to 2,048 visits each to the top six choices and the played move. The next pass gives up to 24,576 each to the first two unresolved choices and the played move, then widens the search. Tracing a line only reads the proof table. It shares solved subtrees across candidates and keeps individual proofs when the full position remains unsettled. The shared distance solver gets first use of the budget with up to eight cells open. At 9, 10, 11 and 12 cells it can spend up to 75%, 50%, 35% and 22% respectively before falling back to regular search.
 
+- **With 27 cells open** · After depth two, Standard, Hard and analysis can spend up to 55% of the remaining budget testing moves with the 26-cell solver. The search prioritizes the leader, the move played and critical replies. It probes up to six choices, or up to eight when the verified defensive region has eight cells or fewer. Each probe allows up to 98,304 visits within the shared budget.
+
 On boards of size 9 or larger with more than 26 open cells, Hard analysis uses the fifth-best score to rule out candidates that cannot reach the shortlist. The played move keeps its full search window. With up to 13 open cells, the engine also looks for solved child positions in the cache. A winning child settles the outcome for the mover, while the fastest win still requires comparison with other moves. A losing child rules out only that choice.
 
 Candidate filtering above ten empty cells can miss strong moves. The bounded inference covers only a subset of virtual connections. Swapping is heuristic. The tab caches up to 32 completed analyses in memory.
@@ -255,7 +278,7 @@ The panel reports completed depth, nodes, nodes per second and elapsed time. Dep
 
 ## Run locally
 
-Unzip the [download](https://github.com/YufeiWang-cn/HexAxis/archive/refs/tags/v2.1.0.zip) and open `index.html`. The app needs no build, dependencies, account or API keys. Local files can use the full budget with an [offline worker](src/offline.js). When workers are unavailable the interface shows the 650 ms main-thread limit and keeps stronger prior results. Alternatively, serve the folder locally and open [localhost:8000](http://localhost:8000/).
+Unzip the [download](https://github.com/YufeiWang-cn/HexAxis/archive/refs/tags/v2.2.0.zip) and open `index.html`. The app needs no build, dependencies, account or API keys. Local files can use the full budget with an [offline worker](src/offline.js). When workers are unavailable the interface shows the 650 ms main-thread limit and keeps stronger prior results. Alternatively, serve the folder locally and open [localhost:8000](http://localhost:8000/).
 
 ```bash
 python -m http.server 8000 --bind 127.0.0.1
@@ -267,7 +290,7 @@ Run `npm test` on Node.js 22 or later. The [test suite](tests) compares connecti
 
 Run `npm run benchmark` to repeat the [endgame checks](tests/benchmark.cjs). Seed `20260504` generates 1,000 distinct 5×5 positions with nine cells left and no immediate win for either side. An independent exhaustive solver checks the winner, optimal distance and top grade across all **9,000 possible next moves**. There are 497 positions with both winning and losing moves, including 92 with exactly one winning move.
 
-| Hard mode on the same positions | v1.6.0 | v1.7.0 through v2.1.0 |
+| Hard mode on the same positions | v1.6.0 | v1.7.0 through v2.2.0 |
 | --- | ---: | ---: |
 | Fastest win found in 724 winning positions | 716 | 724 |
 | Longest defense found in 276 forced losses | 269 | 276 |
@@ -300,6 +323,24 @@ Each version reached the simulated time limit once in analysis. Neither hit the 
 
 - [Run the comparison](tests/strength21.cjs) · `node tests/strength21.cjs` measures the current version. Add `--compare` in a Git clone containing the v2.0.0 commit to run both locally.
 - [Recompute the labels](tests/strength21-oracle.cjs) · `node tests/strength21-oracle.cjs` checks all 2,496 choices. The BigInt reference solver shares a pruning principle with the engine based on the cells required by a winning strategy. The 550 positions below use a separate plain minimax implementation.
+
+#### 27 open cells and large-board tactics
+
+The [new benchmark](tests/strength22.cjs) covers **191 distinct positions and 6,398 labeled placements**. Each version runs 650 cold searches on Hard with a simulated clock advancing 0.1 ms per read. The checks cover every stated winner for the root, ranked choices, played move and individual proofs.
+
+| Same inputs | v2.1.0 | v2.2.0 |
+| --- | ---: | ---: |
+| Winning move chosen when one exists | 474 / 490 | **490 / 490** |
+| Winner established for the current position | 561 / 650 | **650 / 650** |
+| Individual move proofs returned | 534 | 638 |
+| Switches from a win to a loss at the next budget | 3 | 0 |
+| Winner mismatches against reference labels | 0 | 0 |
+
+- **7×7 midgame** · The 63 audit positions and four separate regression cases each have 27 cells open. Both play and analysis run with 350, 800 and 2,000 ms budgets. A disjoint set of 64 positions, the first eligible boards from seed 71300, uses 350 ms and a shared cap of 71,168 visits per position. Analysis treats the first open cell as the played move. Proofs for that move rose from 34 to 38. The other 26 played moves remain unverified even though all 64 root outcomes are known.
+- **9×9, 11×11 and 13×13 tactics** · Each size has ten attacking and ten defensive positions with one winning move apiece. An independent check verifies short forced wins and refutations across 2,861 legal moves. Both versions found the winning move on all 60 boards in both modes. These are tactical regression tests.
+- **Board symmetry** · `npm run benchmark` also tests all 131 midgames in their original orientation, rotated by 180°, transposed with colors swapped, and both transposed and rotated with colors swapped. Each group established the winner in all 131 positions and found a win in all 91 winnable cases. These checks cover 1,301 move proofs across four variants and are counted separately.
+- **Limits** · The totals include repeated modes and budgets on the same board. The simulated clock controls search conditions. Actual elapsed time depends on the device. These tests measure move selection and proof coverage on the named samples. They cannot establish a match win rate or Elo rating.
+- **Reproduce** · Run `node tests/strength22.cjs`. Add `--compare` in a Git clone containing the v2.1.0 commit to run both engines. Run `node tests/corpus22.cjs` to recompute the 3,537 midgame labels with a separate BigInt implementation. Individual positions can take minutes. CI uses the checked midgame labels and rebuilds the large-board tactics on every run.
 
 #### Regression coverage
 

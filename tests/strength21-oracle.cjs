@@ -113,7 +113,7 @@ function reference({ seed, cells }) {
   return wins;
 }
 
-module.exports = { reference };
+module.exports = { reference, solve };
 
 if (require.main === module) {
   let checked = 0;

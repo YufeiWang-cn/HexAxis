@@ -391,7 +391,7 @@
   // Solve outcomes, not distances. Search root moves in independent slices
   // with a shared table of completed subtrees. A refutation survives a later
   // timeout, but only a winning child or a full set of losses settles root.
-  function proveFrontier(cells, side, played, tick, onProof, preferred) {
+  function proveFrontier(cells, side, played, tick, onProof, preferred, child = false) {
     const order = Array.from(cells.keys()).filter(i => !cells[i]);
     if (!order.length || order.length > 26 || !tick(1)) return null;
     const size = Math.sqrt(cells.length), mid = (size - 1) / 2;
@@ -422,6 +422,7 @@
     // may use, over all replies. Two 26-bit fields fit exactly in a
     // 52-bit integer. Never shift the upper field with 32-bit operators.
     let carrier;
+    const killer = [0, 0, 0];
     function remember(key, move, mask) {
       carrier = mask;
       memo.set(key, move * base + Math.sign(move) * mask);
@@ -469,11 +470,12 @@
         let bits = pass ? defense & ~forcing : forcing;
         while (bits) {
           const pivots = bits & active;
-          const move = bits & reply || pivots & -pivots || bits & -bits;
+          const move = bits & reply || bits & killer[player] || pivots & -pivots || bits & -bits;
           bits ^= move;
           if (!choice) choice = -move;
           reply = visit(them, us | move, other);
           if (reply < 0) {
+            if (child) killer[player] = move;
             return remember(key, move, carrier | move);
           }
           // If this move loses, replacing it by any move outside the
@@ -489,29 +491,49 @@
       return remember(key, choice, union);
     }
 
+    // Trace an already settled line without another search. Only direct
+    // wins and double threats bypass the memo in visit().
+    function trace(pv, us, them, player) {
+      while ((us | them) !== full) {
+        const entry = memo.get(us * base + them);
+        const free = full ^ (us | them);
+        const replies = entry === undefined
+          ? (wins[player](us) & free) || (wins[3 - player](them) & free)
+          : Math.abs(Math.trunc(entry / base));
+        const next = replies & -replies;
+        if (!next) break;
+        pv.push(order[31 - Math.clz32(next)]);
+        if (wins[player](us) & next) break;
+        [us, them] = [them, us | next];
+        player = 3 - player;
+      }
+      return pv;
+    }
+
+    // The caller has already placed one candidate on a 27-vacancy board.
+    // We need just this child's outcome. Start the complete recursive
+    // solver here so the carrier intersection also applies at its root.
+    // A paused or expired visit supplies no evidence about this candidate.
+    if (child) {
+      try {
+        limit = Infinity;
+        const winner = visit(0, 0, side) > 0 ? side : 3 - side;
+        return { winner, pv: trace([], 0, 0, side) };
+      } catch (error) {
+        if (error !== expired && error !== pause) throw error;
+        return null;
+      } finally {
+        tick(visits);
+      }
+    }
+
     function probe(k) {
       const index = order[k], bit = 1 << k, pv = [index];
       let proven = side;
       if (!(wins[side](0) & bit)) {
-        let us = 0, them = bit, player = 3 - side;
-        proven = visit(us, them, player) > 0 ? player : side;
+        proven = visit(0, bit, 3 - side) > 0 ? 3 - side : side;
         if (proven !== side) defenses &= carrier;
-        // The outcome is final. Trace at most one move per remaining
-        // cell without starting a new search or crossing a clock tick.
-        // Only direct wins and double threats bypass the memo in visit().
-        while ((us | them) !== full) {
-          const entry = memo.get(us * base + them);
-          const free = full ^ (us | them);
-          const replies = entry === undefined
-            ? (wins[player](us) & free) || (wins[3 - player](them) & free)
-            : Math.abs(Math.trunc(entry / base));
-          const next = replies & -replies;
-          if (!next) break;
-          pv.push(order[31 - Math.clz32(next)]);
-          if (wins[player](us) & next) break;
-          [us, them] = [them, us | next];
-          player = 3 - player;
-        }
+        trace(pv, 0, bit, 3 - side);
       }
       const proof = { index, proven, pv, proofType: 'search' };
       evidence.set(index, proof);

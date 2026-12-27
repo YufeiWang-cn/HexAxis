@@ -279,6 +279,45 @@ for (const mode of [play, analysis]) {
 }
 assert.ok(analysis.playedProofs >= 64, 'Missing holdout analysis proofs');
 
+// Cover the next boundary with independent labels. measure() checks every
+// claimed winner, including alternatives and refutations, in both modes.
+// Count regressions per position and adjacent pair of budgets so that a
+// gain on another board cannot hide a switch from a winning to a losing move.
+const scan27 = require('./strength22.cjs').measure();
+console.table(scan27);
+assert.equal(scan27.reduce((n, row) => n + row.positions, 0), 650);
+for (const row of scan27) {
+  const label = [row.group, row.mode, row.timeMs].join('/');
+  assert.equal(row.regressions, 0, label);
+  assert.equal(row.winningPicks, row.winnable, label);
+  assert.equal(row.rootProofs, row.positions, label);
+  if (row.group.startsWith('wide')) {
+    assert.equal(row.winnable, 20, label);
+    if (row.mode === 'analysis') assert.ok(row.playedProofs >= 10, label);
+  } else if (row.group === 'holdout') {
+    assert.equal(row.winnable, 44, label);
+    if (row.mode === 'analysis') assert.ok(row.playedProofs >= 38, label);
+    assert.ok(row.bitNodes > 0, label);
+  } else if (row.group === 'audit') {
+    assert.equal(row.winnable, 43, label);
+  } else {
+    assert.equal(row.group, 'regressions');
+    assert.equal(row.winnable, 4, label);
+  }
+}
+
+// A transpose swaps the target edges. Verify Blue's outcomes as well as
+// Red's, without pooling these variants into the two-version comparison.
+const orientations = require('./strength22.cjs').measure(ai, true);
+assert.equal(orientations.length, 4);
+for (const row of orientations) {
+  assert.equal(row.positions, 131);
+  assert.equal(row.rootProofs, 131);
+  assert.equal(row.winnable, 91);
+  assert.equal(row.winningPicks, 91);
+}
+console.log({ orientations: 4, placementsChecked: orientations.reduce((n, r) => n + r.childProofs, 0) });
+
 // Timed runs report actual proof coverage separately. Wall-clock pressure
 // may leave a result unproved, but a claimed win must always be correct.
 // The two 5x5 winning sets were computed by independent exhaustive search.

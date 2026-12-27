@@ -222,7 +222,12 @@ footer{padding-top:15px}
       const out = [];
       if (Number.isInteger(row.rawBest)) {
         out.push(t('原始搜索', 'Original search') + ' ' + coord(row.rawBest) +
-          ' · ' + number(row.nodes) + t(' 节点', ' nodes') + ' · ' + number(row.searchMs) + ' ms');
+          ' · ' + number(row.nodes) + t(' 节点', row.nodes === 1 ? ' node' : ' nodes') + ' · ' + number(row.searchMs) + ' ms' +
+          (row.reusedPosition ? t(' · 复用同局面分析', ' · Reused position analysis') : ''));
+      }
+      if (Number.isFinite(row.rawPlayedScore) && row.proofs?.some(p => p.index === row.move)) {
+        out.push(t('实战着原始估分 ', 'Original move estimate ') + coord(row.move) +
+          ' · ' + (row.rawPlayedScore > 0 ? '+' : '') + number(row.rawPlayedScore));
       }
       if (row.beforeWinner) out.push(t('落子前', 'Before') + ' · ' + label(row.beforeWinner, row.beforeProofType) + origin(row.beforeFrom));
       if (row.afterWinner) out.push(t('落子后', 'After') + ' · ' + label(row.afterWinner, row.afterProofType) + origin(row.afterFrom));
@@ -230,11 +235,17 @@ footer{padding-top:15px}
       if (row.shared && Number.isInteger(row.best)) out.push(t('沿用局面证明', 'Shared position proof') +
         ' · ' + t('最终推荐', 'Final choice') + ' ' + coord(row.best));
       if (Array.isArray(row.proofs) && row.proofs.length) {
-        out.push(t('已证着法', 'Proven moves') + ' · ' + row.proofs.length);
+        out.push(t('已证着法', 'Proven moves') + ' · ' + row.proofs.length +
+          (row.added ? t(' · 本轮搜索 ', ' · This search ') + number(row.proofs.length - row.added) +
+            t(' · 补证 ', ' · Added ') + number(row.added) : ''));
+        const sources = { proofDirect: t('本轮搜索', 'This search'), proofChild: t('子局回推', 'From child'),
+          proofExtra: t('合并补证', 'Merged proof') };
         for (const p of row.proofs) {
+          const key = row.origins?.[p.index];
           if (p?.proven && Object.hasOwn(proofs, p.proofType)) out.push(coord(p.index) + ' · ' +
             label(p.proven, p.proofType) +
             (p.proofType === 'exact' && Array.isArray(p.pv) ? ' · ' + p.pv.length + t(' 手', ' plies') : '') +
+            (Object.hasOwn(sources, key) ? ' · ' + sources[key] : '') +
             (Array.isArray(p.pv) ? '　' + p.pv.map(coord).join(' → ') : ''));
         }
       }
@@ -254,6 +265,7 @@ footer{padding-top:15px}
       const time = ms => ms === 0 ? t('沿用局面证明', 'Shared position proof') : number(ms) + ' ms';
       return ledger(row) + extra + (Array.isArray(row.history) ? row.history.map(h =>
         '<small>' + (h?.manual ? t('手动深算', 'Manual review') : t('证明更新', 'Proof update')) +
+        (h?.reusedPosition ? t(' · 复用同局面分析', ' · Reused position analysis') : '') +
         ' · ' + coord(h?.index) + ' (' + time(h?.budgetMs) + ') → ' +
         coord(h?.next) + ' (' + time(h?.nextBudgetMs) + ')' +
         (h?.winner !== h?.nextWinner ? ' · ' + verdict(h?.winner) + ' → ' + verdict(h?.nextWinner) : '') + '</small>').join('') : '');
@@ -358,7 +370,7 @@ footer{padding-top:15px}
   <header>
     <div><b class="brand"><svg aria-hidden="true" width="31" height="22" viewBox="0 0 31 22">
       <path d="M5 0H14L19 8L14 16H5L0 8Z" fill="#cf432e"/>
-      <path d="M17 6H26L31 14L26 22H17L12 14Z" fill="#285ecc"/></svg>HexAxis v2.1.0</b>
+      <path d="M17 6H26L31 14L26 22H17L12 14Z" fill="#285ecc"/></svg>HexAxis v2.2.0</b>
       <h1>${title}</h1></div>
     <p>${size} × ${size}　·　${rows.length} ${t('手', 'moves')}　·　${rules}<br>
       ${deep ? t('深度复盘', 'Deep review') : t('快速复盘', 'Quick review')}</p>

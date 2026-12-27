@@ -160,6 +160,7 @@
 .coverage-filters { display: flex; gap: 3px 6px; flex-wrap: wrap }
 .coverage-filters button { padding: 3px 5px; height: auto; gap: 5px; font-size: 12px; font-weight: 400; border-radius: 5px }
 .coverage-filters button:before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--evidence) }
+.coverage-filters [data-group=added]:before { content: '+'; height: auto; font-weight: 700; color: var(--blue) }
 .coverage-filters [data-group=preserved]:before { content: '↳'; height: auto; color: var(--blue) }
 .coverage-filters button[aria-pressed=true] { background: var(--active); color: var(--on) }
 .final-board button { color: var(--blue); font-size: 12px; height: auto; padding: 0 }

@@ -29,7 +29,10 @@ test('restore only verified snapshots for positions in this game, including its 
   assert.equal(validate(data, { ...saved, tail: false }).tail, true);
   const ready = validate(data, { ...saved, count: undefined, total: NaN });
   assert.deepEqual([ready.count, ready.total], [3, 3]);
-  const recheck = { budgetMs: 1050, initialBest: 8, finalBest: 6, kept: false, reason: 'missing' };
+  const plan = { step: 2, initialBest: 8, initialDepth: 1, initialScore: 0, initialBudgetMs: 350,
+    initialWinner: 0, previousWinner: 0, childWinner: 0, reason: 'missing' };
+  const recheck = { ...plan, budgetMs: 1050, finalBest: 6, finalDepth: 2, finalScore: 5, finalWinner: 0, kept: false };
+  Object.assign(saved, { auto: true, checks: [2], checkPlan: [plan], checked: [2] });
   saved.results[2].recheck = recheck;
   assert.deepEqual(validate(data, saved).results[2].recheck, recheck);
   const edit = { index: 8, next: 6, depth: 3, budgetMs: 350, nextBudgetMs: 2000, manual: true };
@@ -56,7 +59,9 @@ test('restore only verified snapshots for positions in this game, including its 
   }
   const paused = structuredClone(saved);
   paused.status = 'running';
-  paused.checks = null;
+  assert.equal(validate(data, { ...paused, checks: null, checked: [], checkPlan: null }), null);
+  delete paused.results[2].recheck;
+  Object.assign(paused, { auto: false, checks: null, checked: [], checkPlan: null });
   paused.results[3] = null;
   assert.equal(validate(data, paused).count, 2);
   const calls = [];
@@ -142,6 +147,20 @@ function snapshot(budgetMs, status = 'complete') {
   });
   return { budgetMs, status, auto: false, results, checks: [], checkPlan: [], checked: [] };
 }
+
+test('a malformed pause does not hide a valid complete report or prevent another scan', async () => {
+  const { tab } = sharedStore();
+  const writer = tab(), reader = tab();
+  await writer.read(data);
+  assert.ok(await writer.write(data, snapshot(350)));
+  assert.ok(await writer.write(data, { ...snapshot(800, 'paused'), checks: null, checkPlan: {} }));
+  const { complete, pending } = await reader.read(data);
+  assert.equal(pending, null);
+  assert.equal(complete.budgetMs, 350);
+  assert.equal(create(data, [], () => {}, { resume: complete }).snapshot().status, 'complete');
+  assert.ok(await reader.write(data, snapshot(2000)));
+  assert.equal((await tab().read(data)).complete.budgetMs, 2000);
+});
 
 test('stale tabs cannot replace, cancel or clear a newer completed report', async () => {
   const { tab } = sharedStore();

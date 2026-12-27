@@ -110,20 +110,23 @@
     if (result.conflict) return { conflict: result.conflictReason === 'distance' ? 'distance' : 'winner' };
     const valid = p => (p?.proven === 1 || p?.proven === 2) &&
       (!(p.solved || p.proofType === 'exact') || evidence.validExact(p, point.cells, point.side));
-    let root = valid(result) && (result.proofType !== 'exact' || result.solved) ? claim(result) : null;
+    // A reference is never itself a certificate. Rebuild inherited outcomes
+    // from their sources below, including independent proofs of played moves.
+    // This also drops references to a branch that has since been replaced.
+    const inherited = result.inferredFrom != null;
+    let root = !inherited && valid(result) && (result.proofType !== 'exact' || result.solved) ? claim(result) : null;
     let played;
     for (const p of [result.played, ...(result.proofs || []), ...(result.candidates || [])]) {
+      if (p?.inferredFrom != null || inherited && p?.index === result.index &&
+          (p.fromChild || result.candidates?.includes(p) || p.proofType === result.proofType)) continue;
       if (p?.index !== move && (root || p?.proven !== point.side)) continue;
       if (!Number.isInteger(p?.index) || point.cells[p.index] !== 0 ||
           p.pv != null && p.pv[0] !== p.index || !valid(p)) continue;
-      if (!root && p.proven === point.side && p.pv?.length && result.proofs?.includes(p)) {
+      if (!root && p.proven === point.side && p.pv?.length) {
         root = claim({ ...p, solved: false, proofType: p.proofType === 'exact' ? 'continuation' : p.proofType });
       }
       if (p.index !== move) continue;
       const child = claim(p, 1);
-      if (p.index === result.index && p.proofType === result.proofType && Number.isInteger(result.inferredFrom)) {
-        child.inferredFrom = result.inferredFrom;
-      }
       const conflict = disagreement(played, child);
       if (conflict) return { conflict };
       if (!played || child.solved && !played.solved) played = child;
@@ -150,7 +153,7 @@
   // source cannot survive as a descendant two or more steps away.
   function timeline(evaluate = ai.evaluate, solveMs = 40) {
     let n, sequence = [], points = [], sources = [];
-    const solve = ai.createSearch(4096);
+    const solve = solveMs === false ? null : ai.createSearch(4096);
 
     function collect(i, result, move) {
       if (!points[i] || !result) return;
@@ -177,27 +180,17 @@
         return s.root?.solved ? s.root : s.local || s.root;
       });
 
-      // Public witnesses may already carry dependencies from a previous
-      // review. Follow the entire chain, rejecting circular support.
-      function supported(root) {
-        let from = root?.inferredFrom, remaining = sources.length;
-        while (Number.isInteger(from)) {
-          if (conflicts[from] || remaining-- <= 0) return false;
-          from = independent[from]?.inferredFrom;
-        }
-        return true;
-      }
       // Resolve all direct claims before propagating anything. A played
       // proof certifies the child even if it is absent from the top five.
       // Keep an independent child as the source on equal evidence.
       let proofs, changed;
       do {
         changed = false;
-        proofs = independent.map((root, i) => conflicts[i] ? null : supported(root) ? root : sources[i].local);
+        proofs = independent.map((root, i) => conflicts[i] ? null : root);
         for (let i = 0; i < moves.length; i++) {
           const move = moves[i];
           if (!Number.isInteger(move) || conflicts[i] || conflicts[i + 1]) continue;
-          const after = proofs[i + 1], played = supported(sources[i].played) ? sources[i].played : null;
+          const after = proofs[i + 1], played = sources[i].played;
           const { local, adjacent } = conflictOnMove(points[i].side, proofs[i], played, after, move);
           if (local || adjacent) {
             conflicts[i] = adjacent || local;
@@ -215,7 +208,7 @@
         const before = proofs[i], after = proofs[i + 1], side = points[i].side;
         if (!after && before?.winner === rules.other(side)) {
           proofs[i + 1] = { winner: before.winner, proofType: 'forcedLoss', pv: [], solved: false, inferredFrom: i };
-        } else if (!before && after?.winner === side) {
+        } else if (!before && after?.winner === side && after.inferredFrom !== i) {
           proofs[i] = { winner: side, proofType: 'continuation', best: move,
             pv: [move, ...(after.pv || [])], solved: false, inferredFrom: i + 1 };
         }
@@ -291,7 +284,7 @@
             source.local = { winner: side, proofType: 'tactic', pv: [], solved: false };
           }
         }
-        if (next.empty <= 9) {
+        if (solve && next.empty <= 9) {
           const known = (cursor === k + 1 ? analysis : null) || records?.[k + 1];
           const parent = (cursor === k + 1 ? previous : cursor === k ? analysis : null) || records?.[k];
           if (!facts(next, known, moves[k + 1]).root?.solved && !facts(prev, parent, move).played?.solved) {

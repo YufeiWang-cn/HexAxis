@@ -480,7 +480,7 @@
     const proofs = new Map();
     let carrier = [], pairs = [], mustPlay = [], counter, immediate;
     const diagnostics = { scouts: 0, researches: 0, retries: 0, shortlistChecks: 0, network: false, virtual: false,
-      mustPlay: null, dfpnNodes: 0, bitNodes: 0, deadCells: 0, verifiedGap: null, widenedBy: 0,
+      mustPlay: null, dfpnNodes: 0, bitNodes: 0, childProbes: 0, deadCells: 0, verifiedGap: null, widenedBy: 0,
       provedMoves: 0, recovered: false, switches: 0, pairChecks: 0, virtualProbes: 0, replyMasks: 0 };
     // A completed child proves the outcome of that move even when the
     // parent iteration (and its ranking or optimal distance) never finishes.
@@ -636,10 +636,52 @@
     const weights = new Float32Array(board.n);
     let result, candidates, actual, solvedBlock = false, onlySurvivor = false;
     let restriction, certificate, verifyPair, fallback, challenger = -1;
+    const frontierCap = Number.isFinite(options.frontierNodeLimit)
+      ? Math.floor(options.frontierNodeLimit / 128) * 128 : Infinity;
+
+    // At 27 vacancies play a few candidates before building a 26-bit graph.
+    // Share one work and wall-clock budget, while reserving time for PVS.
+    // A refuted leader promotes the opponent's winning reply for a probe
+    // of its own. No result here rules out a move we did not search.
+    function probeChildren() {
+      const start = now(), until = start + (budget.deadline - start) * .55;
+      const queue = [result.index, played, challenger, ...fallback.map(c => c.index)];
+      const tried = new Set();
+      let won = false;
+      // When a verified threat restricts every defense, it can be cheap
+      // to finish a small intersection. Still enforce both shared caps.
+      const limit = restriction && mustPlay.length <= 8 ? 8 : 6;
+      while (queue.length && tried.size < limit) {
+        const index = queue.shift();
+        if (index < 0 || tried.has(index) || proofs.has(index) || won && index !== played) continue;
+        const offset = diagnostics.bitNodes;
+        const cap = Math.min(98304, Math.floor((frontierCap - offset) / 128) * 128);
+        if (cap <= 0 || now() >= until) break;
+        tried.add(index);
+        diagnostics.childProbes++;
+        const after = cells.slice();
+        after[index] = side;
+        const verdict = proveFrontier(after, foe, -1, visits => {
+          nodes += offset + visits - diagnostics.bitNodes;
+          diagnostics.bitNodes = offset + visits;
+          return visits < cap && now() < until;
+        }, null, null, true);
+        if (!verdict) continue;
+        retain(index, verdict.winner, verdict.pv);
+        if (verdict.winner === side) won = true;
+        else if (verdict.pv.length && (!restriction || mustPlay.includes(verdict.pv[0]))) {
+          queue.unshift(verdict.pv[0]);
+        }
+      }
+      recover();
+    }
 
     function recover() {
       if (!proofs.size || certificate || result.proven) return;
-      const win = Array.from(proofs.values()).find(c => c.proven === side);
+      // The first cache hit need not be the fastest known win. Select the
+      // same witness as the recovered ranking, independent of cache order.
+      const win = Array.from(proofs.values()).filter(c => c.proven === side)
+        .sort((a, b) => b.score - a.score)[0];
       if (win) {
         certificate = { winner: side, type: win.proofType === 'exact' ? 'search' : win.proofType,
           move: win.index, pv: win.pv };
@@ -648,7 +690,7 @@
       // Reconcile only completed proofs. Ordinary scores from different
       // depths are never compared. If the entire old shortlist is refuted,
       // go back to the full static ranking, not another known losing move.
-      const rank = choices => choices.map(c => proofs.get(c.index) || c)
+      const rank = choices => choices.map(c => ({ ...(proofs.get(c.index) || c) }))
         .sort((a, b) => b.score - a.score).slice(0, maxChoices);
       let choices = rank(result.candidates);
       if (!win && choices[0].proven === foe) {
@@ -664,6 +706,9 @@
         if (result.index !== choices[0].index) diagnostics.recovered = true;
         Object.assign(result, choices[0], { candidates: choices });
       }
+      // Even if all siblings were refuted, recovery only certifies the
+      // outcome. A child's exact distance belongs in the evidence map.
+      if (result.proofType === 'exact') result.proofType = 'search';
     }
 
     // Keep an independently proved strategy even if a shallow static
@@ -983,12 +1028,10 @@
           const begin = now(), until = begin + (budget.deadline - begin) * share;
           // An optional work ceiling makes fixed-node comparisons possible.
           // Round down to the frontier's clock interval and keep its deadline.
-          const cap = Number.isFinite(options.frontierNodeLimit)
-            ? Math.floor(options.frontierNodeLimit / 128) * 128 : Infinity;
-          if (until > begin && cap > 0) certificate = proveFrontier(cells, side, played, visits => {
+          if (until > begin && frontierCap > 0) certificate = proveFrontier(cells, side, played, visits => {
             nodes += visits - diagnostics.bitNodes;
             diagnostics.bitNodes = visits;
-            return now() < until && visits < cap;
+            return now() < until && visits < frontierCap;
           }, register, remaining > 19 ? list.subarray(0, count) : null);
         } else if (!certificate && enhanced && remaining > 8 && remaining <= 16) {
           // With more empty cells the proof tree grows faster, so reserve
@@ -1202,6 +1245,10 @@
         if (certificate || Math.abs(score) > WIN / 2) {
           if (nodes === 1) budget.set(config.min, 'forced');
           break;
+        }
+        if (enhanced && remaining === 27 && depth === 2 && frontierCap > 0) {
+          probeChildren();
+          if (certificate) break;
         }
         const gap = verifyPair ? diagnostics.verifiedGap : analysis && candidates.length > 1 &&
           Math.abs(score) < WIN / 4 && Math.abs(candidates[1].score) < WIN / 4

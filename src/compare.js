@@ -115,7 +115,8 @@
     const raw = evidence.measurement(result);
     const meta = raw ? t('depth') + ' ' + raw.depth + ' · ' + t('budget') + ' ' + raw.budgetMs + ' ms' : t('sharedProof');
     view.innerHTML = '<div class="compare-head"><b>' + t('position') + ' #' + match.cursor +
-      ' · ' + t('turn' + side) + '</b><small>' + meta + '</small></div>' +
+      ' · ' + t('turn' + side) + '</b><small>' + meta +
+      (raw?.reusedPosition ? ' · ' + t('reusedPosition') : '') + '</small></div>' +
       '<div class="boards"></div><p>' + t('compareHint') + '</p>';
     for (const n of [0, 1]) {
       const section = document.createElement('section');

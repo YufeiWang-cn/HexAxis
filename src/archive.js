@@ -1,12 +1,12 @@
 // Local, versioned review snapshots. Do not copy annotations or game clocks.
 // A running batch and its previous completed report share a single transaction.
 ((root, factory) => {
-  if (typeof module === 'object') module.exports = factory(require('./rules.js'), require('./engine.js'));
-  else root.HexArchive = factory(root.HexRules, root.HexEngine);
-})(globalThis, (rules, engine) => {
+  if (typeof module === 'object') module.exports = factory(require('./rules.js'), require('./engine.js'), require('./review.js'));
+  else root.HexArchive = factory(root.HexRules, root.HexEngine, root.HexReview);
+})(globalThis, (rules, engine, review) => {
   'use strict';
   const limit = 8;
-  const version = '2.1.0';
+  const version = '2.2.0';
   const keyOf = data => [version, data.size, +data.pieRule, ...data.moves].join('.');
   function validate(data, snapshot) {
     if (!snapshot) return null;
@@ -17,37 +17,40 @@
     const positions = rules.replayCache(size, moves, pieRule);
     const tail = !positions.at(moves.length).winner && moves.length > (pieRule ? 2 : 0);
     if (!Array.isArray(results) || results.length !== moves.length + Number(tail)) return null;
-    const list = a => Array.isArray(a) && a.length <= 4 && a.every(i =>
+    const list = a => Array.isArray(a) && a.length <= 4 && [...a].every(i =>
       Number.isInteger(i) && i >= 0 && i < results.length && results[i]);
     if ((checks !== null && !list(checks)) || !list(checked) || checked.some(i => !checks?.includes(i))) return null;
+    if (checks?.length && (!auto || budgetMs >= 2000)) return null;
     if (checks && (new Set(checks).size !== checks.length || !Array.isArray(checkPlan) ||
         checks.length !== checkPlan.length || new Set(checked).size !== checked.length)) return null;
-    if (!checks && checkPlan?.length) return null;
+    if (!checks && checkPlan !== null && !(Array.isArray(checkPlan) && !checkPlan.length)) return null;
     const winner = w => [0, 1, 2].includes(w);
     const depth = d => Number.isInteger(d) && d >= 0 && d <= size * size;
     const score = n => n === null || Number.isFinite(n);
-    const fields = ['reason', 'initialBest', 'initialDepth', 'initialScore', 'initialBudgetMs',
+    const fields = ['step', 'reason', 'initialBest', 'initialDepth', 'initialScore', 'initialBudgetMs',
       'initialWinner', 'previousWinner', 'childWinner'];
     for (const [j, k] of (checks || []).entries()) {
       if (!k || pieRule && k < 2) return null;
       const p = checkPlan[j], r = results[k].recheck;
-      if (!p || !Number.isInteger(p.initialBest) || positions.at(k).cells[p.initialBest] !== 0 ||
+      if (p?.step !== k || !Number.isInteger(p.initialBest) || positions.at(k).cells[p.initialBest] !== 0 ||
           !['conflict', 'missing', 'unstable', 'critical', 'close', 'distance'].includes(p.reason) ||
           !depth(p.initialDepth) || !score(p.initialScore) || !Number.isFinite(p.initialBudgetMs) ||
           p.initialBudgetMs < 0 || p.initialBudgetMs > 2000 ||
           ![p.initialWinner, p.previousWinner, p.childWinner].every(winner) ||
-          checked.includes(k) && (!r || fields.some(key => p[key] !== r[key]) ||
+          checked.includes(k) !== !!r || r && (fields.some(key => p[key] !== r[key]) ||
           !depth(r.finalDepth) || !score(r.finalScore) || !winner(r.finalWinner))) return null;
     }
     if (status === 'complete' && (!checks || checks.some(i => !checked.includes(i)))) return null;
     for (const [k, r] of results.entries()) {
       if (!r && (status !== 'complete' || pieRule && k < 2)) continue;
+      if (r?.recheck != null && !checked.includes(k)) return null;
       const { cells, side } = positions.at(k);
       const empty = i => Number.isInteger(i) && cells[i] === 0;
       const budget = ms => Number.isFinite(ms) && ms >= 0 && ms <= 10000;
       if (r?.history != null && (!Array.isArray(r.history) || r.history.length > 8 ||
           !r.history.every(h => h && empty(h.index) && empty(h.next) &&
             budget(h.budgetMs) && budget(h.nextBudgetMs) && typeof h.manual === 'boolean' &&
+            (h.reusedPosition === undefined || h.manual && h.reusedPosition === true) &&
             depth(h.depth) && (h.nextDepth === undefined || depth(h.nextDepth) &&
             Number.isFinite(h.score) && Number.isFinite(h.nextScore) && winner(h.winner) && winner(h.nextWinner))))) return null;
       if (r?.shared && (!r.proven || r.budgetMs !== 0 || r.depth !== 0 ||
@@ -60,7 +63,8 @@
       }
       const points = a => a == null || Array.isArray(a) && a.length <= cells.length && a.every(empty);
       function valid(item) {
-        if (!item || !depth(item.depth) || !Number.isSafeInteger(item.nodes) || item.nodes < 0 ||
+        if (!item || item.reusedPosition !== undefined && item.reusedPosition !== true ||
+            !depth(item.depth) || !Number.isSafeInteger(item.nodes) || item.nodes < 0 ||
             !Number.isFinite(item.ms) || item.ms < 0 || !budget(item.budgetMs) || !Number.isFinite(item.score) ||
             !points(item.carrier) || !points(item.mustPlay) || !engine.validAnalysis(item, cells, side, moves[k])) return false;
         if (item.inferredFrom != null && (!item.shared || !Number.isInteger(item.inferredFrom) ||
@@ -76,9 +80,26 @@
         }
         return !item.stats || ['scouts', 'hits'].every(name => Number.isInteger(item.stats[name]));
       }
-      if (!valid(r) || r.raw && (!r.shared && !r.adjusted || r.raw.raw || r.raw.shared || r.raw.adjusted ||
+      if (!valid(r) || r.raw && (r.raw.raw || r.raw.shared || r.raw.adjusted ||
           r.raw.conflict || !valid(r.raw) ||
+          !r.shared && !r.adjusted && (r.raw.index !== r.index || r.raw.score !== r.score ||
+            r.raw.depth !== r.depth || r.raw.budgetMs !== r.budgetMs || r.raw.proven !== r.proven) ||
           r.raw.proven && r.raw.proven !== r.proven)) return null;
+    }
+    // Rebuild claims without imported references or a fresh search. A child
+    // can justify its parent only through the actual move. A played proof
+    // may justify a child even when its parent has no winning root.
+    if (results.some(r => r?.inferredFrom != null)) {
+      const points = review.timeline(undefined, false)(size, moves, 0, null, results);
+      for (const [k, r] of results.entries()) {
+        if (r?.inferredFrom == null) continue;
+        const from = r.inferredFrom, source = points[from], point = points[k];
+        if (point.winner !== r.proven || r.solved && point.distance !== r.pv.length ||
+            !Number.isInteger(moves[Math.min(k, from)]) || source.conflict ||
+            (from > k ? r.index !== moves[k] || point.side !== r.proven || source.winner !== r.proven :
+              point.inferredFrom !== from && !(source.winner === r.proven &&
+              (source.winner !== source.side || source.best === moves[from])))) return null;
+      }
     }
     // A restored report may be promoted by a late proof before the queue
     // is rebuilt. Derive counters from verified decisions, excluding the

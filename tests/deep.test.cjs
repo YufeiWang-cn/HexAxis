@@ -52,7 +52,7 @@ test('a proved child contradicting a failed forecast and an unresolved reply get
   const snap = task.snapshot();
   assert.deepEqual(snap.checked.slice(0, 2), [6, 4]);
   assert.deepEqual(snap.results[6].recheck, {
-    initialBest: 5, initialDepth: 1, initialScore: 3, initialBudgetMs: 350,
+    step: 6, initialBest: 5, initialDepth: 1, initialScore: 3, initialBudgetMs: 350,
     initialWinner: 0, previousWinner: 0, childWinner: 1,
     finalBest: 11, finalDepth: 3, finalScore: 3, finalWinner: 1,
     kept: false, budgetMs: 1050, reason: 'conflict'

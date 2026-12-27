@@ -53,6 +53,16 @@
     return [match.options.size, +match.options.pieRule, side, +canSwap, cells.join(''),
       match.moves[match.cursor] ?? '-'].join('/');
   }
+  // A transposition can reuse search work, but proof dependencies, conflicts
+  // and review history belong to the exact prefix where they were observed.
+  function cachedAnalysis(key) {
+    const entry = recentAnalysis.get(key);
+    if (!entry || entry.prefix === match.moves.slice(0, match.cursor).join('.')) return entry?.result;
+    const raw = HexEngine.measurement(entry.result);
+    if (!raw || entry.result.conflict) return;
+    return { ...raw, deep: entry.result.deep, swap: entry.result.swap,
+      attemptBudget: raw.budgetMs, reusedPosition: true };
+  }
   const interactive = () => match.running && !match.computer && !modal() && !studying;
 
   function notice(result) {
@@ -278,7 +288,7 @@
         if (!result || generation !== token) return;
         pending = '';
         if (analysis) {
-          const key = analysisKey(), prior = HexEngine.prefer(recentAnalysis.get(key), desk.lookup(match));
+          const key = analysisKey(), prior = HexEngine.prefer(cachedAnalysis(key), desk.lookup(match));
           const chosen = desk.resolve(match, match.cursor, HexEngine.prefer(prior, result));
           const retained = (chosen.raw || chosen).candidates !== result.candidates;
           insight = { ...chosen, swap, retained,
@@ -286,11 +296,11 @@
             deep: deepScan && !result.limited && !retained && result.budgetMs >= analysisMs };
           recentAnalysis.delete(key);
           if (recentAnalysis.size >= 32) recentAnalysis.delete(recentAnalysis.keys().next().value);
-          recentAnalysis.set(key, insight);
+          recentAnalysis.set(key, { prefix: match.moves.slice(0, match.cursor).join('.'), result: insight });
         }
-        else if (kind === 'hint') hint = desk.move(match, result.index);
+        else if (kind === 'hint') hint = desk.move(match, result.index, result);
         else {
-          const recommended = desk.move(match, result.index);
+          const recommended = desk.move(match, result.index, result);
           id('announcement').textContent = recommended === 'swap' ? t('swapped') :
             t('aiPlayed') + ' ' + coord(recommended, size);
           commit(recommended);
@@ -310,7 +320,7 @@
     const ready = !pending && !failure && !modal() && !document.hidden && !playback && !match.state.winner;
     if (ready && studying) {
       const fromReport = desk.lookup(match);
-      insight = desk.resolve(match, match.cursor, HexEngine.prefer(insight || recentAnalysis.get(analysisKey()), fromReport));
+      insight = desk.resolve(match, match.cursor, HexEngine.prefer(insight || cachedAnalysis(analysisKey()), fromReport));
       if (!HexEngine.measurement(insight)) {
         insight = null;
         return search('analysis');

@@ -13,7 +13,17 @@ const prefix = 'C2.B4.A5.D5.D4.C1.E2.A1.B1.D3.E3.C5.B3'.split('.').map(c => rule
 const options = { size: 5, pieRule: false };
 const state = rules.replay(5, prefix, false);
 const m = { options, cursor: prefix.length, moves: prefix, state };
-const exact = { ...ai.chooseMove(state.cells, 5, 2, { analysis: true, level: 'hard', timeMs: 5000 }), ms: 14 };
+// The fixture needs every continuation. Do not let a busy CI runner
+// truncate the exact pass before the evidence assertions even start.
+function solve() {
+  let ticks = 0;
+  Object.defineProperty(performance, 'now', { configurable: true, value: () => ++ticks / 1000 });
+  try {
+    const r = ai.chooseMove(state.cells, 5, 2, { analysis: true, level: 'hard', timeMs: 5000 });
+    return { ...r, ms: Math.round(ticks / 1000) };
+  } finally { delete performance.now; }
+}
+const exact = solve();
 const b2 = { index: 6, score: 1, pv: [6] };
 const estimate = { ...b2, depth: 1, nodes: 297, ms: 71, budgetMs: 800, played: b2, candidates: [b2] };
 

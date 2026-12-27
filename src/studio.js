@@ -158,7 +158,8 @@
         }
         const infoParts = [detail.textContent];
         if (result.shared) infoParts.push(t('sharedProof'));
-        if (result.raw) infoParts.push(t('rawDecision') + ' ' + name(raw.index) + ' → ' + t('finalDecision') + ' ' + name(result.index));
+        if (raw.reusedPosition) infoParts.push(t('reusedPosition'));
+        if (result.raw && raw.index !== result.index) infoParts.push(t('rawDecision') + ' ' + name(raw.index) + ' → ' + t('finalDecision') + ' ' + name(result.index));
         if (raw.budgetMs) infoParts.push(t('budget') + ' ' + raw.budgetMs + ' ms');
         if (result.attemptLimited || result.limited) infoParts.push(t('limited') + ' ' + (result.attemptBudget ?? result.budgetMs) + ' ms');
         if (!result.conflict && !result.proven && result.depth > 0) infoParts.push(t(HexReport.stable(result) ? 'confidence_stable' : 'confidence_uncertain'));

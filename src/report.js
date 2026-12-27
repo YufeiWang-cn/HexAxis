@@ -156,16 +156,31 @@
   }
   // Keep the search trace bound to the scan that produced it. A promoted
   // certificate may have a different leader, depth and scale of scores.
-  function trace(analysis, search, point, conflict = point.conflict) {
+  function trace(analysis, search, point, conflict = point.conflict, move) {
     const raw = evidence.measurement(analysis);
     const candidates = conflict ? [] : search?.candidates ||
       (Array.isArray(raw?.candidates) ? raw.candidates.filter(c => verifiedLine(c, point)) : []);
+    const proofs = !conflict && Array.isArray(analysis?.proofs) ?
+      analysis.proofs.filter(p => verifiedLine(p, point)).map(copyLine) : [];
+    // A later search can upgrade the same move. Match the actual line,
+    // including the witness, rather than crediting it to the old budget.
+    const origins = {};
+    let added = 0;
+    for (const p of proofs) {
+      const direct = raw?.proofs?.some(q => p.index === q.index && p.proven === q.proven &&
+        p.proofType === q.proofType && ['pv', 'carrier', 'pairs'].every(key =>
+          JSON.stringify(p[key] || []) === JSON.stringify(q[key] || [])));
+      origins[p.index] = direct ? 'proofDirect' : p.fromChild ? 'proofChild' : 'proofExtra';
+      if (!direct) added++;
+    }
+    const original = raw?.played?.index === move ? raw?.played : raw?.candidates?.find(c => c.index === move);
+    const rawPlayedScore = !conflict && raw?.depth > 0 && !original?.proven && isEstimate(original?.score) &&
+      (original.depth == null || original.depth === raw.depth) ? original.score : null;
     return { depth: raw?.depth ?? 0, candidates: candidates.map(copyLine),
       rawBest: raw?.index ?? null, rawScore: raw?.score ?? null,
       nodes: raw?.nodes ?? null, searchMs: raw?.ms ?? null,
       shared: !!analysis?.shared, conflict: !!conflict,
-      proofs: !conflict && Array.isArray(analysis?.proofs) ?
-        analysis.proofs.filter(p => verifiedLine(p, point)).map(copyLine) : [],
+      proofs, origins, added, rawPlayedScore, reusedPosition: raw?.reusedPosition === true,
       recheck: analysis?.recheck ? { ...analysis.recheck } : null,
       history: Array.isArray(analysis?.history) ? analysis.history.map(h => ({ ...h })) : [],
       budgetMs: Number.isFinite(raw?.budgetMs) ? raw.budgetMs : null,
@@ -234,7 +249,7 @@
       const source = sourceOf(rating, before, after);
       const conflictReason = before.conflictReason || after.conflictReason || review.edgeConflict(before, after, move);
       const conflict = !!conflictReason;
-      const details = trace(analysis, search, before, conflict);
+      const details = trace(analysis, search, before, conflict, move);
       const confidence = source === 'exact' ? 'exact' :
         source === 'proof' || source === 'tactical' ? 'proof' :
         reason === 'exchange' || reason === 'opening' ? 'opening' :

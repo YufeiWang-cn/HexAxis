@@ -94,8 +94,8 @@
       const { cursor, moves } = session.match, current = complete.results[cursor], next = insight();
       if (!current || !next?.deep || next.played && next.played.index !== moves[cursor]) return;
       const result = HexEngine.promote(current, next, true);
-      if (result !== current && (result.candidates !== current.candidates ||
-          result.raw?.candidates !== current.raw?.candidates)) return result;
+      if (result !== current && HexEngine.measurement(result)?.candidates !==
+          HexEngine.measurement(current)?.candidates) return result;
     }
 
     function stop() {
@@ -131,7 +131,8 @@
         const prior = complete.results[cursor];
         const oldMs = HexEngine.measurement(prior)?.budgetMs;
         apply.textContent = t('applyReview') + ' · ' + label + ' · ' + (change.raw || change).budgetMs + ' ms' +
-          ' · ' + name(prior.index) + ' → ' + name(change.index);
+          ' · ' + name(prior.index) + ' → ' + name(change.index) +
+          (HexEngine.measurement(change)?.reusedPosition ? ' · ' + t('reusedPosition') : '');
         apply.title = t('budget') + ' ' + (oldMs || '–') + ' → ' + (change.raw || change).budgetMs + ' ms';
       }
       id('forgetScan').hidden = active || partial || !complete;
@@ -368,9 +369,18 @@
 
     // A search may complete while a note is being edited. Only update the
     // suggestions, preserving the textarea, its caret and the graph scroll.
+    // A scan, restore or manual review can finish while the dialog is open.
+    // Resolve once on entering each view. Keep the live reference separately
+    // so unrelated redraws do not reset an edited comparison.
+    function current(live) {
+      const match = session.match;
+      const result = book.resolve(match, match.cursor, HexEngine.prefer(live, lookup(match)));
+      return HexEngine.measurement(result) ? result : null;
+    }
     function trials() {
       lastInsight = insight();
-      const items = lastInsight?.candidates?.slice(0, 5) || [];
+      const result = current(lastInsight);
+      const items = result?.candidates?.slice(0, 5) || [];
       id('trials').replaceChildren();
       id('trialInfo').textContent = t(items.length ? 'tryHelp' :
         session.match.state.winner ? 'terminal' : searchFailed ? 'waitLine' : 'searching');
@@ -378,7 +388,7 @@
         const button = document.createElement('button');
         button.dataset.trial = i;
         button.innerHTML = '<small>' + (i + 1) + '</small><b>' + name(index) + '</b><span>' +
-          (pv || []).slice(1, 5).map(move => '→ ' + name(move)).join(' ') + '</span>' +
+          (HexEngine.certified(result, index)?.pv || pv || []).slice(1, 5).map(move => '→ ' + name(move)).join(' ') + '</span>' +
           '<strong>' + t('tryMove') + '</strong>' + icon('next');
         button.onclick = () => { dialog.close(); tryMove(index); };
         id('trials').append(button);
@@ -388,12 +398,13 @@
     function compare() {
       comparing = insight();
       const view = id('compareView');
-      if (!comparing) {
+      const result = current(comparing);
+      if (!result) {
         view.textContent = t(searchFailed ? 'waitLine' : 'searching');
         if (!searchFailed) requestAnalysis();
         return;
       }
-      HexCompare.show(view, session.match, comparing, name, moves => { dialog.close(); tryMove(moves); });
+      HexCompare.show(view, session.match, result, name, moves => { dialog.close(); tryMove(moves); });
     }
     function open(which) {
       stop();
@@ -448,7 +459,7 @@
       id('recheck').textContent = t(pending && deepScan ? 'scanning' : done ? 'scanned' : 'deeper');
     }
     return { update, dismiss, lookup, evidence, observe, resolve: book.resolve,
-      move: (match, proposed) => book.move(match, proposed, lookup(match)) };
+      move: (match, proposed, fresh) => book.move(match, proposed, lookup(match), fresh) };
   }
 
   globalThis.HexDesk = { create };
