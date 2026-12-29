@@ -9,7 +9,10 @@
   // Only the position is shared between forks. Reconstruct a single witness,
   // never a played move, a candidate ranking or a search budget from a sibling.
   function witness(point) {
-    if (!point?.winner || point.conflict || !Number.isInteger(point.best) || point.pv?.[0] !== point.best) return null;
+    // A conclusion requiring every legal reply cannot become a single
+    // independent witness, even if its longest line reaches the far edge.
+    if (!point?.winner || point.conflict || point.allReplies ||
+        !Number.isInteger(point.best) || point.pv?.[0] !== point.best) return null;
     const solved = !!point.solved;
     const direct = !point.fromChild && point.inferredFrom == null &&
       ['search', 'dfpn', 'tactic', 'virtual'].includes(point.proofType);
@@ -106,6 +109,7 @@
     const fact = { winner: line.proven, best: offset ? pv[0] : line.index, pv, solved,
       proofType: solved ? 'exact' : line.proofType || 'search' };
     if (solved) fact.distance = pv.length;
+    if (line.allReplies) fact.allReplies = true;
     if (!offset && line.carrier?.length) fact.carrier = line.carrier.slice();
     if (!offset && line.pairs?.length) fact.pairs = line.pairs.map(pair => pair.slice());
     if (!offset && line.virtualWitness) fact.virtualWitness = line.virtualWitness;
@@ -241,7 +245,11 @@
       const source = sources[i], incoming = facts(points[i], result, move);
       const prior = source.agreedWinner || source.root?.winner;
       const winner = incoming.agreedWinner || incoming.root?.winner;
-      const conflict = prior && winner && prior !== winner ? 'winner' :
+      // Retain every quarantined choice, even when it is off the played
+      // branch or its source is no longer the preferred measurement.
+      const claims = evidence.moveClaims(source, result);
+      if (claims) source.conflictMoves = claims;
+      const conflict = !claims || prior && winner && prior !== winner ? 'winner' :
         incoming.conflict || disagreement(source.root, incoming.root) || disagreement(source.played, incoming.played);
       if (conflict && source.conflict !== 'winner') {
         source.conflict = conflict;
@@ -321,7 +329,7 @@
       for (const [i, point] of points.entries()) {
         for (const key of ['winner', 'solved', 'distance', 'proofType', 'best', 'pv', 'inferredFrom',
           'conflict', 'conflictReason', 'lostWin', 'fromChild', 'childSource', 'supplemental',
-          'agreedWinner', 'carrier', 'pairs', 'virtualWitness', 'reusedProof']) delete point[key];
+          'agreedWinner', 'conflictMoves', 'allReplies', 'carrier', 'pairs', 'virtualWitness', 'reusedProof']) delete point[key];
         point.score = point.staticScore;
         point.flag = sources[i].flag;
         if (conflicts[i]) {
@@ -329,6 +337,9 @@
           point.conflictReason = conflicts[i];
           const agreed = sources[i].agreedWinner || independent[i]?.winner;
           if (conflicts[i] === 'distance' && agreed) point.agreedWinner = agreed;
+          if (conflicts[i] === 'distance' && sources[i].conflictMoves?.length) {
+            point.conflictMoves = sources[i].conflictMoves;
+          }
         } else if (proofs[i]) {
           Object.assign(point, proofs[i]);
           // Reserve the endpoints for physical connections.

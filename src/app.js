@@ -24,6 +24,13 @@
   let zoomed = false, picked = null;
   const desk = HexDesk.create({ session, library, openDialog, insight: () => insight,
     liveAnalysis: () => cachedAnalysis(analysisKey()),
+    onClear() {
+      // Both the displayed choice and the trend may include the old scan.
+      // Re-render from independent sources before observing another point.
+      insight = cachedAnalysis(analysisKey()) || null;
+      studio.resetTimeline();
+      render();
+    },
     requestAnalysis() {
       if (!insight && !pending && !failure && studying) search('analysis');
     },

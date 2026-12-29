@@ -217,9 +217,15 @@ footer{padding-top:15px}
     }
 
     function ledger(row) {
-      if (row.conflict) return '<small>' +
-        (row.agreedWinner ? t('胜方一致 · ', 'Winner agreed · ') + player(row.agreedWinner) + ' · ' : '') + (row.conflictReason === 'distance' ?
-        t('精解手数冲突，暂停评级', 'Conflicting distances · grading withheld') : t('胜负证据冲突，暂停评级', 'Conflicting evidence · grading withheld')) + '</small>';
+      if (row.conflict) {
+        const sides = { before: t('落子前', 'Before'), after: t('落子后', 'After'), relation: t('前后推导', 'Between positions') };
+        const issues = Array.isArray(row.conflicts) && row.conflicts.length ? row.conflicts :
+          [{ reason: row.conflictReason, agreedWinner: row.agreedWinner }];
+        return issues.map(c => '<small>' + (Object.hasOwn(sides, c.side) ? sides[c.side] + ' · ' : '') +
+          (c.reason === 'distance' && c.agreedWinner ? t('胜方一致 · ', 'Winner agreed · ') + player(c.agreedWinner) + ' · ' : '') +
+          (c.reason === 'distance' ? t('精解手数冲突，暂停评级', 'Conflicting distances · grading withheld') :
+            t('胜负证据冲突，暂停评级', 'Conflicting evidence · grading withheld')) + '</small>').join('');
+      }
       const origin = from => Number.isInteger(from) ? ' · ' + t('依据局面', 'From position') + ' #' + from : '';
       const label = (winner, type) => player(winner) + t('必胜', ' wins with best play') +
         (Object.hasOwn(proofs, type) ? ' · ' + proofs[type] : '');
@@ -235,6 +241,11 @@ footer{padding-top:15px}
       if (row.fallback && Number.isInteger(row.best)) {
         out.push(t('榜外备选', 'Outside shortlist') + ' ' + coord(row.best) + t(' · 待核实', ' · Unverified'));
       }
+      const child = row.childReview;
+      if (child) out.push(t('实战着补查 ', 'Played move check ') + coord(child.index) +
+        t(' · 33 → 32 空格 · ', ' · 33 → 32 open cells · ') +
+        (child.proven ? label(child.proven, child.proofType) : t('待核实', 'Unverified')) +
+        ' · ' + count(child.nodes) + t(' 节点', child.nodes === 1 ? ' node' : ' nodes'));
       if (Number.isFinite(row.rawPlayedScore) && row.proofs?.some(p => p.index === row.move)) {
         out.push(t('实战着原始估分 ', 'Original move estimate ') + coord(row.move) +
           ' · ' + (row.rawPlayedScore > 0 ? '+' : '') + number(row.rawPlayedScore));
@@ -305,7 +316,7 @@ footer{padding-top:15px}
         '<p>' + t('按实战落子后的胜负统计，不含换边决策。', 'Outcomes after actual placements, excluding swap decisions.') + '</p>' +
         (v ? '<p>' + t('实战着直接证明 ', 'Direct proof ') + count(v.directPlayed) +
           t(' · 前后均已证 ', ' · Both positions proven ') + count(v.bothKnown) +
-          t('。两项可重叠。', '. A move can count toward both.') + '</p>' : '') +
+          t('。直接证明不含复用，两项可重叠。', '. Direct proofs exclude reuse. A move can count toward both.') + '</p>' : '') +
         ['unsettled', 'disputed'].map(key => '<p>' + auditLabels[key] + ' ' + count(a[key]) + '　' +
           rows.map((r, i) => r.moveStatus === key ? '<a href="#move-' + (i + 1) + '">#' +
             (i + 1) + ' ' + coord(r.move) + '</a>' : '').filter(Boolean).join(' · ') + '</p>').join('') + '</section>';
@@ -401,7 +412,7 @@ footer{padding-top:15px}
   <header>
     <div><b class="brand"><svg aria-hidden="true" width="31" height="22" viewBox="0 0 31 22">
       <path d="M5 0H14L19 8L14 16H5L0 8Z" fill="#cf432e"/>
-      <path d="M17 6H26L31 14L26 22H17L12 14Z" fill="#285ecc"/></svg>HexAxis v2.5.0</b>
+      <path d="M17 6H26L31 14L26 22H17L12 14Z" fill="#285ecc"/></svg>HexAxis v2.6.0</b>
       <h1>${title}</h1></div>
     <p>${size} × ${size}　·　${rows.length} ${t('手', 'moves')}　·　${rules}<br>
       ${deep ? t('深度复盘', 'Deep review') : t('快速复盘', 'Quick review')}</p>

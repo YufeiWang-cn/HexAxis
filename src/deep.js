@@ -119,21 +119,138 @@
       selected.limited === !!measured.limited;
   }
 
+  function schedule(data, cache, priorities) {
+    const { moves, pieRule } = data, end = moves.length;
+    const order = Array.from(new Set([...priorities.map(step => step - 1), ...moves.keys()]))
+      .filter(k => Number.isInteger(k) && k >= 0 && k < end && !(pieRule && k < 2));
+    const total = order.length;
+    const tail = total > 0 && !cache.at(end).winner;
+    if (tail) order.push(end);
+    return { order, total, tail };
+  }
+
+  // Re-run this pure selection for a restored queue. The original measurements
+  // are shared with the result array until a recheck or promotion replaces one.
+  function shortlist(data, cache, priorities, order, results, budgetMs) {
+    const { moves, size } = data, end = moves.length;
+    // A verified child can expose an incorrect preference in its parent.
+    // Conversely, a winning root alone cannot grade a different played move.
+    function reason(k, conflicts) {
+      const r = results[k], child = results[k + 1], prev = results[k - 1];
+      if (!k || !r) return null;
+      if (r.conflict || conflicts.has(k)) return 'conflict';
+      if (r.solved || r.limited) return null;
+      const { side, cells } = cache.at(k);
+      // A solved child establishes a winning continuation but does not
+      // establish whether another first move would end the game sooner.
+      if (child?.solved && child.proven === side && cells.length - k + Number(moves[1] === 'swap') <= 12) {
+        return 'distance';
+      }
+      if (r.proven) return null;
+      const outcome = child?.proven || r.played?.proven;
+      if (outcome && (outcome === side) !== (moves[k] === r.index)) return 'conflict';
+      if (prev?.proven === 3 - side && prev.index !== moves[k - 1] && !prev.played?.proven) return 'missing';
+      if (priorities.includes(k + 1)) return 'critical';
+      if (!report.stable(r)) return 'unstable';
+      if (r.candidates?.length > 1 && r.score - r.candidates[1].score < 20) return 'close';
+      return null;
+    }
+    function plan(k, conflicts) {
+      return { ...initial(results, k, budgetMs), reason: reason(k, conflicts) };
+    }
+
+    const urgency = { conflict: 6, missing: 5, distance: 4, critical: 3, unstable: 2, close: 1 };
+    // Mark both ends of a contradiction before ranking the queue. An
+    // unsupported estimate challenged by a proof only rechecks the guess.
+    const conflicts = new Set();
+    for (const k of order) {
+      if (!k || k >= end) continue;
+      const { local, adjacent } = review.analysisConflict(cache.at(k), results[k], moves[k],
+        cache.at(k + 1), results[k + 1]);
+      if (local || adjacent) conflicts.add(k);
+      if (adjacent) conflicts.add(k + 1);
+    }
+    // A lost child and an unresolved parent are one proof away from
+    // exposing a missed win. Among otherwise equal priorities, prefer
+    // those decisions and boards within reach of the child solver.
+    // Keep conflict pairs in their original order, including the tail.
+    function benefit(k, p) {
+      if (p.reason === 'conflict') return 0;
+      const { side } = cache.at(k);
+      const empty = size * size - k + Number(moves[1] === 'swap');
+      const opportunity = !p.initialWinner && p.childWinner === 3 - side;
+      const reachable = empty <= 33 || results[k].stats?.bitNodes > 0;
+      return 2 * Number(opportunity) + Number(reachable);
+    }
+    const selected = order.map(k => plan(k, conflicts)).filter(p => p.reason)
+      .map(p => ({ plan: p, benefit: benefit(p.step, p) }))
+      .sort((a, b) => urgency[b.plan.reason] - urgency[a.plan.reason] || b.benefit - a.benefit)
+      .slice(0, 4);
+    return selected.map(item => item.plan);
+  }
+
+  // No plan may exist before the first pass, including the final position,
+  // is complete. An empty frozen plan is valid only if replay also selects
+  // no checks. Later manual choices must never rewrite the selection basis.
+  function matchesPlan(data, snapshot, cache) {
+    const { auto, budgetMs, results, checks, checked, checkPlan, firstPass, priorities = [] } = snapshot;
+    if (!Array.isArray(results) || !Array.isArray(checked) || !Array.isArray(priorities) ||
+        priorities.length > data.moves.length || new Set(priorities).size !== priorities.length ||
+        !priorities.every(k => Number.isInteger(k) && k > 0 && k <= data.moves.length)) return false;
+    const { order, tail } = schedule(data, cache, priorities);
+    if (results.length !== data.moves.length + Number(tail) ||
+        results.some((r, k) => r?.recheck && !checked.includes(k))) return false;
+    if (checks === null) return !firstPass && !checked.length && snapshot.status !== 'complete' &&
+      (checkPlan === null || !auto && Array.isArray(checkPlan) && !checkPlan.length);
+    if (!Array.isArray(checks) || !Array.isArray(checkPlan) || checkPlan.length !== checks.length ||
+        new Set(checked).size !== checked.length || checked.some(k => !checks.includes(k)) ||
+        snapshot.status === 'complete' && checked.length !== checks.length) return false;
+    if (!auto || budgetMs >= 2000) return !checks.length && !firstPass;
+    if (!Array.isArray(firstPass) || firstPass.length !== results.length ||
+        data.pieRule && (firstPass[0] || firstPass[1])) return false;
+    for (const k of order) {
+      const first = firstPass[k], current = results[k];
+      const position = cache.at(k), { cells, side } = position;
+      if (!current || !first || first.recheck || first.history || first.shared || first.raw ||
+          first.adjusted || first.fallback || first.reusedPosition ||
+          first.budgetMs !== (first.limited ? Math.min(650, budgetMs) : budgetMs) ||
+          !Number.isInteger(first.depth) || first.depth < 0 || first.depth > cells.length ||
+          !Number.isFinite(first.score) || !engine.validAnalysis(first, cells, side, data.moves[k])) return false;
+      const original = reading(first, budgetMs);
+      // The discarded first result remains independently bound to its
+      // receipt. For an unchecked move the measurement itself is available
+      // unless a later explicit adoption is recorded in its history.
+      let observed;
+      if (checked.includes(k)) observed = checkPlan[checks.indexOf(k)]?.receipt?.first;
+      else {
+        if (!matchesHistory(current, original, position)) return false;
+        if (current.conflict || current.history?.some(h => h.manual)) continue;
+        const measured = engine.measurement(current);
+        if (measured) observed = reading(measured, budgetMs);
+      }
+      if (!observed || Object.keys(original).some(key => observed[key] !== original[key])) return false;
+    }
+    const expected = shortlist(data, cache, priorities, order, firstPass, budgetMs);
+    return expected.length === checks.length && expected.every((plan, j) => plan.step === checks[j] &&
+      Object.keys(plan).every(key => checkPlan[j]?.[key] === plan[key]));
+  }
+
   function create(data, priorities, notify, {
     createEngine = engine.create, lanes = (globalThis.navigator?.hardwareConcurrency || 1) >= 4 ? 2 : 1,
     resume = null
   } = {}) {
     const { size, pieRule } = data, moves = data.moves.slice(), end = moves.length;
     const cache = rules.replayCache(size, moves, pieRule);
-    const order = Array.from(new Set([...priorities.map(step => step - 1), ...moves.keys()]))
-      .filter(k => Number.isInteger(k) && k >= 0 && k < end && !(pieRule && k < 2));
-    const total = order.length;
-    const tail = total > 0 && !cache.at(end).winner;
-    if (tail) order.push(end);
+    priorities = [...new Set(resume?.priorities ?? priorities)]
+      .filter(k => Number.isInteger(k) && k > 0 && k <= end);
+    const { order, total, tail } = schedule({ moves, pieRule }, cache, priorities);
     const results = Array(end + Number(tail)).fill(null);
     const pool = new Set(), checked = new Set();
     let status = 'idle', budgetMs = 800, generation = 0, auto = false, checks = null, checkPlan = null;
+    let firstPass = null;
     if (resume) {
+      if (!matchesPlan(data, resume, cache)) throw Error('Invalid recheck plan for first-pass measurements');
+      firstPass = resume.firstPass?.slice() || null;
       budgetMs = resume.budgetMs;
       auto = resume.auto;
       for (const k of order) results[k] = resume.results[k] || null;
@@ -157,6 +274,7 @@
     function snapshot() {
       const count = order.reduce((sum, k) => sum + Number(k < end && !!results[k]), 0);
       return { status, budgetMs, count, total, tail, auto, results: results.slice(),
+        priorities: priorities.slice(), firstPass: firstPass?.slice() || null,
         checks: checks?.slice() || null, checked: [...checked],
         checkPlan: checkPlan?.map(copyPlan) || null };
     }
@@ -173,68 +291,6 @@
       emit();
     }
 
-    // A verified child can expose an incorrect preference in its parent.
-    // Conversely, a winning root alone cannot grade a different played move.
-    function reason(k, conflicts) {
-      const r = results[k], child = results[k + 1], prev = results[k - 1];
-      if (!k || !r) return null;
-      if (r.conflict || conflicts.has(k)) return 'conflict';
-      if (r.solved || r.limited) return null;
-      const { side, cells } = cache.at(k);
-      // A solved child establishes a winning continuation but does not
-      // establish whether another first move would end the game sooner.
-      if (child?.solved && child.proven === side && cells.length - k + Number(moves[1] === 'swap') <= 12) {
-        return 'distance';
-      }
-      if (r.proven) return null;
-      const outcome = child?.proven || r.played?.proven;
-      if (outcome && (outcome === side) !== (moves[k] === r.index)) return 'conflict';
-      if (prev?.proven === 3 - side && prev.index !== moves[k - 1] && !prev.played?.proven) return 'missing';
-      if (priorities.includes(k + 1)) return 'critical';
-      if (!report.stable(r)) return 'unstable';
-      if (r.candidates?.length > 1 && r.score - r.candidates[1].score < 20) return 'close';
-      return null;
-    }
-
-    // Freeze the entire shortlist before starting either lane. A completed
-    // check can change a neighbour's outcome, even across a pause or reload.
-    function plan(k, conflicts) {
-      return { ...initial(results, k, budgetMs), reason: reason(k, conflicts) };
-    }
-
-    function shortlist() {
-      const urgency = { conflict: 6, missing: 5, distance: 4, critical: 3, unstable: 2, close: 1 };
-      const eligible = auto && budgetMs < 2000 ? order : [];
-      // Mark both ends of a contradiction before ranking the queue. An
-      // unsupported estimate challenged by a proof only rechecks the guess.
-      const conflicts = new Set();
-      for (const k of eligible) {
-        if (!k || k >= end) continue;
-        const { local, adjacent } = review.analysisConflict(cache.at(k), results[k], moves[k],
-          cache.at(k + 1), results[k + 1]);
-        if (local || adjacent) conflicts.add(k);
-        if (adjacent) conflicts.add(k + 1);
-      }
-      // A lost child and an unresolved parent are one proof away from
-      // exposing a missed win. Among otherwise equal priorities, prefer
-      // those decisions and boards within reach of the child solver.
-      // Keep conflict pairs in their original order, including the tail.
-      function benefit(k, p) {
-        if (p.reason === 'conflict') return 0;
-        const { side } = cache.at(k);
-        const empty = size * size - k + Number(moves[1] === 'swap');
-        const opportunity = !p.initialWinner && p.childWinner === 3 - side;
-        const reachable = empty <= 32 || results[k].stats?.bitNodes > 0;
-        return 2 * Number(opportunity) + Number(reachable);
-      }
-      const selected = eligible.map(k => plan(k, conflicts)).filter(p => p.reason)
-        .map(p => ({ plan: p, benefit: benefit(p.step, p) }))
-        .sort((a, b) => urgency[b.plan.reason] - urgency[a.plan.reason] || b.benefit - a.benefit)
-        .slice(0, 4);
-      checkPlan = selected.map(item => item.plan);
-      checks = checkPlan.map(p => p.step);
-    }
-
     function start(ms = budgetMs, verify = auto) {
       if (status === 'running' || status === 'disposed') return;
       if (!Number.isFinite(ms) || ms < 1 || ms > 2000) throw RangeError('Invalid review budget');
@@ -243,6 +299,7 @@
         checked.clear();
         checks = null;
         checkPlan = null;
+        firstPass = null;
       }
       budgetMs = ms;
       auto = verify;
@@ -259,7 +316,7 @@
               const k = queue.shift(), { cells, side } = cache.at(k);
               const result = await worker.run(cells, size, side, {
                 level: 'hard', timeMs: repeat ? Math.min(2000, budgetMs * 3) : budgetMs,
-                analysis: true, pieRule, played: moves[k]
+                analysis: true, independentReview: repeat, pieRule, played: moves[k]
               });
               if (generation !== token) return;
               if (!result) throw Error('Interrupted search');
@@ -290,7 +347,11 @@
         try {
           await run(order.filter(k => !results[k]), false);
           if (generation !== token) return;
-          if (!checks) shortlist();
+          if (!checks) {
+            firstPass = auto && budgetMs < 2000 ? results.slice() : null;
+            checkPlan = firstPass ? shortlist({ size, moves }, cache, priorities, order, firstPass, budgetMs) : [];
+            checks = checkPlan.map(p => p.step);
+          }
           if (checks.length) {
             emit();
             await run(checks.filter(k => !checked.has(k)), true);
@@ -306,5 +367,5 @@
     }
     return Object.freeze({ start, pause, snapshot, dispose: () => halt('disposed') });
   }
-  return { create, matchesPending, matchesCompleted, matchesHistory };
+  return { create, matchesPlan, matchesPending, matchesCompleted, matchesHistory };
 });

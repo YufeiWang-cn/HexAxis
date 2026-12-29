@@ -199,3 +199,17 @@ test('final position and saved revisions have their own printable evidence, with
   Object.assign(report.tail, { winner: 2, score: -98, searchScore: 33 });
   assert.match(html({ report, size: 5 }), /红方视角 -98.*蓝方必胜/);
 });
+
+test('offline evidence keeps the conflict on each side and limits agreement to its own position', () => {
+  const report = fixture();
+  Object.assign(report.rows[2], { conflict: true, conflictReason: 'winner', conflicts: [
+    { side: 'after', reason: 'winner' }, { side: 'before', reason: 'distance', agreedWinner: 1 }
+  ] });
+  const zh = html({ report, size: 5 });
+  assert.match(zh, /落子后 · 胜负证据冲突，暂停评级/);
+  assert.match(zh, /落子前 · 胜方一致 · 红方 · 精解手数冲突，暂停评级/);
+  const en = html({ report, size: 5, lang: 'en' });
+  assert.match(en, /After · Conflicting evidence · grading withheld/);
+  assert.match(en, /Before · Winner agreed · Red · Conflicting distances/);
+  assert.doesNotMatch(en, /After · Winner agreed/);
+});

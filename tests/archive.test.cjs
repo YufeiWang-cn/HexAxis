@@ -30,14 +30,23 @@ test('restore only verified snapshots for positions in this game, including its 
   const ready = validate(data, { ...saved, count: undefined, total: NaN });
   assert.deepEqual([ready.count, ready.total], [3, 3]);
   const plan = { step: 2, initialBest: 8, initialDepth: 1, initialScore: 0, initialBudgetMs: 350,
-    initialWinner: 0, previousWinner: 0, childWinner: 0, reason: 'missing' };
+    initialWinner: 0, previousWinner: 0, childWinner: 0, reason: 'unstable' };
   const recheck = { ...plan, budgetMs: 1050, finalBest: 6, finalDepth: 2, finalScore: 5, finalWinner: 0, kept: false };
   const receipt = { kept: false,
     first: { index: 8, score: 0, depth: 1, budgetMs: 350, limited: false,
       solved: false, width: 1, plies: 1, support: 0, winner: 0 },
     attempt: { index: 6, score: 5, depth: 2, budgetMs: 1050, limited: false,
       solved: false, width: 1, plies: 1, support: 0, winner: 0 } };
-  Object.assign(saved, { auto: true, checks: [2], checkPlan: [{ ...plan, receipt }], checked: [2] });
+  // Preserve the actual first pass that selects only the first playable
+  // turn. Limited main-thread results at the other steps are ineligible.
+  saved.results = saved.results.map((r, k) => {
+    if (!r) return null;
+    const index = k === 2 ? 8 : r.index;
+    const line = { index, score: 0, pv: [index] };
+    return { ...line, candidates: [line], depth: 1, nodes: 1, ms: 1, budgetMs: 350, limited: k !== 2 };
+  });
+  Object.assign(saved, { auto: true, firstPass: saved.results.slice(),
+    checks: [2], checkPlan: [{ ...plan, receipt }], checked: [2] });
   const selected = { index: 6, score: 5, pv: [6] };
   saved.results[2] = { ...selected, candidates: [selected], depth: 2, nodes: 1, ms: 1, budgetMs: 1050 };
   saved.results[2].recheck = recheck;
@@ -70,7 +79,7 @@ test('restore only verified snapshots for positions in this game, including its 
   paused.status = 'running';
   assert.equal(validate(data, { ...paused, checks: null, checked: [], checkPlan: null }), null);
   delete paused.results[2].recheck;
-  Object.assign(paused, { auto: false, checks: null, checked: [], checkPlan: null });
+  Object.assign(paused, { auto: false, firstPass: null, checks: null, checked: [], checkPlan: null });
   paused.results[3] = null;
   assert.equal(validate(data, paused).count, 2);
   const calls = [];

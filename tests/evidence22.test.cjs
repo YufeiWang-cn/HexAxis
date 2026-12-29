@@ -163,7 +163,8 @@ test('an unplanned pause only accepts null or an empty array, and a plan must na
   assert.ok(archive.validate(data, { ...saved, checks: null, checkPlan: null }));
   const plan = { step: 1, initialBest: 1, initialDepth: 2, initialScore: 2, initialBudgetMs: 350,
     reason: 'unstable', initialWinner: 0, childWinner: 0, previousWinner: 0 };
-  const pending = { ...saved, auto: true, checks: [1], checkPlan: [plan] };
+  saved.results[2].limited = true;
+  const pending = { ...saved, auto: true, firstPass: saved.results.slice(), checks: [1], checkPlan: [plan] };
   assert.ok(archive.validate(data, pending));
   assert.equal(archive.validate(data, { ...pending, auto: false }), null);
   assert.equal(archive.validate(data, { ...pending, budgetMs: 2000 }), null);

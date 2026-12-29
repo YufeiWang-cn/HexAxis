@@ -27,7 +27,7 @@
   }
 
   function create(seek, redraw) {
-    const timeline = HexReview.timeline();
+    let timeline = HexReview.timeline();
     const flowCache = new WeakMap();
     function currentMap(cells, size) {
       if (flowCache.has(cells)) return flowCache.get(cells);
@@ -200,7 +200,7 @@
       note.textContent = state.winner ? '' : t(layer + 'Info');
       return { layer, side: state.side, candidates, selected, pv };
     }
-    return { render };
+    return { render, resetTimeline() { timeline = HexReview.timeline(); } };
   }
   globalThis.HexStudio = { create };
 })();

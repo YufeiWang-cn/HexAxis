@@ -41,7 +41,7 @@
     frame.scrollLeft = selected.offsetLeft + 22 - frame.clientWidth / 2;
   }
 
-  function create({ session, library, openDialog, insight, liveAnalysis = insight, requestAnalysis, navigate, tryMove }) {
+  function create({ session, library, openDialog, insight, liveAnalysis = insight, onClear, requestAnalysis, navigate, tryMove }) {
     const dialog = id('deskDialog'), notes = session.notes;
     const name = i => i === 'swap' ? t('swap') : HexRules.coord(i, session.match.options.size);
     const note = step => notes.get(session.match, step);
@@ -50,14 +50,39 @@
     const archive = HexArchive.create();
     let complete = null, available = true, saved = false, conflict = false, revision = 0;
     const identity = match => JSON.stringify([match.options.size, match.options.pieRule, match.moves, match.times]);
-    const book = HexEngine.createEvidence(HexReview.witness);
-    const { known } = book;
+    // The live worker is an independent source. Once a batch has joined the
+    // timeline, observations from that timeline may depend on the batch.
+    // Keep them in a fork so that clearing a scan can also retract its
+    // implications, including those learned on another branch.
+    const liveBook = HexEngine.createEvidence(HexReview.witness);
+    let book = liveBook;
+    const known = (match, step) => book.known(match, step);
+    const batches = new Map();
+    const batchKey = game => [game.size, +game.pieRule, ...game.moves].join('.');
+    function attach(game, batch) {
+      if (book === liveBook) book = liveBook.fork();
+      const key = batchKey(game);
+      batches.delete(key);
+      // Only replay measurements on withdrawal. A promoted result may
+      // itself include evidence supplied by the batch being withdrawn.
+      batches.set(key, { match: { options: { size: game.size, pieRule: game.pieRule }, moves: game.moves },
+        results: batch.results.map(HexEngine.measurement) });
+      if (batches.size > 8) batches.delete(batches.keys().next().value);
+    }
+    function detach(game) {
+      batches.delete(batchKey(game));
+      book = batches.size ? liveBook.fork() : liveBook;
+      for (const { match, results } of batches.values()) {
+        results.forEach((result, k) => book.collect(match, k, result));
+      }
+    }
     function observe(match, points) {
       if (book.observe(match, points) && cached && progress?.status !== 'running' &&
           cachedKey === identity(match)) cached = null;
     }
     function remember(result) {
       const { match } = session;
+      if (book !== liveBook) liveBook.remember(match, result);
       if (!book.remember(match, result)) return;
       const best = known(match, match.cursor);
       if (cachedKey !== identity(match)) return;
@@ -184,6 +209,7 @@
       scan = HexDeep.create(source, quick.keys, next => {
         progress = next;
         if (next.status === 'complete') {
+          attach(source, next);
           complete = progress = mergeProofs(next);
           cached = null;
           if (dialog.open && page === 'report') report();
@@ -218,10 +244,12 @@
       report();
     };
     id('forgetScan').onclick = () => {
-      complete = null;
-      cached = null;
-      resetScan();
+      cancelReport?.();
+      scan?.dispose();
+      complete = progress = cached = quick = scan = null;
+      detach(source);
       persist('clear');
+      onClear?.();
       report();
     };
     id('exportReport').onclick = () => {
@@ -257,6 +285,7 @@
           if (source !== current) return;
           delete current.loading;
           complete = restored.complete || null;
+          if (complete) attach(current, complete);
           current.restore = restored.pending || complete;
           saved = !!current.restore;
           if (dialog.open && page === 'report' && identity(session.match) === key) report();
@@ -480,7 +509,7 @@
     }
     function update({ pending, playback, failure, deepScan }) {
       searchFailed = !!failure;
-      remember(insight());
+      remember(liveAnalysis());
       // The board worker may finish while the completed report is open.
       // A stronger estimate is opt-in and does not invalidate the report.
       if (dialog.open && page === 'report' && progress?.status === 'complete' &&
@@ -494,7 +523,7 @@
       id('recheck').disabled = id('manualBudget').disabled || !!done;
       id('recheck').textContent = t(pending && deepScan ? 'scanning' : done ? 'scanned' : 'deeper');
     }
-    return { update, dismiss, lookup, evidence, observe, resolve: book.resolve,
+    return { update, dismiss, lookup, evidence, observe, resolve: (match, step, result) => book.resolve(match, step, result),
       move: (match, proposed, fresh) => book.move(match, proposed, lookup(match), fresh) };
   }
 

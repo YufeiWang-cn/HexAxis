@@ -6,12 +6,12 @@
 })(globalThis, (rules, engine, review, deep) => {
   'use strict';
   const limit = 8;
-  const version = '2.5.0';
+  const version = '2.6.0';
   const keyOf = data => [version, data.size, +data.pieRule, ...data.moves].join('.');
   function validate(data, snapshot) {
     if (!snapshot) return null;
     const { moves, size, pieRule } = data;
-    const { results, checks, checkPlan, checked, status, budgetMs, auto } = snapshot;
+    const { results, checks, checkPlan, checked, status, budgetMs, auto, priorities = [], firstPass = null } = snapshot;
     if (!['paused', 'running', 'complete', 'failed'].includes(status) ||
         ![350, 800, 2000].includes(budgetMs) || typeof auto !== 'boolean') return null;
     const positions = rules.replayCache(size, moves, pieRule);
@@ -97,7 +97,7 @@
         } else if (!r.raw.candidates.some(c => c.index === r.index && c.score === r.score)) return null;
       }
     }
-    if (!review.validSources(size, moves, results)) return null;
+    if (!deep.matchesPlan(data, snapshot, positions) || !review.validSources(size, moves, results)) return null;
     // Rebuild claims without imported references or a fresh search. A child
     // can justify its parent only through the actual move. A played proof
     // may justify a child even when its parent has no winning root.
@@ -118,7 +118,7 @@
     // swap window and the final board, just like HexDeep.snapshot().
     const decisions = results.slice(pieRule ? 2 : 0, moves.length);
     const total = decisions.length, count = decisions.filter(Boolean).length;
-    return { status, budgetMs, auto, tail, results, checks, checkPlan, checked, total, count };
+    return { status, budgetMs, auto, tail, results, checks, checkPlan, checked, total, count, priorities, firstPass };
   }
 
   function create({ openDatabase = () => indexedDB.open('HexAxis.reviews', 1) } = {}) {

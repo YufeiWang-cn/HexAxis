@@ -453,11 +453,15 @@
     const cells = Uint8Array.from(input);
     const order = Array.from(cells.keys()).filter(i => !cells[i]);
     let resume;
-    return tick => {
-      if (!order.length || order.length > 31 || !tick(1)) return null;
+    function probe(tick) {
+      if (probe.saturated || !order.length || order.length > 31 || !tick(1)) return null;
       resume ??= solveFrontier(cells, order, side, -1, null, null, null, true);
-      return resume(tick);
-    };
+      const result = resume(tick);
+      probe.entries = resume.entries;
+      probe.saturated = !result && resume.saturated;
+      return result;
+    }
+    return probe;
   }
 
   // Solve outcomes, not distances. Search root moves in independent slices
@@ -489,6 +493,10 @@
     const wide = order.length >= 24;
     const base = 2 ** order.length, full = base - 1;
     const memo = new Map(), evidence = new Map(), expired = {}, pause = {};
+    // Reserve the last slots for branching decisions. A compulsory block
+    // is reproducible from the two masks alone, even during PV tracing.
+    // Never evict a branch referenced by an already settled strategy.
+    const regular = 160000, capacity = child ? 262144 : regular;
     let visits = 1, limit, defenses = full;
     // A positive move bit wins for the current player. A negative bit
     // records one continuation of a proven loss. A position's side to move
@@ -512,6 +520,7 @@
       return move;
     }
     function remember(key, move, mask) {
+      if (child && memo.size >= capacity) throw pause;
       carrier = mask;
       memo.set(key, Math.sign(move) * ((32 - Math.clz32(Math.abs(move))) * base + mask));
       return move;
@@ -519,7 +528,7 @@
     function visit(us, them, player) {
       if ((++visits & 127) === 0) {
         if (!tick(visits) || visits >= 800000) throw expired;
-        if (visits >= limit || memo.size >= 160000) throw pause;
+        if (visits >= limit || memo.size >= capacity) throw pause;
       }
       const key = position(us, them), hit = memo.get(key);
       if (hit !== undefined) {
@@ -540,6 +549,10 @@
       }
       if (block) {
         const value = visit(them, us | block, other) < 0 ? block : -block;
+        if (child && memo.size >= regular) {
+          carrier |= block;
+          return value;
+        }
         return remember(key, value, carrier | block);
       }
       let forcing = 0, defense = free;
@@ -580,8 +593,8 @@
       return remember(key, choice, union);
     }
 
-    // Trace an already settled line without another search. Only direct
-    // wins and double threats bypass the memo in visit().
+    // Trace an already settled line without another search. Missing entries
+    // are direct wins, double threats or recomputable compulsory blocks.
     function trace(pv, us, them, player) {
       while ((us | them) !== full) {
         const entry = memo.get(position(us, them));
@@ -614,6 +627,8 @@
         if (error !== expired && error !== pause) throw error;
         return null;
       } finally {
+        runChild.entries = memo.size;
+        runChild.saturated = memo.size >= capacity;
         tick(visits);
         tick = null;
       }

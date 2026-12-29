@@ -270,7 +270,7 @@ async function evidenceChecks(browser, base) {
 
     // Fix only the clock. Both rankings and the two independent lines for
     // the played move are produced by the real engine in fresh workers.
-    const fixture = async (position, step) => {
+    const fixture = async (position, step, fromStart = false) => {
       await ctx.unroute('**/src/worker.js');
       await ctx.route('**/src/worker.js', async route => {
         const worker = await readFile(join(root, 'src', 'worker.js'), 'utf8');
@@ -281,10 +281,10 @@ async function evidenceChecks(browser, base) {
       });
       await open(position);
       await page.reload();
-      await page.click('#prev');
+      await page.click(fromStart ? '#first' : '#prev');
       await study();
       await report();
-      await scan();
+      if (!fromStart) await scan();
     };
     await fixture('7.0.E2.A2.A3.C2.E3.F3.A5.F4.E5.G4.B6.B7.G6.F7.D7.A1', .5);
     for (const en of [false, true]) {
@@ -364,6 +364,57 @@ async function evidenceChecks(browser, base) {
       await close();
       await page.click('#lang');
     }
+    // Enter at move zero. This isolates scan-only evidence from independent
+    // board analysis and keeps the originally played move out of the cache.
+    await fixture('7.0.B2.D1.E2.A3.G2.C3.D5.A4.C6.B4.A7.F4.D7.G4.G7.C5.C4', .1, true);
+    await scan();
+    for (const en of [false, true]) {
+      if (en) await report();
+      const turn = el('.audit-turns [data-turn="17"]');
+      assert.equal(await el('.audit-turns button').count(), 17);
+      assert.match(await turn.getAttribute('aria-label'), en ? /C4.*Played move check/ : /C4.*实战着补查/);
+      await el('.audit [data-group=unsettled]').click();
+      assert.equal(await el('[data-detail="17"]').count(), 0);
+      await turn.click();
+      await el('#evidence17').waitFor();
+      assert.equal(await el('[data-detail="17"]').getAttribute('aria-expanded'), 'true');
+      assert.equal(await el('.review-plot input').inputValue(), '17');
+      const detail = await el('#evidence17').textContent();
+      assert.match(detail, en ? /Played move checkC4.*33 → 32 open cells.*Red wins/ : /实战着补查C4.*33 → 32 空格.*红方必胜/);
+      await sourceShot(en ? 'child-check-en' : 'child-check');
+      const saved = page.waitForEvent('download');
+      await page.click('#exportReport');
+      const html = await readFile(await (await saved).path(), 'utf8');
+      assert.match(html, en ? /Played move check C4.*33 → 32 open cells.*Red wins/ : /实战着补查 C4.*33 → 32 空格.*红方必胜/);
+      await close();
+      await page.click('#lang');
+    }
+
+    await fixture('7.0.C1.A1.A2.E1.B2.G2.E2.B3.F2.E3.A3.F3.D3.A5.A7.C6.C7.D7.B1', .5, true);
+    const counts = async () => {
+      await el('#exportReport:enabled').waitFor();
+      await el('.audit [data-group=confirmed]').waitFor();
+      return (await el('.audit [data-group] b').allTextContents()).map(Number);
+    };
+    const initial = await counts();
+    assert.deepEqual(initial, [0, 19, 0, 0, 0]);
+    await page.selectOption('#scanLimit', '350');
+    await page.check('#verifyTurns');
+    await page.click('#runScan');
+    await page.waitForFunction(() => document.querySelector('#scanStatus').textContent.includes('深算完成') &&
+      document.querySelector('#archiveInfo').textContent.includes('已保存'), null, { timeout: 45000 });
+    assert.ok((await counts())[0] >= 3);
+    assert.match(await el('#evidence18').textContent(), /胜局转败.*落子前蓝方必胜.*落子后红方必胜/);
+    await page.click('#forgetScan');
+    for (const reopen of [false, true]) {
+      if (reopen) await report();
+      await el('#runScan:enabled').waitFor();
+      assert.match(await el('#scanStatus').textContent(), /整局快评/);
+      assert.deepEqual(await counts(), initial);
+      assert.doesNotMatch(await el('#evidence18').textContent(), /胜局转败|已证败着|红方必胜|蓝方必胜/);
+      await close();
+    }
+    console.log('PASS bilingual child proof navigation, export and scan evidence removal');
     console.log('PASS report and live rankings, variation tree, dual proofs, bilingual export and narrow screens');
     assert.deepEqual(errors, []);
     console.log('PASS shortest win, played-move audit, child evidence, source filters, scan-to-compare, hints and position reuse');

@@ -12,7 +12,9 @@ function initial(index) {
 function pending() {
   const plan = { step: 1, reason: 'unstable', initialBest: 1, initialDepth: 2, initialScore: 9,
     initialBudgetMs: 350, initialWinner: 0, childWinner: 0, previousWinner: 0 };
-  return { results: [0, 1, 2].map(initial), checks: [1], checked: [], status: 'paused',
+  const results = [0, 1, 2].map(initial);
+  results[2].limited = true;
+  return { results, firstPass: results.slice(), checks: [1], checked: [], status: 'paused',
     checkPlan: [plan], auto: true, budgetMs: 350 };
 }
 
@@ -29,6 +31,7 @@ test('a pending recheck cannot report a different initial measurement or support
 
 test('out-of-order completion preserves the original neighbouring result at resume', async () => {
   const state = pending();
+  delete state.firstPass[2].limited;
   const second = { ...state.checkPlan[0], step: 2, initialBest: 2 };
   state.checks.push(2);
   state.checkPlan.push({ ...second, receipt: { kept: false,

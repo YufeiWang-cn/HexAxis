@@ -16,6 +16,12 @@
   const proofs = new Set(['exact', 'tactic', 'search', 'virtual', 'dfpn', 'continuation']);
   function validAnalysis(result, cells, side, requested) {
     const { index, score, candidates, pv, played, proven, proofType, solved, proofs: lines, conflict } = result;
+    if (result.supplemented !== undefined && (result.supplemented !== true || !result.raw ||
+        result.raw.shared || result.raw.supplemented || result.raw.conflict || result.raw.adjusted)) return false;
+    const claims = result.conflictMoves;
+    if (claims !== undefined && (!conflict || result.conflictReason !== 'distance' || !Array.isArray(claims) ||
+        claims.length > cells.length || [...claims].some((p, i) => !Array.isArray(p) || p.length !== 2 ||
+          !Number.isInteger(p[0]) || cells[p[0]] !== 0 || ![1, 2].includes(p[1]) || i && claims[i - 1][0] >= p[0]))) return false;
     if (result.agreedWinner !== undefined && (!conflict || result.conflictReason !== 'distance' ||
         ![1, 2].includes(result.agreedWinner))) return false;
     if (!Array.isArray(candidates) || !candidates.length || candidates.length > 5 ||

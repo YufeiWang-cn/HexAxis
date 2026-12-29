@@ -168,6 +168,11 @@
 .coverage small { color: var(--sub) }
 .coverage.audit { margin-top: -7px }
 .audit .coverage-filters { margin: 6px 0 4px }
+.audit-turns { display: grid; grid-template-columns: repeat(auto-fill,minmax(27px,1fr)); gap: 4px; margin: 8px 0 }
+#deskDialog .audit-turns button { min-width: 0; height: 27px; padding: 0; border-radius: 5px;
+  color: var(--ink); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb,var(--evidence) 13%,var(--card)); box-shadow: inset 0 -3px var(--evidence) }
+#deskDialog .audit-turns button:is(:hover,:focus-visible,[aria-current=step]) { box-shadow: inset 0 0 0 2px var(--evidence) }
 .audit > small { display: block; line-height: 1.5 }
 .cat-confirmed { --evidence: #0c8b73 }.cat-unsettled { --evidence: #d98a20 }.cat-disputed { --evidence: #bf485c }
 .coverage-bar { display: flex; gap: 2px; margin: 9px 0 6px; border-radius: 4px; overflow: hidden }

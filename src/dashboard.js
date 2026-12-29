@@ -86,9 +86,13 @@
   }
 
   function ledger(row, name) {
-    if (row.conflict) return '<p class="proof-alert">' +
-      (row.agreedWinner ? t('agreedOutcome') + ' · ' + t('proven' + row.agreedWinner) + ' · ' : '') +
-      t(row.conflictReason === 'distance' ? 'distanceConflict' : 'proofConflict') + '</p>';
+    if (row.conflict) {
+      const sides = { before: 'beforeProof', after: 'afterProof', relation: 'conflictRelation' };
+      const issues = row.conflicts?.length ? row.conflicts : [{ reason: row.conflictReason, agreedWinner: row.agreedWinner }];
+      return issues.map(c => '<p class="proof-alert">' + (sides[c.side] ? t(sides[c.side]) + ' · ' : '') +
+        (c.reason === 'distance' && c.agreedWinner ? t('agreedOutcome') + ' · ' + t('proven' + c.agreedWinner) + ' · ' : '') +
+        t(c.reason === 'distance' ? 'distanceConflict' : 'proofConflict') + '</p>').join('');
+    }
     const lines = [];
     const result = (winner, type, from) => t('proven' + winner) + (type ? ' · ' + t('proof_' + type) : '') +
       (Number.isInteger(from) ? ' · ' + t('fromPosition') + ' #' + from : '');
@@ -103,6 +107,10 @@
     if (row.moveStatus && (row.moveStatus !== 'unsettled' || row.beforeWinner)) {
       entry('playedAudit', t('confidence_' + row.moveStatus));
     }
+    const child = row.childReview;
+    if (child) entry('childReview', name(child.index) + ' · ' + t('childWindow') + ' · ' +
+      t(child.proven ? 'proven' + child.proven : 'unverified') + ' · ' +
+      child.nodes.toLocaleString() + ' ' + t(child.nodes === 1 ? 'oneNode' : 'nodes'));
     if (Number.isFinite(row.rawPlayedScore) && row.proofs.some(p => p.index === row.move)) {
       entry('rawPlayed', name(row.move) + ' · ' + (row.rawPlayedScore > 0 ? '+' : '') + row.rawPlayedScore);
     }
@@ -203,8 +211,15 @@
   }
   const auditGroups = ['confirmed', 'unsettled', 'disputed'];
   const proofGroups = ['directPlayed', 'bothKnown'];
-  function auditPanel(a, verification) {
+  function auditPanel(a, verification, rows, name) {
     if (!a?.total) return '';
+    const sequence = rows.filter(row => row.moveStatus).map(row => {
+      const status = t('confidence_' + row.moveStatus);
+      const label = ['#' + row.step, name(row.move), status, row.directPlayed && t('confidence_directPlayed'),
+        row.bothKnown && t('confidence_bothKnown'), row.childReview && t('childReview')].filter(Boolean).join(' · ');
+      return '<button class="cat-' + row.moveStatus + '" data-turn="' + row.step +
+        '" title="' + label + '" aria-label="' + label + '">' + row.step + '</button>';
+    }).join('');
     return '<section class="coverage audit"><div><b>' + t('playedAudit') + '</b><small>' +
       t('confidence_confirmed') + '　' + a.confirmed + '/' + a.total + '</small></div>' +
       '<div class="coverage-filters" role="group" aria-label="' + t('playedAudit') + '">' +
@@ -212,7 +227,8 @@
         (a[k] ? '' : ' disabled') + '>' + t('confidence_' + k) + ' <b>' + a[k] + '</b></button>').join('') +
       (verification ? proofGroups.map(k => '<button class="cat-proof" data-group="' + k + '"' +
         (verification[k] ? '' : ' disabled') + '>' + t('confidence_' + k) + ' <b>' + verification[k] + '</b></button>').join('') : '') +
-      '</div><small>' + t('auditHelp') + '</small></section>';
+      '</div><div class="audit-turns" role="group" aria-label="' + t('auditSequence') + '">' +
+      sequence + '</div><small>' + t('auditHelp') + '</small></section>';
   }
   function finalBoard(tail, name) {
     if (!tail) return '';
@@ -251,7 +267,7 @@
     const red = rows.filter(r => r.color === 1).length;
     return '<div class="summary-pair">' + card(players[1], 1, red) + card(players[2], 2, rows.length - red) +
       '</div><div class="grade-key">' + hist + '</div>' + coverage(report.coverage, rows.filter(r => r.added).length) +
-      auditPanel(report.audit, report.verification) + callout +
+      auditPanel(report.audit, report.verification, rows, name) + callout +
       (deep ? '<section class="review-plot"></section>' : '') +
       finalBoard(report.tail, name) +
       '<h3>' + t('byPhase') + '</h3><div class="phase-table">' + phaseRows.join('') +
@@ -295,7 +311,14 @@
         (row.playedPv?.length && row.move !== row.best ? '<p>' + t('played') + '　' +
           row.playedPv.slice(0, 9).map(name).join(' → ') + '</p>' : '') + research(row, name) + '</div>';
     }
+    function selectTurn(step) {
+      for (const cell of view.querySelectorAll('[data-turn]')) {
+        if (cell.dataset.turn === step) cell.setAttribute('aria-current', 'step');
+        else cell.removeAttribute('aria-current');
+      }
+    }
     function redraw() {
+      selectTurn(null);
       for (const button of view.querySelectorAll('[data-filter]')) {
         button.setAttribute('aria-pressed', String(button.dataset.filter === filter));
       }
@@ -347,24 +370,26 @@
         panel.querySelector('.proof-inspector div').innerHTML = proofLine(proof, name, row);
         return;
       }
-      const { before, after, star, filter: next, detail = button.dataset.inspect } = button.dataset;
+      const { before, after, star, filter: next, detail = button.dataset.inspect || button.dataset.turn } = button.dataset;
       if (before) jump(+before - 1);
       else if (after) jump(+after);
       else if (detail) {
-        const fromPlot = !!button.closest('.review-plot');
-        if (fromPlot && !id('evidence' + detail)) {
+        const navigate = !!button.dataset.inspect || !!button.dataset.turn;
+        if (navigate && !id('evidence' + detail)) {
           filter = 'allMoves';
           redraw();
         }
         const panel = id('evidence' + detail);
         if (!panel) return;
-        panel.hidden = !fromPlot && !panel.hidden;
+        panel.hidden = !navigate && !panel.hidden;
         const control = list.querySelector('[data-detail="' + detail + '"]');
         control.setAttribute('aria-expanded', String(!panel.hidden));
-        if (fromPlot) {
+        selectTurn(panel.hidden ? null : detail);
+        if (navigate) {
           control.focus({ preventScroll: true });
           control.closest('.rated-row').scrollIntoView({ block: 'start', behavior: 'instant' });
-        } else if (deep && !panel.hidden) {
+        }
+        if (deep && !button.dataset.inspect && !panel.hidden) {
           const slider = view.querySelector('.review-plot input');
           slider.value = detail;
           slider.oninput();

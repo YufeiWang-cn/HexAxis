@@ -103,9 +103,12 @@ for (let trials = 0; seen.size < 1000 && trials < 12000; trials++) {
   const chart = review.timeline()(N, moves, 16, scan)[16];
   if (chart.winner !== winner || Math.sign(chart.score) !== Math.sign(best)) counts.wrongChart++;
   const timeline = review.timeline(ai.evaluate, 500);
+  const started = performance.now();
   const root = timeline(N, moves)[16];
   if (root.winner !== winner || root.distance !== distance(best) || scores.get(root.best) !== best) {
     counts.wrongDistance++;
+    console.error('Root mismatch', { trial: trials, position: counts.positions, winner, distance: distance(best),
+      actual: root.winner, actualDistance: root.distance, elapsedMs: performance.now() - started });
   }
   let top = 0, correct = 0;
   for (const [cell, score] of scores) {
@@ -431,12 +434,47 @@ for (const [result, calls, winning, unique] of [[baseline25, 5289, 3691, 429], [
   assert.equal(result.uniquePicks, unique);
 }
 assert.ok(baseline25.roots >= 5231 && baseline25.played >= 5248 && baseline25.both >= 5192);
-assert.ok(baseline25.complete >= 177);
+assert.ok(baseline25.complete >= 178);
+assert.ok(baseline25.played >= 5250);
 assert.equal(expanded25.both, expanded25.calls);
 assert.equal(expanded25.complete, 29);
 // Enforce separate work ceilings so improvements do not require unbounded search.
 assert.ok(baseline25.nodes > 0 && baseline25.nodes <= 47000000);
 assert.ok(expanded25.nodes > 0 && expanded25.nodes <= 5400000);
+
+// Distinguish the two known failures, fresh positions, and newly solved
+// requests. Do not mix the 5-point subset or unlabelled boards into totals.
+const scan26 = require('./strength26.cjs').measure(ai);
+console.log('v2.6.0', JSON.stringify(scan26));
+assert.deepEqual(scan26.challenges.misses, []);
+assert.equal(scan26.challenges.count.proven, 5);
+assert.ok(scan26.challenges.count.bits < 438783);
+const newGames = scan26.holdout.count;
+assert.equal(newGames.calls, 318);
+assert.equal(newGames.winnable, 234);
+assert.equal(newGames.wins, newGames.winnable);
+assert.equal(newGames.only, 24);
+assert.ok(newGames.proven >= 316);
+const hard32 = scan26.retried.count;
+assert.equal(hard32.calls, 224);
+assert.equal(hard32.winningPicks, 128);
+assert.ok(hard32.both >= 192 && hard32.played >= 223 && hard32.nodes <= 12000000);
+const bySize = [[7, 3, 98, 66], [9, 21, 692, 660], [11, 23, 759, 759], [13, 24, 792, 792]];
+assert.equal(scan26.boundary.length, bySize.length);
+for (const [i, row] of scan26.boundary.entries()) {
+  const [size, boards, verified, both] = bySize[i];
+  assert.equal(row.size, size);
+  assert.equal(row.boards, boards);
+  assert.equal(row.calls, 33 * boards);
+  assert.equal(row.sample, 5 * boards);
+  assert.equal(row.sampleProven, row.sample);
+  assert.equal(row.wins, row.winnable);
+  assert.ok(row.played >= verified && row.both >= both, '33 vacancies on size ' + size);
+}
+const total33 = key => scan26.boundary.reduce((n, row) => n + row[key], 0);
+assert.equal(total33('winnable'), 1650);
+assert.ok(total33('bits') <= 50000 && total33('childNodes') <= 80000);
+assert.equal(scan26.pressure.positions, 76);
 
 // Timed runs report actual proof coverage separately. Wall-clock pressure
 // may leave a result unproved, but a claimed win must always be correct.

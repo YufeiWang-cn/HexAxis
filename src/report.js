@@ -215,6 +215,40 @@
       JSON.stringify(a?.[key] || []) === JSON.stringify(b?.[key] || []));
   }
 
+  // Keep the reason on each position. The row headline must never hide
+  // a contested winner behind an unrelated disagreement about distance.
+  function conflictDetails(before, after, move) {
+    const conflicts = [];
+    function add(side, reason, winner) {
+      if (reason) conflicts.push({ side, reason, agreedWinner: reason === 'distance' ? winner ?? null : null });
+    }
+    add('before', before.conflictReason, before.agreedWinner);
+    add('after', after.conflictReason, after.agreedWinner);
+    add('relation', review.edgeConflict(before, after, move), before.winner);
+    conflicts.sort((a, b) => Number(b.reason === 'winner') - Number(a.reason === 'winner'));
+    const top = conflicts[0];
+    return { conflicts, conflictReason: top?.reason ?? null,
+      conflictSide: top && conflicts[1]?.reason === top.reason ? 'both' : top?.side ?? null,
+      agreedWinner: conflicts.length === 1 ? top.agreedWinner : null };
+  }
+
+  // A diagnostic is never evidence. Only describe a child search attached
+  // to this particular measurement, not an earlier cached visit.
+  function childTrace(raw, point, move) {
+    const item = raw?.stats?.childReview;
+    if (!item || point.empty !== 33 || item.remaining !== 32 || item.index !== move ||
+        !Number.isInteger(move) || raw.reusedPosition || raw.played?.reusedProof ||
+        raw.played?.index !== move || raw.played.fromChild ||
+        item.proven !== (raw.played.proven || 0) || ![0, 1, 2].includes(item.proven) ||
+        !(Number.isFinite(item.budgetMs) && item.budgetMs > 0 && item.budgetMs <= Math.min(50, raw.budgetMs / 2)) ||
+        ![item.nodes, item.bitNodes].every(n => Number.isSafeInteger(n) && n >= 0) ||
+        item.bitNodes > Math.min(8192, item.nodes) || item.nodes > raw.nodes ||
+        item.bitNodes > raw.stats.bitNodes || item.proven && item.proofType !== raw.played.proofType ||
+        (item.proven ? !['tactic', 'search', 'virtual'].includes(item.proofType) : item.proofType !== null)) return null;
+    const { index, remaining, budgetMs, nodes, bitNodes, proven, proofType } = item;
+    return { index, remaining, budgetMs, nodes, bitNodes, proven, proofType };
+  }
+
   function trace(analysis, search, points, moves, k, conflict = points[k].conflict) {
     const point = points[k], move = moves[k];
     const raw = evidence.measurement(analysis);
@@ -243,7 +277,7 @@
     for (const p of proofs) {
       const direct = directLines.some(q => p.index === q.index && p.proven === q.proven &&
         p.proofType === q.proofType && sameWitness(p, q) && sameWitness(p.virtualWitness, q.virtualWitness));
-      const origin = p.fromChild ? 'proofChild' : p.reusedProof ? 'proofCached' :
+      const origin = p.fromChild ? 'proofChild' : p.reusedProof || direct && raw?.reusedPosition ? 'proofCached' :
         direct ? 'proofDirect' : 'proofExtra';
       origins[p.index] = origin;
       if (origin === 'proofCached') cachedProofs++;
@@ -256,6 +290,7 @@
       rawBest: raw?.index ?? null, rawScore: raw?.score ?? null,
       nodes: raw?.nodes ?? null, searchMs: raw?.ms ?? null,
       shared: !!analysis?.shared, conflict: !!conflict,
+      childReview: conflict ? null : childTrace(raw, point, move),
       refuted, fallback: !conflict && !!analysis?.fallback && !analysis.proven,
       proofs, origins, added, cachedProofs, rawPlayedScore, reusedPosition: raw?.reusedPosition === true,
       recheck: analysis?.recheck ? { ...analysis.recheck } : null,
@@ -327,8 +362,8 @@
       const rating = grade(points, size, moves, k, pieRule, search, estimates[k]);
       const { best, reason } = rating;
       const source = sourceOf(rating, before, after);
-      const conflictReason = before.conflictReason || after.conflictReason || review.edgeConflict(before, after, move);
-      const conflict = !!conflictReason;
+      const disputes = conflictDetails(before, after, move);
+      const conflict = !!disputes.conflictReason;
       const details = trace(analysis, search, points, moves, k, conflict);
       const confidence = source === 'exact' ? 'exact' :
         source === 'proof' || source === 'tactical' ? 'proof' :
@@ -360,7 +395,8 @@
       // direct proof says nothing about grading without a prior verdict.
       const played = evidence.measurement(analysis)?.played;
       const directPlayed = moveStatus === 'confirmed' && played?.index === move &&
-        !played.fromChild && !!played.proven && played.proven === (after.winner || before.winner) &&
+        !played.fromChild && !played.reusedProof && !details.reusedPosition &&
+        !!played.proven && played.proven === (after.winner || before.winner) &&
         verifiedLine(played, before);
       const bothKnown = moveStatus === 'confirmed' && !!before.winner && !!after.winner;
       const row = { moveStatus, directPlayed, bothKnown,
@@ -368,8 +404,7 @@
         ...rating, source, confidence, before: before.score, after: after.score, pv: pv.slice(),
         flag: reason === 'exchange' || conflict ? null : after.flag,
         missedWin: !conflict && !!after.missedWin, missedBlock: !conflict && !!after.missedBlock,
-        lostWin: !conflict && (!!after.lostWin || reason === 'lostWin'), ...details, conflictReason,
-        agreedWinner: conflictReason === 'distance' ? before.agreedWinner ?? after.agreedWinner ?? null : null,
+        lostWin: !conflict && (!!after.lostWin || reason === 'lostWin'), ...details, ...disputes,
         beforeFrom: before.inferredFrom ?? null, afterFrom: after.inferredFrom ?? null,
         beforeWinner: before.winner || null, afterWinner: after.winner || null,
         beforeProofType: before.proofType || null, afterProofType: after.proofType || null,
