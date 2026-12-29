@@ -61,9 +61,9 @@
       c?.childSource || c?.virtualWitness || c?.reusedProof);
     for (const line of records) {
       if (!line) continue;
-      if (line.proofType === 'exact' && !evidence.validExact(line, cells, side) ||
-          !evidence.validChild(line, cells, side) || !evidence.validWitness(line, cells, side)) return false;
+      if (!evidence.validProof(line, cells, side)) return false;
     }
+    if (result.raw && (result.raw.raw || !validAnalysis(result.raw, cells, side, requested))) return false;
     return !evidence.evidenceConflict(result);
   }
 
@@ -116,7 +116,8 @@
             reject(new Error('Illegal search move'));
           } else if (options.analysis && (result.raw || result.shared ||
               !validAnalysis(result, cells, side, options.played)) ||
-              !options.analysis && result.solved && !evidence.validExact(result, cells, side)) {
+              !options.analysis && (result.solved || result.proven) &&
+              (!evidence || !evidence.validProof(result, cells, side))) {
             reject(new Error('Invalid search analysis'));
           } else {
             resolve({ ...result, ms: Math.round(performance.now() - start) });

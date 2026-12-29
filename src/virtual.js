@@ -213,6 +213,19 @@
     return mask;
   }
 
+  // With the key already occupied, each possible assignment of one reply
+  // per pair must connect. Generation and imported evidence share this test.
+  function allRepliesConnect(board, size, side, pairs, k = 0) {
+    if (k === pairs.length) return rules.winningPath(board, size, side).length > 0;
+    for (const i of pairs[k]) {
+      board[i] = side;
+      const ok = allRepliesConnect(board, size, side, pairs, k + 1);
+      board[i] = 0;
+      if (!ok) return false;
+    }
+    return true;
+  }
+
   // Some H-search carriers admit a simple response strategy: whenever
   // the opponent takes a cell in a pair, take its mate. Verify *every*
   // combination before displaying such a strategy. Larger/irregular
@@ -225,18 +238,8 @@
     const board = cells.slice(), pairs = [];
     board[key] = side;
     const connected = () => rules.winningPath(board, size, side).length > 0;
-    function all(k) {
-      if (k === pairs.length) return connected();
-      for (const i of pairs[k]) {
-        board[i] = side;
-        const ok = all(k + 1);
-        board[i] = 0;
-        if (!ok) return false;
-      }
-      return true;
-    }
     function match(rest) {
-      if (!rest.length) return all(0);
+      if (!rest.length) return allRepliesConnect(board, size, side, pairs);
       if (!tick()) return false;
       for (let k = 1; k < rest.length; k++) {
         pairs.push([rest[0], rest[k]]);
@@ -256,5 +259,5 @@
     return result;
   }
 
-  return Object.freeze({ analyze, mustPlay, witness });
+  return Object.freeze({ analyze, mustPlay, witness, allRepliesConnect });
 });

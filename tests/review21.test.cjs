@@ -91,9 +91,11 @@ test('imported dependent witnesses cannot justify each other after losing their 
 test('an exact root and an exact child disagreeing on the same move never cost accuracy', () => {
   const moves = [1, 2, 6, 3, 11, 4, 16];
   const analyses = [];
-  analyses[6] = exact(1, 1, [16, 20, 21]);
+  // The child has two immediate threats against it, so it must lose
+  // in two. Put the inconsistent distance on the parent instead.
+  analyses[6] = exact(1, 1, [16, 20, 7, 8, 21]);
   analyses[6].played = analyses[6].candidates[0];
-  analyses[7] = exact(2, 1, [20, 7, 8, 21]);
+  analyses[7] = exact(2, 1, [20, 21]);
   const game = { moves, size: 5 }, result = complete(game, analyses), row = result.rows.at(-1);
   assert.equal(row.reason, 'unverified');
   assert.equal(row.conflict, true);
@@ -112,7 +114,9 @@ test('an exact root and an exact child disagreeing on the same move never cost a
   assert.deepEqual(result.proofScores.slice(-2), [null, null]);
   assert.deepEqual(result.searchScores.slice(-2), [null, null]);
   assert.doesNotMatch(html({ report: result, size: 5, lang: 'en', deep: true }), /Win delayed|Defense shortened/);
-  const corrected = complete(game, [...analyses.slice(0, 7), exact(2, 1, [20, 21])]).rows.at(-1);
+  const consistent = exact(1, 1, [16, 20, 21]);
+  consistent.played = consistent.candidates[0];
+  const corrected = complete(game, analyses.with(6, consistent)).rows.at(-1);
   assert.equal(corrected.lossOfTempo, 0);
   assert.equal(corrected.grade, 0);
   assert.equal(corrected.conflictReason, null);
@@ -159,7 +163,7 @@ test('the frozen shortlist rechecks an incompatible exact distance before ordina
   const createEngine = () => ({ close() {}, async run(cells, size, side, o) {
     const k = cells.filter(Boolean).length, index = cells.indexOf(0);
     const line = { index, score: 0, pv: [index] };
-    const result = k === 6 ? exact(1, 1, [16, 20, 21]) : k === 7 ? exact(2, 1, [20, 7, 8, 21]) :
+    const result = k === 6 ? exact(1, 1, [16, 20, 7, 8, 21]) : k === 7 ? exact(2, 1, [20, 21]) :
       { ...line, depth: 1, nodes: 1, candidates: [line] };
     return { ...result, ms: 1, budgetMs: o.timeMs };
   } });

@@ -23,6 +23,7 @@
   const narrow = matchMedia('(max-width: 600px)');
   let zoomed = false, picked = null;
   const desk = HexDesk.create({ session, library, openDialog, insight: () => insight,
+    liveAnalysis: () => cachedAnalysis(analysisKey()),
     requestAnalysis() {
       if (!insight && !pending && !failure && studying) search('analysis');
     },
@@ -288,15 +289,19 @@
         if (!result || generation !== token) return;
         pending = '';
         if (analysis) {
-          const key = analysisKey(), prior = HexEngine.prefer(cachedAnalysis(key), desk.lookup(match));
-          const chosen = desk.resolve(match, match.cursor, HexEngine.prefer(prior, result));
-          const retained = (chosen.raw || chosen).candidates !== result.candidates;
-          insight = { ...chosen, swap, retained,
-            attemptLimited: !!result.limited, attemptBudget: result.budgetMs,
-            deep: deepScan && !result.limited && !retained && result.budgetMs >= analysisMs };
+          // The live ranking belongs to the board worker. A stronger batch
+          // may lead on the board without becoming a new live measurement.
+          const key = analysisKey(), live = HexEngine.prefer(cachedAnalysis(key), result);
+          const describe = chosen => {
+            const retained = HexEngine.measurement(chosen)?.candidates !== result.candidates;
+            return { ...chosen, swap, retained,
+              attemptLimited: !!result.limited, attemptBudget: result.budgetMs,
+              deep: deepScan && !result.limited && !retained && result.budgetMs >= analysisMs };
+          };
+          insight = describe(desk.resolve(match, match.cursor, HexEngine.prefer(desk.lookup(match), live)));
           recentAnalysis.delete(key);
           if (recentAnalysis.size >= 32) recentAnalysis.delete(recentAnalysis.keys().next().value);
-          recentAnalysis.set(key, { prefix: match.moves.slice(0, match.cursor).join('.'), result: insight });
+          recentAnalysis.set(key, { prefix: match.moves.slice(0, match.cursor).join('.'), result: describe(live) });
         }
         else if (kind === 'hint') hint = desk.move(match, result.index, result);
         else {

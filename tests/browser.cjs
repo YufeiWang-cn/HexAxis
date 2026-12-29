@@ -44,8 +44,8 @@ async function evidenceChecks(browser, base) {
     await page.click('#reportOpen');
     await el('#runScan:enabled').waitFor();
   };
-  const scan = async () => {
-    await page.selectOption('#scanLimit', '350');
+  const scan = async (ms = '350') => {
+    await page.selectOption('#scanLimit', ms);
     await page.uncheck('#verifyTurns');
     await page.click('#runScan');
     await page.waitForFunction(() => document.querySelector('#scanStatus').textContent.includes('深算完成') &&
@@ -203,6 +203,16 @@ async function evidenceChecks(browser, base) {
       const yes = +(await verified.locator('b').textContent()), left = +(await pending.locator('b').textContent());
       assert.ok(yes >= 1 && left > 0 && yes + left === 22);
       assert.ok(await el('.audit [data-group=disputed]').isDisabled());
+      const verifiedCounts = [];
+      for (const key of ['directPlayed', 'bothKnown']) {
+        const filter = el('.audit [data-group=' + key + ']');
+        const count = +(await filter.locator('b').textContent());
+        assert.ok(count >= 1 && count <= yes, 'a subset of verified placements');
+        verifiedCounts.push(count);
+        await filter.click();
+        assert.equal(await el('.rating').count(), count);
+        assert.equal(await el('[data-detail="22"]').count(), 1);
+      }
       await pending.click();
       assert.equal(await el('.rating').count(), left);
       assert.equal(await el('[data-detail="22"]').count(), 0);
@@ -221,6 +231,8 @@ async function evidenceChecks(browser, base) {
       await page.click('#exportReport');
       const html = await readFile(await (await saved).path(), 'utf8');
       assert.ok(html.includes((en ? 'Verified ' : '实战已证 ') + yes + '/22'));
+      assert.ok(html.includes((en ? 'Direct proof ' : '实战着直接证明 ') + verifiedCounts[0]));
+      assert.ok(html.includes((en ? 'Both positions proven ' : '前后均已证 ') + verifiedCounts[1]));
       assert.equal((html.match(/<a href="#move-\d+">#\d+ [A-G][1-7]<\/a>/g) || []).length, left);
       await close();
       await page.click('#lang');
@@ -301,6 +313,33 @@ async function evidenceChecks(browser, base) {
       await el('#runScan:enabled').waitFor();
       assert.equal(await el('#evidence16').textContent(), original);
       assert.ok(await el('#searchSources').isHidden());
+      await close();
+      await page.click('#lang');
+    }
+    // Let the report outrank the board. Closing the dialog calls resume(),
+    // which must not replace the board worker's own ranking with the scan.
+    await report();
+    await scan('2000');
+    await page.click('#compareTab');
+    await page.click('#useLive');
+    await close();
+    for (const en of [false, true]) {
+      await page.click('#compareOpen');
+      assert.equal(await el('#useBatch').getAttribute('aria-pressed'), 'true');
+      assert.match(await el('#batchPick').textContent(), /E1.*2000 ms/);
+      assert.match(await el('#livePick').textContent(), /D6.*800 ms/);
+      await sourceShot(en ? 'priority-en' : 'priority');
+      await page.click('#useLive');
+      assert.match(await el('.explorer select').first().locator('option').first().textContent(), /#1\s+D6/);
+      await close();
+      await page.click('#next');
+      await page.click('#prev');
+      await page.click('#treeOpen');
+      await page.click('#useLive');
+      assert.match(await el('#trials button').first().textContent(), /D6/);
+      await page.click('#reportTab');
+      await el('#runScan:enabled').waitFor();
+      assert.match(await el('#evidence16').textContent(), /E1.*2000 ms/);
       await close();
       await page.click('#lang');
     }

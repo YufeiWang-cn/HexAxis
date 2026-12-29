@@ -372,7 +372,7 @@ assert.equal(counts24.calls, 344);
 assert.equal(counts24.winnable, 241);
 assert.equal(counts24.requested, 275);
 assert.ok(counts24.rootProofs >= 334);
-assert.ok(counts24.playedProofs >= 263);
+assert.ok(counts24.playedProofs >= 271);
 for (const row of scan24.rows) {
   const label = [row.group, row.mode, row.timeMs, row.cap].join('/');
   assert.equal(row.regressions, 0, label);
@@ -407,6 +407,36 @@ assert.equal(scan24.cache.warm.index, 19);
 assert.equal(scan24.cache.warm.proven, 2);
 assert.equal(scan24.cache.warm.played, 1);
 assert.ok(scan24.cache.warm.reusedProofs >= 2);
+
+// Use every legal move, not just the first empty cell. Keep new labels
+// separate from the original sample, including their work-limit stops.
+const strength25 = require('./strength25.cjs');
+const scan25 = strength25.measure(ai, true);
+const baseline25 = scan25.baseline.count, expanded25 = scan25.extension.count;
+console.table([baseline25, expanded25]);
+console.log({ cold: scan25.clocks, retention: scan25.retention, unlabelled: scan25.excluded });
+assert.equal(scan25.excluded, 69);
+assert.equal(scan25.clocks.wins, 16);
+assert.equal(scan25.clocks.proven, 16);
+assert.equal(scan25.clocks.regressions, 0);
+assert.equal(scan25.retention.boards, 313);
+assert.ok(scan25.retention.comparable >= 287 && scan25.retention.withCarrier >= 76);
+assert.equal(scan25.retention.shorter, 0);
+assert.equal(scan25.retention.lostCarrier, 0);
+for (const [result, calls, winning, unique] of [[baseline25, 5289, 3691, 429], [expanded25, 916, 566, 125]]) {
+  assert.equal(result.calls, calls);
+  assert.equal(result.winnable, winning);
+  assert.equal(result.winningPicks, winning);
+  assert.equal(result.unique, unique);
+  assert.equal(result.uniquePicks, unique);
+}
+assert.ok(baseline25.roots >= 5231 && baseline25.played >= 5248 && baseline25.both >= 5192);
+assert.ok(baseline25.complete >= 177);
+assert.equal(expanded25.both, expanded25.calls);
+assert.equal(expanded25.complete, 29);
+// Enforce separate work ceilings so improvements do not require unbounded search.
+assert.ok(baseline25.nodes > 0 && baseline25.nodes <= 47000000);
+assert.ok(expanded25.nodes > 0 && expanded25.nodes <= 5400000);
 
 // Timed runs report actual proof coverage separately. Wall-clock pressure
 // may leave a result unproved, but a claimed win must always be correct.

@@ -202,13 +202,16 @@
       '</div></section>';
   }
   const auditGroups = ['confirmed', 'unsettled', 'disputed'];
-  function auditPanel(a) {
+  const proofGroups = ['directPlayed', 'bothKnown'];
+  function auditPanel(a, verification) {
     if (!a?.total) return '';
     return '<section class="coverage audit"><div><b>' + t('playedAudit') + '</b><small>' +
       t('confidence_confirmed') + '　' + a.confirmed + '/' + a.total + '</small></div>' +
       '<div class="coverage-filters" role="group" aria-label="' + t('playedAudit') + '">' +
       auditGroups.map(k => '<button class="cat-' + k + '" data-group="' + k + '"' +
         (a[k] ? '' : ' disabled') + '>' + t('confidence_' + k) + ' <b>' + a[k] + '</b></button>').join('') +
+      (verification ? proofGroups.map(k => '<button class="cat-proof" data-group="' + k + '"' +
+        (verification[k] ? '' : ' disabled') + '>' + t('confidence_' + k) + ' <b>' + verification[k] + '</b></button>').join('') : '') +
       '</div><small>' + t('auditHelp') + '</small></section>';
   }
   function finalBoard(tail, name) {
@@ -248,7 +251,7 @@
     const red = rows.filter(r => r.color === 1).length;
     return '<div class="summary-pair">' + card(players[1], 1, red) + card(players[2], 2, rows.length - red) +
       '</div><div class="grade-key">' + hist + '</div>' + coverage(report.coverage, rows.filter(r => r.added).length) +
-      auditPanel(report.audit) + callout +
+      auditPanel(report.audit, report.verification) + callout +
       (deep ? '<section class="review-plot"></section>' : '') +
       finalBoard(report.tail, name) +
       '<h3>' + t('byPhase') + '</h3><div class="phase-table">' + phaseRows.join('') +
@@ -298,13 +301,15 @@
       }
       const stars = filter === 'stars';
       const audit = auditGroups.includes(filter);
-      const group = audit || categories.includes(filter) || filter === 'preserved' || filter === 'added';
+      const proofGroup = proofGroups.includes(filter);
+      const group = audit || proofGroup || categories.includes(filter) || filter === 'preserved' || filter === 'added';
       for (const button of view.querySelectorAll('[data-group]')) {
         button.setAttribute('aria-pressed', String(button.dataset.group === filter));
       }
       id('jumpNote').textContent = (group ? t('confidence_' + filter) + ' · ' : '') + t(stars ? 'goAfter' : 'jumpBack');
       const items = report.rows.filter(row => stars ? note(row.step).star :
-        audit ? row.moveStatus === filter : filter === 'added' ? row.added : filter === 'preserved' ? row.reason === 'proven' : group ? category(row) === filter :
+        audit ? row.moveStatus === filter : proofGroup ? row[filter] : filter === 'added' ? row.added :
+        filter === 'preserved' ? row.reason === 'proven' : group ? category(row) === filter :
         filter === 'allMoves' || report.keys.includes(row.step));
       list.innerHTML = items.map(row => {
         const { step, move, best, side, ms, reason, gap } = row;

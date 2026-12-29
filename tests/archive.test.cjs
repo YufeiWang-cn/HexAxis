@@ -33,8 +33,10 @@ test('restore only verified snapshots for positions in this game, including its 
     initialWinner: 0, previousWinner: 0, childWinner: 0, reason: 'missing' };
   const recheck = { ...plan, budgetMs: 1050, finalBest: 6, finalDepth: 2, finalScore: 5, finalWinner: 0, kept: false };
   const receipt = { kept: false,
-    first: { index: 8, score: 0, depth: 1, budgetMs: 350, limited: false, winner: 0 },
-    attempt: { index: 6, score: 5, depth: 2, budgetMs: 1050, limited: false, winner: 0 } };
+    first: { index: 8, score: 0, depth: 1, budgetMs: 350, limited: false,
+      solved: false, width: 1, plies: 1, support: 0, winner: 0 },
+    attempt: { index: 6, score: 5, depth: 2, budgetMs: 1050, limited: false,
+      solved: false, width: 1, plies: 1, support: 0, winner: 0 } };
   Object.assign(saved, { auto: true, checks: [2], checkPlan: [{ ...plan, receipt }], checked: [2] });
   const selected = { index: 6, score: 5, pv: [6] };
   saved.results[2] = { ...selected, candidates: [selected], depth: 2, nodes: 1, ms: 1, budgetMs: 1050 };

@@ -26,14 +26,54 @@
   // lets us verify a discarded attempt even after a later manual review.
   function reading(r, budgetMs) {
     return { index: r.index, depth: r.depth ?? 0, score: r.score ?? null,
-      winner: r.proven || 0, budgetMs: r.budgetMs ?? budgetMs, limited: !!r.limited };
+      winner: r.proven || 0, budgetMs: r.budgetMs ?? budgetMs, limited: !!r.limited,
+      solved: !!r.solved, width: r.candidates?.length || 0, plies: r.pv?.length || 0,
+      support: r.virtualWitness ? 3 : r.pairs?.length ? 2 : r.carrier?.length ? 1 : 0 };
+  }
+  // Replay the same choice between the two independent measurements. A
+  // copy of the rejected move's score alone cannot explain why it lost.
+  function ranking(entry) {
+    return { index: entry.index, depth: entry.depth, budgetMs: entry.budgetMs,
+      solved: entry.solved, proven: entry.winner || undefined, candidates: { length: entry.width },
+      pv: { length: entry.plies }, virtualWitness: entry.support === 3,
+      pairs: { length: entry.support === 2 }, carrier: { length: entry.support === 1 } };
+  }
+  function matchesHistory(result, selected, { cells, side }) {
+    const history = result?.history;
+    if (history == null) return true;
+    if (!Array.isArray(history) || history.length > 8) return false;
+    if (!history.length) return true;
+    const measured = engine.measurement(result);
+    if (!measured) return false;
+    // A compacted log can start after the batch. All surviving transitions
+    // must be contiguous. Positions and scores describe the displayed
+    // decision, while budgets and depths refer to the underlying search.
+    let expected = history.length < 8 ? selected : null;
+    const consistent = (index, depth, ms, score, winner) =>
+      Number.isInteger(index) && cells[index] === 0 &&
+      Number.isInteger(depth) && depth >= 0 && depth <= cells.length &&
+      Number.isFinite(ms) && ms >= 0 && ms <= 10000 && Number.isFinite(score) &&
+      (winner === 0 || score !== 0 && winner === (score > 0 ? side : 3 - side));
+    for (const h of history) {
+      if (!h || typeof h.manual !== 'boolean' ||
+          h.reusedPosition !== undefined && (!h.manual || h.reusedPosition !== true) ||
+          !consistent(h.index, h.depth, h.budgetMs, h.score, h.winner) ||
+          !consistent(h.next, h.nextDepth, h.nextBudgetMs, h.nextScore, h.nextWinner) ||
+          !h.manual && (h.depth !== h.nextDepth || h.budgetMs !== h.nextBudgetMs) ||
+          expected && (h.index !== expected.index || h.score !== expected.score ||
+            h.winner !== expected.winner || h.depth !== expected.depth || h.budgetMs !== expected.budgetMs)) return false;
+      expected = { index: h.next, score: h.nextScore, winner: h.nextWinner,
+        depth: h.nextDepth, budgetMs: h.nextBudgetMs };
+    }
+    return expected.depth === measured.depth && expected.budgetMs === measured.budgetMs &&
+      expected.index === result.index && expected.score === result.score && expected.winner === (result.proven || 0);
   }
   function copyPlan(p) {
     if (!p?.receipt) return { ...p };
     const { first, attempt, kept } = p.receipt;
     return { ...p, receipt: { first: { ...first }, attempt: { ...attempt }, kept } };
   }
-  function matchesCompleted(plan, result, k, budgetMs) {
+  function matchesCompleted(plan, result, k, budgetMs, position) {
     const event = result?.recheck;
     if (!event || !plan?.receipt || plan.step !== k) return false;
     const { first, attempt, kept } = plan.receipt;
@@ -48,24 +88,32 @@
           event.initialWinner, event.initialBudgetMs) ||
         !matches(attempt, Math.min(2000, budgetMs * 3), event.finalBest, event.finalDepth, event.finalScore,
           event.finalWinner, event.budgetMs)) return false;
-    const measured = engine.measurement(result);
-    const latest = Array.isArray(result.history) && result.history.findLast(h => h?.manual);
-    if (result.conflict) return true; // quarantine removes the measured winner
-    if (!measured) return false;
-    const selected = kept ? first : attempt;
-    if (latest) {
-      // Manual adoption replaces the measurement. Check both ends of a
-      // complete history, allowing later proof-only revisions to adjust
-      // the visible decision without changing the recorded search.
-      const history = result.history, start = history[0];
-      if (history.length < 8 && start?.nextDepth != null &&
-          (start.depth !== selected.depth || start.budgetMs !== selected.budgetMs ||
-            start.winner !== selected.winner)) return false;
-      if (measured.budgetMs !== latest.nextBudgetMs || measured.depth !== latest.nextDepth) return false;
-      return latest !== history.at(-1) || result.shared || result.adjusted ||
-        latest.next === measured.index && latest.nextScore === measured.score &&
-        latest.nextWinner === (measured.proven || 0);
+    const { cells, side } = position;
+    const remaining = cells.reduce((n, c) => n + Number(!c), 0);
+    const dimensions = ['solved', 'width', 'plies', 'support'];
+    for (const entry of [first, attempt]) {
+      if (!Number.isInteger(entry.index) || cells[entry.index] !== 0 ||
+          !Number.isInteger(entry.depth) || entry.depth < 0 || entry.depth > cells.length ||
+          !Number.isFinite(entry.score) || entry.winner !== 0 &&
+          (!entry.score || entry.winner !== (entry.score > 0 ? side : 3 - side))) return false;
+      if (typeof entry.solved !== 'boolean' || entry.solved && !entry.winner ||
+          !Number.isInteger(entry.width) || entry.width < 1 || entry.width > 5 ||
+          !Number.isInteger(entry.plies) || entry.plies < 1 || entry.plies > remaining ||
+          ![0, 1, 2, 3].includes(entry.support) || !entry.winner && entry.support) return false;
     }
+    // Quarantine removes the measured winner, but any displayed history
+    // must still agree with the resulting, unproven decision.
+    if (result.conflict) return matchesHistory(result, null, position);
+    if (first.winner && attempt.winner && first.winner !== attempt.winner) return false;
+    const a = ranking(first), b = ranking(attempt);
+    if (kept !== (engine.rootChoice(a, b) === a)) return false;
+    const selected = kept ? first : attempt;
+    if (!matchesHistory(result, selected, position)) return false;
+    if (result.history?.some(h => h.manual)) return true;
+    const measured = engine.measurement(result);
+    if (!measured) return false;
+    const observed = reading(measured, budgetMs);
+    if (dimensions.some(key => observed[key] !== selected[key])) return false;
     return matches(selected, kept ? budgetMs : Math.min(2000, budgetMs * 3),
       measured.index, measured.depth, measured.score, measured.proven || 0, measured.budgetMs) &&
       selected.limited === !!measured.limited;
@@ -94,9 +142,14 @@
       if (checks?.length && checks.length !== checkPlan?.length) throw Error('Incomplete recheck plan');
       for (const k of resume.checked) checked.add(k);
       for (const [i, k] of (checks || []).entries()) {
-        if (checked.has(k) ? !matchesCompleted(checkPlan[i], results[k], k, budgetMs) :
+        if (checked.has(k) ? !matchesCompleted(checkPlan[i], results[k], k, budgetMs, cache.at(k)) :
             !matchesPending(checkPlan[i], results, k, budgetMs)) {
           throw Error('Recheck does not match the saved measurements');
+        }
+      }
+      for (const k of order) {
+        if (!checked.has(k) && !matchesHistory(results[k], null, cache.at(k))) {
+          throw Error('Review history does not match the saved measurement');
         }
       }
       status = resume.status === 'complete' ? 'complete' : 'paused';
@@ -162,10 +215,24 @@
         if (local || adjacent) conflicts.add(k);
         if (adjacent) conflicts.add(k + 1);
       }
-      const selected = eligible.map(k => [k, plan(k, conflicts)]).filter(([, p]) => p.reason)
-        .sort((a, b) => urgency[b[1].reason] - urgency[a[1].reason]).slice(0, 4);
-      checks = selected.map(([k]) => k);
-      checkPlan = selected.map(([, p]) => p);
+      // A lost child and an unresolved parent are one proof away from
+      // exposing a missed win. Among otherwise equal priorities, prefer
+      // those decisions and boards within reach of the child solver.
+      // Keep conflict pairs in their original order, including the tail.
+      function benefit(k, p) {
+        if (p.reason === 'conflict') return 0;
+        const { side } = cache.at(k);
+        const empty = size * size - k + Number(moves[1] === 'swap');
+        const opportunity = !p.initialWinner && p.childWinner === 3 - side;
+        const reachable = empty <= 32 || results[k].stats?.bitNodes > 0;
+        return 2 * Number(opportunity) + Number(reachable);
+      }
+      const selected = eligible.map(k => plan(k, conflicts)).filter(p => p.reason)
+        .map(p => ({ plan: p, benefit: benefit(p.step, p) }))
+        .sort((a, b) => urgency[b.plan.reason] - urgency[a.plan.reason] || b.benefit - a.benefit)
+        .slice(0, 4);
+      checkPlan = selected.map(item => item.plan);
+      checks = checkPlan.map(p => p.step);
     }
 
     function start(ms = budgetMs, verify = auto) {
@@ -239,5 +306,5 @@
     }
     return Object.freeze({ start, pause, snapshot, dispose: () => halt('disposed') });
   }
-  return { create, matchesPending, matchesCompleted };
+  return { create, matchesPending, matchesCompleted, matchesHistory };
 });

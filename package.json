@@ -1,6 +1,6 @@
 {
   "name": "hexaxis",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "private": true,
   "description": "HexAxis 纵横 — a browser-based Hex board, search engine and replay studio.",
   "scripts": {

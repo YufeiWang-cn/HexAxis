@@ -41,7 +41,7 @@
     frame.scrollLeft = selected.offsetLeft + 22 - frame.clientWidth / 2;
   }
 
-  function create({ session, library, openDialog, insight, requestAnalysis, navigate, tryMove }) {
+  function create({ session, library, openDialog, insight, liveAnalysis = insight, requestAnalysis, navigate, tryMove }) {
     const dialog = id('deskDialog'), notes = session.notes;
     const name = i => i === 'swap' ? t('swap') : HexRules.coord(i, session.match.options.size);
     const note = step => notes.get(session.match, step);
@@ -373,13 +373,14 @@
     // A scan, restore or manual review can finish while the dialog is open.
     // Resolve once on entering each view. Keep the live reference separately
     // so unrelated redraws do not reset an edited comparison.
-    function current(live) {
+    function current(effective) {
       const match = session.match, k = match.cursor;
-      const best = book.resolve(match, k, HexEngine.prefer(live, lookup(match)));
+      const best = book.resolve(match, k, HexEngine.prefer(effective, lookup(match)));
       const batch = complete && cachedKey === identity(match) && complete.results[k];
       const bar = id('searchSources');
       bar.hidden = true;
       if (!HexEngine.measurement(best)) return null;
+      const live = liveAnalysis();
       if (!batch || !HexEngine.measurement(batch) || !HexEngine.measurement(live) || best.conflict) return best;
 
       // Keep each ranking tied to its own search. Both views must still

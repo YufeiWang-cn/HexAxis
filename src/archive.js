@@ -6,7 +6,7 @@
 })(globalThis, (rules, engine, review, deep) => {
   'use strict';
   const limit = 8;
-  const version = '2.4.0';
+  const version = '2.5.0';
   const keyOf = data => [version, data.size, +data.pieRule, ...data.moves].join('.');
   function validate(data, snapshot) {
     if (!snapshot) return null;
@@ -40,21 +40,16 @@
           !r && !deep.matchesPending(p, results, k, budgetMs) ||
           checked.includes(k) !== !!r || r && (fields.some(key => p[key] !== r[key]) ||
           !depth(r.finalDepth) || !score(r.finalScore) || !winner(r.finalWinner) ||
-          !deep.matchesCompleted(p, results[k], k, budgetMs))) return null;
+          !deep.matchesCompleted(p, results[k], k, budgetMs, positions.at(k)))) return null;
     }
     if (status === 'complete' && (!checks || checks.some(i => !checked.includes(i)))) return null;
     for (const [k, r] of results.entries()) {
       if (!r && (status !== 'complete' || pieRule && k < 2)) continue;
       if (r?.recheck != null && !checked.includes(k)) return null;
-      const { cells, side } = positions.at(k);
+      const position = positions.at(k), { cells, side } = position;
+      if (!r?.recheck && !deep.matchesHistory(r, null, position)) return null;
       const empty = i => Number.isInteger(i) && cells[i] === 0;
       const budget = ms => Number.isFinite(ms) && ms >= 0 && ms <= 10000;
-      if (r?.history != null && (!Array.isArray(r.history) || r.history.length > 8 ||
-          !r.history.every(h => h && empty(h.index) && empty(h.next) &&
-            budget(h.budgetMs) && budget(h.nextBudgetMs) && typeof h.manual === 'boolean' &&
-            (h.reusedPosition === undefined || h.manual && h.reusedPosition === true) &&
-            depth(h.depth) && (h.nextDepth === undefined || depth(h.nextDepth) &&
-            Number.isFinite(h.score) && Number.isFinite(h.nextScore) && winner(h.winner) && winner(h.nextWinner))))) return null;
       if (r?.shared && (!r.proven || r.budgetMs !== 0 || r.depth !== 0 ||
           !['exact', 'continuation', 'search', 'dfpn', 'tactic', 'virtual'].includes(r.proofType))) return null;
       if (r?.recheck != null) {

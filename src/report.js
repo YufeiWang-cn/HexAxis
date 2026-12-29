@@ -355,7 +355,16 @@
       // independent of whether the move can be graded for accuracy.
       const moveStatus = reason === 'exchange' ? null : conflict ? 'disputed' :
         after.winner || (before.winner === before.side && before.best === move) ? 'confirmed' : 'unsettled';
-      const row = { moveStatus, step: k + 1, color, side: before.side, move, phase, ms: times[k] || 0,
+      // Only a certificate on the measured played move counts as direct.
+      // A neighbouring position may confirm it independently, and even a
+      // direct proof says nothing about grading without a prior verdict.
+      const played = evidence.measurement(analysis)?.played;
+      const directPlayed = moveStatus === 'confirmed' && played?.index === move &&
+        !played.fromChild && !!played.proven && played.proven === (after.winner || before.winner) &&
+        verifiedLine(played, before);
+      const bothKnown = moveStatus === 'confirmed' && !!before.winner && !!after.winner;
+      const row = { moveStatus, directPlayed, bothKnown,
+        step: k + 1, color, side: before.side, move, phase, ms: times[k] || 0,
         ...rating, source, confidence, before: before.score, after: after.score, pv: pv.slice(),
         flag: reason === 'exchange' || conflict ? null : after.flag,
         missedWin: !conflict && !!after.missedWin, missedBlock: !conflict && !!after.missedBlock,
@@ -400,13 +409,16 @@
       const coverage = { total: rows.length, rated: players[1].n + players[2].n, exact: 0, proof: 0,
         stable: 0, estimate: 0, uncertain: 0, opening: 0, noChoice: 0, preserved: 0 };
       const audit = { total: 0, confirmed: 0, unsettled: 0, disputed: 0 };
+      const verification = { directPlayed: 0, bothKnown: 0 };
       for (const row of rows) {
         if (row.moveStatus) { audit.total++; audit[row.moveStatus]++; }
+        if (row.directPlayed) verification.directPlayed++;
+        if (row.bothKnown) verification.bothKnown++;
         coverage[row.reason === 'alreadyLost' ? 'noChoice' : row.confidence]++;
         if (row.reason === 'proven') coverage.preserved++;
       }
       const tail = finalPosition(moves.length, points, moves, analyses[moves.length]);
-      return { players, phases, rows, swap, coverage, audit, tail, scores: points.map(p => p.score),
+      return { players, phases, rows, swap, coverage, audit, verification, tail, scores: points.map(p => p.score),
         staticScores: points.map(p => p.staticScore),
         proofScores: points.map(p => p.winner ? p.score : null),
         searchScores: points.map((point, i) => review.searchScore(point, analyses[i])),

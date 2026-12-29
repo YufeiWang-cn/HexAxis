@@ -15,6 +15,8 @@
       ['search', 'dfpn', 'tactic', 'virtual'].includes(point.proofType);
     const line = { index: point.best, pv: point.pv.slice(), proven: point.winner,
       proofType: solved ? 'exact' : direct ? point.proofType : 'continuation',
+      ...(point.carrier?.length ? { carrier: point.carrier.slice() } : {}),
+      ...(point.pairs?.length ? { pairs: point.pairs.map(pair => pair.slice()) } : {}),
       ...(point.virtualWitness ? { virtualWitness: point.virtualWitness } : {}),
       ...(point.reusedProof ? { reusedProof: true } : {}),
       ...(point.fromChild ? { fromChild: true, childSource: point.childSource } : {}),
@@ -104,6 +106,8 @@
     const fact = { winner: line.proven, best: offset ? pv[0] : line.index, pv, solved,
       proofType: solved ? 'exact' : line.proofType || 'search' };
     if (solved) fact.distance = pv.length;
+    if (!offset && line.carrier?.length) fact.carrier = line.carrier.slice();
+    if (!offset && line.pairs?.length) fact.pairs = line.pairs.map(pair => pair.slice());
     if (!offset && line.virtualWitness) fact.virtualWitness = line.virtualWitness;
     if (line.reusedProof) fact.reusedProof = true;
     if (line.fromChild) Object.assign(fact, { fromChild: true, childSource: line.childSource });
@@ -117,7 +121,7 @@
     if (!result) return {};
     if (result.conflict) return { conflict: result.conflictReason === 'distance' ? 'distance' : 'winner',
       agreedWinner: result.agreedWinner };
-    const reason = evidence.evidenceConflict(result);
+    const reason = evidence.evidenceConflict(result) || evidence.boardConflict(result, point.cells, point.side);
     if (reason) return { conflict: reason, agreedWinner: result.proven || result.raw?.proven };
     const valid = p => (p?.proven === 1 || p?.proven === 2) &&
       (!(p.solved || p.proofType === 'exact') || evidence.validExact(p, point.cells, point.side));
@@ -235,11 +239,13 @@
     function collect(i, result, move) {
       if (!points[i] || !result) return;
       const source = sources[i], incoming = facts(points[i], result, move);
-      const conflict = incoming.conflict || disagreement(source.root, incoming.root) ||
-        disagreement(source.played, incoming.played);
-      if (conflict) {
+      const prior = source.agreedWinner || source.root?.winner;
+      const winner = incoming.agreedWinner || incoming.root?.winner;
+      const conflict = prior && winner && prior !== winner ? 'winner' :
+        incoming.conflict || disagreement(source.root, incoming.root) || disagreement(source.played, incoming.played);
+      if (conflict && source.conflict !== 'winner') {
         source.conflict = conflict;
-        if (conflict === 'distance') source.agreedWinner = incoming.agreedWinner || incoming.root?.winner;
+        source.agreedWinner = conflict === 'distance' ? winner || prior : undefined;
       }
       for (const key of ['root', 'played', 'supplement']) {
         const old = source[key], next = incoming[key];
@@ -262,7 +268,7 @@
           j++;
         }
         const old = supplements[j], reason = disagreement(old, next);
-        if (reason) conflicts[j] = reason;
+        if (reason && conflicts[j] !== 'winner') conflicts[j] = reason;
         else if (!old || next.solved && !old.solved) supplements[j] = next;
       }
       const independent = sources.map((s, i) => {
@@ -271,8 +277,10 @@
           return s.local;
         }
         const source = supplements[i];
-        const conflict = disagreement(s.local, s.root) || disagreement(source, s.root) || disagreement(source, s.local);
-        if (conflict) conflicts[i] = conflict;
+        const consensus = s.agreedWinner && { winner: s.agreedWinner };
+        const conflict = disagreement(consensus, s.local) || disagreement(consensus, source) ||
+          disagreement(s.local, s.root) || disagreement(source, s.root) || disagreement(source, s.local);
+        if (conflict && conflicts[i] !== 'winner') conflicts[i] = conflict;
         const direct = s.root?.solved ? s.root : s.local || s.root;
         return source && (!direct || source.solved && !direct.solved) ? { ...source, supplemental: true } : direct;
       });
@@ -313,7 +321,7 @@
       for (const [i, point] of points.entries()) {
         for (const key of ['winner', 'solved', 'distance', 'proofType', 'best', 'pv', 'inferredFrom',
           'conflict', 'conflictReason', 'lostWin', 'fromChild', 'childSource', 'supplemental',
-          'agreedWinner', 'virtualWitness', 'reusedProof']) delete point[key];
+          'agreedWinner', 'carrier', 'pairs', 'virtualWitness', 'reusedProof']) delete point[key];
         point.score = point.staticScore;
         point.flag = sources[i].flag;
         if (conflicts[i]) {

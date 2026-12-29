@@ -398,7 +398,8 @@
     // Split out the high byte instead of truncating it in a bitwise OR.
     // A zero value marks an unused slot, including for the all-zero key.
     const bits = Math.min(18, order.length);
-    const cache = new Int32Array(1 << bits), mask = cache.length - 1;
+    // At 31 vacancies the full mask plus the occupancy marker is 2^31.
+    const cache = new Uint32Array(1 << bits), mask = cache.length - 1;
     const tags = order.length > 26 ? new Uint16Array(cache.length) :
       order.length > bits ? new Uint8Array(cache.length) : null;
     function wins(stones) {
@@ -431,22 +432,41 @@
 
   // Two 27-bit masks would exceed the integer precision of a Number.
   // Encode the disjoint masks as trits (empty / us / them) in two chunks.
-  // Two 15-cell chunks cover 30 cells in 48 bits. This table is shared
+  // The low 15 and high 16 cells fit in 50 bits. This table is shared
   // by all child probes. The remaining-cell mask stays below the sign bit.
   let trits;
   function ternary(mask) {
     return trits[mask & 32767] + trits[mask >>> 15] * (3 ** 15);
   }
 
-  // Solve outcomes, not distances. Search root moves in independent slices
-  // with a shared table of completed subtrees. A refutation survives a later
-  // timeout, but only a winning child or a full set of losses settles root.
+  // Keep the one-shot entry point within its original work envelope.
   function proveFrontier(cells, side, played, tick, onProof, preferred, child = false) {
     const order = Array.from(cells.keys()).filter(i => !cells[i]);
     if (!order.length || order.length > (child ? 30 : 26) || !tick(1)) return null;
+    return solveFrontier(cells, order, side, played, tick, onProof, preferred, child);
+  }
+
+  // A continuation owns one immutable child and its solved subtrees. No
+  // partial outcome escapes a pause. A new allowance counts only new work,
+  // and a different board always starts a different solver.
+  function createChildProbe(input, side) {
+    const cells = Uint8Array.from(input);
+    const order = Array.from(cells.keys()).filter(i => !cells[i]);
+    let resume;
+    return tick => {
+      if (!order.length || order.length > 31 || !tick(1)) return null;
+      resume ??= solveFrontier(cells, order, side, -1, null, null, null, true);
+      return resume(tick);
+    };
+  }
+
+  // Solve outcomes, not distances. Search root moves in independent slices
+  // with a shared table of completed subtrees. A refutation survives a later
+  // timeout, but only a winning child or a full set of losses settles root.
+  function solveFrontier(cells, order, side, played, tick, onProof, preferred, child) {
     const extended = order.length > 26;
     if (extended && !trits) {
-      trits = new Uint32Array(1 << 15);
+      trits = new Uint32Array(1 << 16);
       for (let i = 1; i < trits.length; i++) trits[i] = trits[i >>> 1] * 3 + (i & 1);
     }
     const size = Math.sqrt(cells.length), mid = (size - 1) / 2;
@@ -467,7 +487,7 @@
     const graph = [null, frontier(cells, order, 1), frontier(cells, order, 2)];
     const wins = [null, graph[1].wins, graph[2].wins];
     const wide = order.length >= 24;
-    const base = 1 << order.length, full = base - 1;
+    const base = 2 ** order.length, full = base - 1;
     const memo = new Map(), evidence = new Map(), expired = {}, pause = {};
     let visits = 1, limit, defenses = full;
     // A positive move bit wins for the current player. A negative bit
@@ -579,11 +599,13 @@
       return pv;
     }
 
-    // The caller has already placed one candidate on a 27–30 vacancy board.
+    // The caller has already placed one candidate on a 27–32 vacancy board.
     // We need just this child's outcome. Start the complete recursive
     // solver here so the carrier intersection also applies at its root.
     // A paused or expired visit supplies no evidence about this candidate.
-    if (child) {
+    function runChild(allow) {
+      tick = allow;
+      visits = 1;
       try {
         limit = Infinity;
         const winner = visit(0, 0, side) > 0 ? side : 3 - side;
@@ -593,8 +615,10 @@
         return null;
       } finally {
         tick(visits);
+        tick = null;
       }
     }
+    if (child) return tick ? runChild(tick) : runChild;
 
     function probe(k) {
       const index = order[k], bit = 1 << k, pv = [index];
@@ -671,5 +695,5 @@
   // Retain the original direct proof entry point for callers on 5x5.
   const prove5 = proveFrontier;
 
-  return { Table, keyOf, WIN, MAX_EXACT, cachedChildren, solve, prove, proveFrontier, prove5 };
+  return { Table, keyOf, WIN, MAX_EXACT, cachedChildren, solve, prove, proveFrontier, prove5, createChildProbe };
 });

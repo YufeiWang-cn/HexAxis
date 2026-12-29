@@ -12,7 +12,9 @@ const { audit, extended, cacheBoard } = require('./corpus24.cjs');
 function scripts(commit) {
   const { execFileSync } = require('node:child_process');
   const vm = require('node:vm');
-  const context = vm.createContext({ performance });
+  // Keep the five classic scripts in a private registry. Avoid a context
+  // proxy on every global read inside a multi-million-node comparison.
+  const context = {};
   function read(file) {
     if (!commit) return require('node:fs').readFileSync(require.resolve('../' + file), 'utf8');
     try {
@@ -20,13 +22,14 @@ function scripts(commit) {
         cwd: __dirname, encoding: 'utf8', stdio: 'pipe', env: { ...process.env, GIT_NO_LAZY_FETCH: '1' }
       });
     } catch (error) {
-      throw new Error('--compare needs Git and the local v2.3.0 commit (81d71e0). ' +
+      throw new Error('--compare needs Git and the local commit ' + commit.slice(0, 7) + '. ' +
         'Omit --compare to run the current version alone.', { cause: error });
     }
   }
   for (const name of ['rules', 'search', 'resistance', 'virtual', 'ai']) {
     const filename = 'src/' + name + '.js';
-    vm.runInContext(read(filename), context, { filename });
+    const load = vm.compileFunction(read(filename), ['globalThis', 'module'], { filename });
+    load(context, undefined);
   }
   return context.HexAI;
 }
@@ -151,7 +154,7 @@ function totals(rows) {
   return counts;
 }
 
-module.exports = { measure, totals, warmCache };
+module.exports = { measure, totals, warmCache, scripts, pressure };
 if (require.main === module) {
   const show = (name, engine) => {
     const { rows, trace, excluded31, pressure, cache } = measure(engine);

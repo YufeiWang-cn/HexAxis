@@ -299,9 +299,13 @@ footer{padding-top:15px}
 
     function auditPanel(a) {
       if (!a?.total) return '';
+      const v = report.verification;
       return '<section class="coverage">' + heading(t('实战着核验', 'Played moves'),
         auditLabels.confirmed + ' ' + count(a.confirmed) + '/' + count(a.total)) +
         '<p>' + t('按实战落子后的胜负统计，不含换边决策。', 'Outcomes after actual placements, excluding swap decisions.') + '</p>' +
+        (v ? '<p>' + t('实战着直接证明 ', 'Direct proof ') + count(v.directPlayed) +
+          t(' · 前后均已证 ', ' · Both positions proven ') + count(v.bothKnown) +
+          t('。两项可重叠。', '. A move can count toward both.') + '</p>' : '') +
         ['unsettled', 'disputed'].map(key => '<p>' + auditLabels[key] + ' ' + count(a[key]) + '　' +
           rows.map((r, i) => r.moveStatus === key ? '<a href="#move-' + (i + 1) + '">#' +
             (i + 1) + ' ' + coord(r.move) + '</a>' : '').filter(Boolean).join(' · ') + '</p>').join('') + '</section>';
@@ -397,7 +401,7 @@ footer{padding-top:15px}
   <header>
     <div><b class="brand"><svg aria-hidden="true" width="31" height="22" viewBox="0 0 31 22">
       <path d="M5 0H14L19 8L14 16H5L0 8Z" fill="#cf432e"/>
-      <path d="M17 6H26L31 14L26 22H17L12 14Z" fill="#285ecc"/></svg>HexAxis v2.4.0</b>
+      <path d="M17 6H26L31 14L26 22H17L12 14Z" fill="#285ecc"/></svg>HexAxis v2.5.0</b>
       <h1>${title}</h1></div>
     <p>${size} × ${size}　·　${rows.length} ${t('手', 'moves')}　·　${rules}<br>
       ${deep ? t('深度复盘', 'Deep review') : t('快速复盘', 'Quick review')}</p>
