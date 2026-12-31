@@ -109,7 +109,10 @@
     const fact = { winner: line.proven, best: offset ? pv[0] : line.index, pv, solved,
       proofType: solved ? 'exact' : line.proofType || 'search' };
     if (solved) fact.distance = pv.length;
-    if (line.allReplies) fact.allReplies = true;
+    if (line.allReplies) {
+      fact.allReplies = true;
+      fact.replySources = line.proofs.filter(p => p.fromChild).map(p => p.index);
+    }
     if (!offset && line.carrier?.length) fact.carrier = line.carrier.slice();
     if (!offset && line.pairs?.length) fact.pairs = line.pairs.map(pair => pair.slice());
     if (!offset && line.virtualWitness) fact.virtualWitness = line.virtualWitness;
@@ -329,7 +332,7 @@
       for (const [i, point] of points.entries()) {
         for (const key of ['winner', 'solved', 'distance', 'proofType', 'best', 'pv', 'inferredFrom',
           'conflict', 'conflictReason', 'lostWin', 'fromChild', 'childSource', 'supplemental',
-          'agreedWinner', 'conflictMoves', 'allReplies', 'carrier', 'pairs', 'virtualWitness', 'reusedProof']) delete point[key];
+          'agreedWinner', 'conflictMoves', 'allReplies', 'replySources', 'carrier', 'pairs', 'virtualWitness', 'reusedProof']) delete point[key];
         point.score = point.staticScore;
         point.flag = sources[i].flag;
         if (conflicts[i]) {

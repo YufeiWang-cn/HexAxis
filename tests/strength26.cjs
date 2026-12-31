@@ -66,10 +66,23 @@ function checkBoundary(engine, boards) {
       if (!child) continue;
       assert.equal(child.index, played);
       assert.equal(child.remaining, 32);
-      assert.ok(r.proven && played !== r.index);
-      assert.ok(child.budgetMs > 0 && child.budgetMs <= 50);
-      assert.ok(child.bitNodes <= 8192 && child.bitNodes <= r.stats.bitNodes);
-      assert.equal(child.proven || 0, r.played?.proven || 0);
+      assert.equal(r.stats.playedProbes, 1);
+      // v2.6 only checked the child on exit and did not publish the phase.
+      const legacy = child.phase === undefined;
+      if (legacy || child.phase === 'finish') {
+        assert.ok(r.proven && played !== r.index);
+        assert.equal(child.proven || 0, r.played?.proven || 0);
+      } else {
+        assert.equal(child.phase, 'iteration');
+        assert.ok(r.iterations.some(i => i.depth === 2));
+        if (child.proven) assert.equal(child.proven, r.played?.proven);
+      }
+      assert.ok(child.budgetMs > 0 && child.budgetMs <= (legacy ? 50 : 90));
+      if (!legacy) {
+        assert.equal(child.limit, 32768);
+        assert.equal(child.stop === 'proved', !!child.proven);
+      }
+      assert.ok(child.bitNodes <= (legacy ? 8192 : child.limit) && child.bitNodes <= r.stats.bitNodes);
       count.attempts++;
       if (child.proven) count.additions++;
       count.childNodes += child.nodes;

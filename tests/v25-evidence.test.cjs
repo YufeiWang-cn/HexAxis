@@ -26,7 +26,7 @@ function search(m, timeMs = 2000, step = 0.1) {
 const valid = (m, r) => engine.validAnalysis(r, m.state.cells, m.state.side, m.moves[m.cursor]);
 function snapshot(m, r) {
   return archive.validate({ ...m.options, moves: m.moves }, structuredClone({
-    status: 'paused', budgetMs: 350, auto: false, checks: null, checked: [], checkPlan: null,
+    status: 'paused', budgetMs: engine.measurement(r)?.budgetMs || 350, auto: false, checks: null, checked: [], checkPlan: null,
     results: Array(m.moves.length + 1).fill(null).with(m.cursor, r)
   }));
 }

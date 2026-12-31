@@ -59,22 +59,26 @@
     const known = (match, step) => book.known(match, step);
     const batches = new Map();
     const batchKey = game => [game.size, +game.pieRule, ...game.moves].join('.');
-    function attach(game, batch) {
-      if (book === liveBook) book = liveBook.fork();
-      const key = batchKey(game);
-      batches.delete(key);
-      // Only replay measurements on withdrawal. A promoted result may
-      // itself include evidence supplied by the batch being withdrawn.
-      batches.set(key, { match: { options: { size: game.size, pieRule: game.pieRule }, moves: game.moves },
-        results: batch.results.map(HexEngine.measurement) });
-      if (batches.size > 8) batches.delete(batches.keys().next().value);
-    }
-    function detach(game) {
-      batches.delete(batchKey(game));
+    // Keep only the batch's own searches, rechecks and explicit adoptions.
+    // Rebuilding on replacement or eviction retracts derived facts as well.
+    function rebuild() {
       book = batches.size ? liveBook.fork() : liveBook;
       for (const { match, results } of batches.values()) {
         results.forEach((result, k) => book.collect(match, k, result));
       }
+    }
+    function attach(game, batch) {
+      const key = batchKey(game), replacing = batches.delete(key);
+      const match = { options: { size: game.size, pieRule: game.pieRule }, moves: game.moves };
+      batches.set(key, { match, results: batch.results });
+      const overflow = batches.size > 8;
+      if (overflow) batches.delete(batches.keys().next().value);
+      if (replacing || overflow) return rebuild();
+      if (book === liveBook) book = liveBook.fork();
+      batch.results.forEach((result, k) => book.collect(match, k, result));
+    }
+    function detach(game) {
+      if (batches.delete(batchKey(game))) rebuild();
     }
     function observe(match, points) {
       if (book.observe(match, points) && cached && progress?.status !== 'running' &&
@@ -105,18 +109,15 @@
         book.conflictAt(match, step) || book.resolve(match, step, HexEngine.prefer(known(match, step), batch?.[step])));
     }
 
-    // Archive exactly the results used to build the report. Never replace
-    // a pending resume snapshot, or mutate the worker's in-flight results.
-    function mergeProofs(batch) {
+    // Project the ledger onto a report only. Never write these borrowed
+    // proofs back into another branch's snapshot or its resume queue.
+    function reportResults(batch) {
       const match = session.match;
-      if (identity(match) !== cachedKey) return batch;
-      batch.results.forEach((r, k) => book.collect(match, k, r));
-      const results = batch.results.map((r, k) => r && book.resolve(match, k, HexEngine.promote(r, known(match, k))));
-      return results.some((r, k) => r !== batch.results[k]) ? { ...batch, results } : batch;
+      return batch.results.map((r, k) => r && book.resolve(match, k, HexEngine.promote(r, known(match, k))));
     }
     function manualChange() {
       if (!complete || progress?.status !== 'complete' || cachedKey !== identity(session.match)) return;
-      const { cursor, moves } = session.match, current = complete.results[cursor], next = insight();
+      const { cursor, moves } = session.match, current = complete.results[cursor], next = liveAnalysis();
       if (!current || !next?.deep || next.played && next.played.index !== moves[cursor]) return;
       const result = HexEngine.promote(current, next, true);
       if (result !== current && HexEngine.measurement(result)?.candidates !==
@@ -164,6 +165,7 @@
       id('forgetScan').hidden = active || partial || !complete;
       const info = [conflict ? 'archiveConflict' : !available ? 'memoryOnly' : status === 'idle' ? 'archiveHint' :
         saved ? 'localCopy' : 'savingReview'];
+      if (partial && source.recovered) info.push('damaged');
       if ((partial || active) && complete) info.push('previousKept');
       if (complete?.tail) info.push('tailChecked');
       id('archiveInfo').textContent = info.map(t).join(' · ') +
@@ -210,7 +212,7 @@
         progress = next;
         if (next.status === 'complete') {
           attach(source, next);
-          complete = progress = mergeProofs(next);
+          complete = next;
           cached = null;
           if (dialog.open && page === 'report') report();
         }
@@ -230,6 +232,7 @@
       const results = complete.results.slice();
       results[session.match.cursor] = change;
       complete = progress = { ...complete, results };
+      attach(source, complete);
       cached = null;
       persist();
       report();
@@ -286,7 +289,9 @@
           delete current.loading;
           complete = restored.complete || null;
           if (complete) attach(current, complete);
+          else if (!current.storageFailed) detach(current);
           current.restore = restored.pending || complete;
+          current.recovered = restored.recovered;
           saved = !!current.restore;
           if (dialog.open && page === 'report' && identity(session.match) === key) report();
         });
@@ -312,18 +317,9 @@
         HexDashboard.show(result, { name, jump: step => go(null, step), note, toggle,
           deep: !!complete });
       }
-      if (complete && (progress?.status || source.restore?.status) === 'complete') {
-        const merged = mergeProofs(complete);
-        if (merged !== complete) {
-          complete = progress = merged;
-          if (!quick) source.restore = merged;
-          cached = null;
-          persist();
-        }
-      }
       if (cached) return display(cached);
       id('archiveBar').hidden = id('scanBar').hidden = true;
-      const analyses = complete?.results || evidence(session.match) || [];
+      const analyses = complete ? reportResults(complete) : evidence(session.match) || [];
       const data = { size, pieRule, moves: source.moves, times: source.times, analyses };
       view.innerHTML = '<div class="processing" role="status">' + t('searching') +
         '<progress max="' + moves.length + '" value="0"></progress></div>';

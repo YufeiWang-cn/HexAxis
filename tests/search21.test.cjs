@@ -94,7 +94,7 @@ test('a cached E4 win proves the 13-vacancy outcome without claiming an optimal 
       assert.ok(validAnalysis(a, cells, side, played));
       const proof = a.proofs.find(p => p.index === played);
       assert.deepEqual(proof, { index: played, proven: side, pv: pv.map(map),
-        score: WIN - pv.length, proofType: 'exact' });
+        score: WIN - pv.length, proofType: 'exact', reusedProof: true });
       assert.deepEqual(a.played, proof);
       a.played.pv.fill(-1);
       proof.pv.fill(-1);
@@ -111,7 +111,8 @@ test('a cached G7 loss rules out just that move at zero time', t => {
   assert.notEqual(a.index, played);
   assert.equal(a.proven, undefined);
   assert.equal(a.solved, undefined);
-  assert.deepEqual(a.played, { index: played, proven: 2, pv, score: -WIN + pv.length, proofType: 'exact' });
+  assert.deepEqual(a.played, { index: played, proven: 2, pv, score: -WIN + pv.length,
+    proofType: 'exact', reusedProof: true });
   assert.deepEqual(a.proofs, [a.played]);
   const copy = parent.slice();
   for (const [i, move] of pv.entries()) {

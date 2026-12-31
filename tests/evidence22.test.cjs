@@ -48,7 +48,7 @@ test('C3 wins in one and E4 loses in six, independent of which position was solv
   for (const k of [14, 15]) {
     const { cells, side } = rules.replay(5, m.moves.slice(0, k), false);
     records[k] = { ...ai.chooseMove(cells, 5, side, {
-      analysis: true, played: m.moves[k], level: 'hard', timeMs: 5000
+      analysis: true, played: m.moves[k], level: 'hard', timeMs: 2000
     }), ms: 1 };
     assert.equal(records[k].solved, true);
   }
@@ -64,7 +64,7 @@ test('C3 wins in one and E4 loses in six, independent of which position was solv
     assert.equal(book.resolve(m, 14, r), r);
     assert.ok(validAnalysis(r, m.state.cells, 1, 19));
     const results = records.with(14, r);
-    assert.ok(archive.validate(game(m), structuredClone(snapshot(results))));
+    assert.ok(archive.validate(game(m), structuredClone({ ...snapshot(results), budgetMs: 2000 })));
     const job = report.build(game(m), results);
     while (job.advance()) {}
     const row = job.result().rows.at(-1);

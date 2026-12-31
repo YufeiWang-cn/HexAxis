@@ -25,9 +25,15 @@
   // measurements separately from the human-readable revision event. This
   // lets us verify a discarded attempt even after a later manual review.
   function reading(r, budgetMs) {
+    const p = r.played;
     return { index: r.index, depth: r.depth ?? 0, score: r.score ?? null,
       winner: r.proven || 0, budgetMs: r.budgetMs ?? budgetMs, limited: !!r.limited,
       solved: !!r.solved, width: r.candidates?.length || 0, plies: r.pv?.length || 0,
+      // Bind the measured move and its source, independently of any
+      // certificates added later by the ledger or a neighbouring board.
+      reusedPosition: !!r.reusedPosition,
+      played: p && JSON.stringify([p.index, p.score, p.proven, p.proofType, p.pv,
+        !!p.reusedProof, !!p.fromChild, p.carrier, p.pairs, p.virtualWitness]),
       support: r.virtualWitness ? 3 : r.pairs?.length ? 2 : r.carrier?.length ? 1 : 0 };
   }
   // Replay the same choice between the two independent measurements. A
@@ -90,13 +96,13 @@
           event.finalWinner, event.budgetMs)) return false;
     const { cells, side } = position;
     const remaining = cells.reduce((n, c) => n + Number(!c), 0);
-    const dimensions = ['solved', 'width', 'plies', 'support'];
+    const dimensions = ['solved', 'width', 'plies', 'support', 'played', 'reusedPosition'];
     for (const entry of [first, attempt]) {
       if (!Number.isInteger(entry.index) || cells[entry.index] !== 0 ||
           !Number.isInteger(entry.depth) || entry.depth < 0 || entry.depth > cells.length ||
           !Number.isFinite(entry.score) || entry.winner !== 0 &&
           (!entry.score || entry.winner !== (entry.score > 0 ? side : 3 - side))) return false;
-      if (typeof entry.solved !== 'boolean' || entry.solved && !entry.winner ||
+      if (entry.reusedPosition !== false || typeof entry.solved !== 'boolean' || entry.solved && !entry.winner ||
           !Number.isInteger(entry.width) || entry.width < 1 || entry.width > 5 ||
           !Number.isInteger(entry.plies) || entry.plies < 1 || entry.plies > remaining ||
           ![0, 1, 2, 3].includes(entry.support) || !entry.winner && entry.support) return false;
@@ -129,8 +135,7 @@
     return { order, total, tail };
   }
 
-  // Re-run this pure selection for a restored queue. The original measurements
-  // are shared with the result array until a recheck or promotion replaces one.
+  // Re-run this pure selection for a restored queue using its frozen first pass.
   function shortlist(data, cache, priorities, order, results, budgetMs) {
     const { moves, size } = data, end = moves.length;
     // A verified child can expose an incorrect preference in its parent.
@@ -179,7 +184,7 @@
       const { side } = cache.at(k);
       const empty = size * size - k + Number(moves[1] === 'swap');
       const opportunity = !p.initialWinner && p.childWinner === 3 - side;
-      const reachable = empty <= 33 || results[k].stats?.bitNodes > 0;
+      const reachable = empty <= 34 || results[k].stats?.bitNodes > 0;
       return 2 * Number(opportunity) + Number(reachable);
     }
     const selected = order.map(k => plan(k, conflicts)).filter(p => p.reason)
@@ -187,6 +192,22 @@
       .sort((a, b) => urgency[b.plan.reason] - urgency[a.plan.reason] || b.benefit - a.benefit)
       .slice(0, 4);
     return selected.map(item => item.plan);
+  }
+
+  // Even a pause before planning, or a run without automatic checks, must
+  // retain a consistent first-pass budget. Later manual searches own their
+  // own budgets. Shared certificates alone have no search time to verify.
+  function matchesBudget(result, budgetMs) {
+    const measured = engine.measurement(result);
+    if (!measured) return result.shared === true && result.budgetMs === 0;
+    const history = result.history;
+    if (Array.isArray(history) && history.some(h => h?.manual)) {
+      // A full log may have discarded the initial adoption. Otherwise its
+      // first transition must start at the requested or main-thread budget.
+      return history.length === 8 || history[0]?.budgetMs === budgetMs ||
+        history[0]?.budgetMs === Math.min(650, budgetMs);
+    }
+    return measured.budgetMs === (measured.limited ? Math.min(650, budgetMs) : budgetMs);
   }
 
   // No plan may exist before the first pass, including the final position,
@@ -200,6 +221,10 @@
     const { order, tail } = schedule(data, cache, priorities);
     if (results.length !== data.moves.length + Number(tail) ||
         results.some((r, k) => r?.recheck && !checked.includes(k))) return false;
+    for (const k of order) {
+      const r = results[k];
+      if (r && !r.recheck && !matchesBudget(r, budgetMs)) return false;
+    }
     if (checks === null) return !firstPass && !checked.length && snapshot.status !== 'complete' &&
       (checkPlan === null || !auto && Array.isArray(checkPlan) && !checkPlan.length);
     if (!Array.isArray(checks) || !Array.isArray(checkPlan) || checkPlan.length !== checks.length ||
@@ -348,7 +373,9 @@
           await run(order.filter(k => !results[k]), false);
           if (generation !== token) return;
           if (!checks) {
-            firstPass = auto && budgetMs < 2000 ? results.slice() : null;
+            // IndexedDB preserves object aliases. A shallow copy would let
+            // edits to a result silently alter its own verification record.
+            firstPass = auto && budgetMs < 2000 ? structuredClone(results) : null;
             checkPlan = firstPass ? shortlist({ size, moves }, cache, priorities, order, firstPass, budgetMs) : [];
             checks = checkPlan.map(p => p.step);
           }
@@ -367,5 +394,5 @@
     }
     return Object.freeze({ start, pause, snapshot, dispose: () => halt('disposed') });
   }
-  return { create, matchesPlan, matchesPending, matchesCompleted, matchesHistory };
+  return { create, matchesPlan, matchesPending, matchesCompleted, matchesHistory, matchesBudget };
 });

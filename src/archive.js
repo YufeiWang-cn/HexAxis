@@ -6,8 +6,19 @@
 })(globalThis, (rules, engine, review, deep) => {
   'use strict';
   const limit = 8;
-  const version = '2.6.0';
+  const version = '2.7.0';
   const keyOf = data => [version, data.size, +data.pieRule, ...data.moves].join('.');
+
+  // Only unfinished, independent first-pass searches can be salvaged.
+  // Dropping a measurement from a frozen plan would change its shortlist.
+  function recover(data, snapshot) {
+    if (snapshot?.checks !== null || snapshot.checkPlan !== null || snapshot.firstPass ||
+        !Array.isArray(snapshot.results) || snapshot.results.some(r =>
+          r && (r.recheck || r.shared || r.raw || r.history || r.conflict || r.adjusted))) return null;
+    const results = snapshot.results.map(r => r && !deep.matchesBudget(r, snapshot.budgetMs) ? null : r);
+    if (!results.some(Boolean) || results.every((r, k) => r === snapshot.results[k])) return null;
+    return validate(data, { ...snapshot, results });
+  }
   function validate(data, snapshot) {
     if (!snapshot) return null;
     const { moves, size, pieRule } = data;
@@ -162,8 +173,10 @@
         versions.set(data, { key, owner: record?.owner, revision: record?.revision });
         if (!record) return {};
         const complete = validate(data, record.complete), pending = validate(data, record.pending);
+        const recovered = !pending && recover(data, record.pending);
         return { complete: complete?.status === 'complete' ? complete : null,
-          pending: pending?.status !== 'complete' ? pending : null };
+          pending: recovered || (pending?.status !== 'complete' ? pending : null),
+          ...(recovered ? { recovered: true } : {}) };
       });
     }
     // Bind each loaded report to its observed revision. The check and the

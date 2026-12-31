@@ -19,7 +19,7 @@ function solve() {
   let ticks = 0;
   Object.defineProperty(performance, 'now', { configurable: true, value: () => ++ticks / 1000 });
   try {
-    const r = ai.chooseMove(state.cells, 5, 2, { analysis: true, level: 'hard', timeMs: 5000 });
+    const r = ai.chooseMove(state.cells, 5, 2, { analysis: true, level: 'hard', timeMs: 350 });
     return { ...r, ms: Math.round(ticks / 1000) };
   } finally { delete performance.now; }
 }

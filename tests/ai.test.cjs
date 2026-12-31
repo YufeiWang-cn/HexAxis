@@ -18,6 +18,7 @@ function checkVariation(cells, size, side, result) {
   assert.equal(result.pv[0], result.index);
   const expected = { index: result.index, score: result.score, pv: result.pv };
   if (result.proven) Object.assign(expected, { proven: result.proven, proofType: result.proofType });
+  if (result.reusedProof) expected.reusedProof = true;
   assert.deepEqual(result.candidates[0], expected);
   assert.ok(result.candidates.length <= 5);
   const seen = new Set();
@@ -151,6 +152,7 @@ test('a sole immediate block can inherit a solved reply before the first depth o
       assert.equal(answer.candidates.length, 1);
       assert.ok(answer.stats.reused);
       assert.equal(answer.nodes, 1);
+      assert.equal(answer.reusedProof, true);
       assert.equal(answer.budgetReason, options.timeMs === 0 ? 'fixed' : 'forced');
       checkVariation(cells, 5, 1, answer);
       const final = cells.slice();

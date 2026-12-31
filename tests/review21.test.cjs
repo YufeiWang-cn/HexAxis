@@ -91,9 +91,9 @@ test('imported dependent witnesses cannot justify each other after losing their 
 test('an exact root and an exact child disagreeing on the same move never cost accuracy', () => {
   const moves = [1, 2, 6, 3, 11, 4, 15];
   const analyses = [];
-  // A4 makes a single threat. Both distances pass the one-ply tactical
-  // checks in isolation, but the parent and child cannot both be correct.
-  analyses[6] = exact(1, 1, [15, 16, 7, 8, 20]);
+  // A4 makes a single threat. One line blocks A5 and the other leaves
+  // it open. Neither skips an immediate win, but the distances disagree.
+  analyses[6] = exact(1, 1, [15, 20, 16, 8, 21]);
   analyses[6].played = analyses[6].candidates[0];
   analyses[7] = exact(2, 1, [16, 20]);
   const game = { moves, size: 5 }, result = complete(game, analyses), row = result.rows.at(-1);
@@ -163,7 +163,7 @@ test('the frozen shortlist rechecks an incompatible exact distance before ordina
   const createEngine = () => ({ close() {}, async run(cells, size, side, o) {
     const k = cells.filter(Boolean).length, index = cells.indexOf(0);
     const line = { index, score: 0, pv: [index] };
-    const result = k === 6 ? exact(1, 1, [15, 16, 7, 8, 20]) : k === 7 ? exact(2, 1, [16, 20]) :
+    const result = k === 6 ? exact(1, 1, [15, 20, 16, 8, 21]) : k === 7 ? exact(2, 1, [16, 20]) :
       { ...line, depth: 1, nodes: 1, candidates: [line] };
     return { ...result, ms: 1, budgetMs: o.timeMs };
   } });

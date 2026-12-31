@@ -221,10 +221,15 @@
     if (!result?.solved) return null;
     const { index, score, pv } = result;
     const choices = analysis && result.candidates || [result];
-    const exactChoice = ({ index, score, pv }) => ({ index, score, pv: pv.slice(),
-      proven: score > 0 ? side : 3 - side, proofType: 'exact' });
+    // A cached root owns its ranking, not a sibling just finished while
+    // reranking a play-only entry. Never mark the table entry itself.
+    const cachedRoot = result === prior;
+    const exactChoice = choice => ({ index: choice.index, score: choice.score, pv: choice.pv.slice(),
+      proven: choice.score > 0 ? side : 3 - side, proofType: 'exact',
+      ...(cachedRoot && choice !== playedChild ? { reusedProof: true } : {}) });
     const answer = { index, score, pv: pv.slice(), nodes: count, depth: pv.length, solved: true,
       forced: !!result.forced, candidates: choices.map(exactChoice) };
+    if (cachedRoot) answer.reusedProof = true;
     // A cached play-only root may have no ranking. Keep independently
     // completed children from this attempt even if another child timed out.
     let actual = analysis && played >= 0 && (played === index ? result :

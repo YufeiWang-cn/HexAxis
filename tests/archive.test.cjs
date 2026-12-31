@@ -10,6 +10,18 @@ const archive = require('../src/archive.js');
 const data = { size: 5, moves: [2, 'swap', 6, 8, 7], pieRule: true };
 const delay = () => new Promise(resolve => setImmediate(resolve));
 
+// Exercise the real interruption path without waiting out every budget.
+function interrupted(cells, size, side, options) {
+  const original = Object.getOwnPropertyDescriptor(performance, 'now');
+  let t = 0;
+  Object.defineProperty(performance, 'now', { configurable: true, value: () => (t += 2100) });
+  try { return { ...ai.chooseMove(cells, size, side, options), ms: 1 }; }
+  finally {
+    if (original) Object.defineProperty(performance, 'now', original);
+    else delete performance.now;
+  }
+}
+
 test('archive keys distinguish rule and moves, omit clocks and notes', () => {
   assert.ok(keyOf(data).startsWith(require('../package.json').version + '.'));
   assert.notEqual(keyOf(data), keyOf({ ...data, pieRule: false }));
@@ -20,7 +32,7 @@ test('archive keys distinguish rule and moves, omit clocks and notes', () => {
 test('restore only verified snapshots for positions in this game, including its nonterminal tail', async () => {
   const task = create(data, [], () => {}, { createEngine: () => ({
     close() {}, async run(cells, size, side, options) {
-      return { ...ai.chooseMove(cells, size, side, { ...options, timeMs: 0 }), ms: 1 };
+      return interrupted(cells, size, side, options);
     }
   }) });
   task.start(350);
@@ -34,9 +46,9 @@ test('restore only verified snapshots for positions in this game, including its 
   const recheck = { ...plan, budgetMs: 1050, finalBest: 6, finalDepth: 2, finalScore: 5, finalWinner: 0, kept: false };
   const receipt = { kept: false,
     first: { index: 8, score: 0, depth: 1, budgetMs: 350, limited: false,
-      solved: false, width: 1, plies: 1, support: 0, winner: 0 },
+      solved: false, width: 1, plies: 1, support: 0, winner: 0, reusedPosition: false },
     attempt: { index: 6, score: 5, depth: 2, budgetMs: 1050, limited: false,
-      solved: false, width: 1, plies: 1, support: 0, winner: 0 } };
+      solved: false, width: 1, plies: 1, support: 0, winner: 0, reusedPosition: false } };
   // Preserve the actual first pass that selects only the first playable
   // turn. Limited main-thread results at the other steps are ineligible.
   saved.results = saved.results.map((r, k) => {
@@ -79,6 +91,7 @@ test('restore only verified snapshots for positions in this game, including its 
   paused.status = 'running';
   assert.equal(validate(data, { ...paused, checks: null, checked: [], checkPlan: null }), null);
   delete paused.results[2].recheck;
+  paused.results[2].history[0].budgetMs = paused.budgetMs;
   Object.assign(paused, { auto: false, firstPass: null, checks: null, checked: [], checkPlan: null });
   paused.results[3] = null;
   assert.equal(validate(data, paused).count, 2);
@@ -161,7 +174,7 @@ function snapshot(budgetMs, status = 'complete') {
   const results = Array.from({ length: data.moves.length + 1 }, (_, step) => {
     if (step < 2) return null;
     const { cells, side } = replay.at(step);
-    return { ...ai.chooseMove(cells, data.size, side, { timeMs: 0, analysis: true }), ms: 1 };
+    return interrupted(cells, data.size, side, { timeMs: budgetMs, analysis: true });
   });
   return { budgetMs, status, auto: false, results, checks: [], checkPlan: [], checked: [] };
 }
@@ -178,6 +191,41 @@ test('a malformed pause does not hide a valid complete report or prevent another
   assert.equal(create(data, [], () => {}, { resume: complete }).snapshot().status, 'complete');
   assert.ok(await reader.write(data, snapshot(2000)));
   assert.equal((await tab().read(data)).complete.budgetMs, 2000);
+});
+
+test('a mixed-budget pause salvages only independently validated rows before planning', async () => {
+  const { tab } = sharedStore();
+  const writer = tab(), pending = { ...snapshot(350, 'paused'), checks: null, checkPlan: null };
+  await writer.read(data);
+  assert.ok(await writer.write(data, snapshot(800)));
+  pending.results[2].budgetMs = 800;
+  assert.equal(validate(data, pending), null);
+  assert.ok(await writer.write(data, pending));
+  const copy = await tab().read(data);
+  assert.equal(copy.recovered, true);
+  assert.equal(copy.complete.budgetMs, 800);
+  assert.equal(copy.pending.results[2], null);
+  assert.equal(copy.pending.count, 2);
+  const calls = [];
+  const task = create(data, [], () => {}, { resume: copy.pending, createEngine: () => ({
+    close() {}, run(cells, size, side, o) {
+      calls.push([o.timeMs, o.played]);
+      return interrupted(cells, size, side, o);
+    }
+  }) });
+  task.start();
+  await delay();
+  assert.deepEqual(calls, [[350, data.moves[2]]]);
+  assert.equal(validate(data, task.snapshot()).status, 'complete');
+  for (const edit of [s => { s.checks = s.checkPlan = []; }, s => { s.results[3].nodes = -1; },
+    s => { s.budgetMs = 2000; }, s => { s.results[2].history = []; }]) {
+    const bad = structuredClone(pending);
+    edit(bad);
+    assert.ok(await writer.write(data, bad));
+    const restored = await tab().read(data);
+    assert.equal(restored.pending, null);
+    assert.equal(restored.complete.budgetMs, 800);
+  }
 });
 
 test('stale tabs cannot replace, cancel or clear a newer completed report', async () => {

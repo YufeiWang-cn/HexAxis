@@ -286,10 +286,10 @@ assert.ok(analysis.playedProofs >= 64, 'Missing holdout analysis proofs');
 // claimed winner, including alternatives and refutations, in both modes.
 // Count regressions per position and adjacent pair of budgets so that a
 // gain on another board cannot hide a switch from a winning to a losing move.
-const scan27 = require('./strength22.cjs').measure();
-console.table(scan27);
-assert.equal(scan27.reduce((n, row) => n + row.positions, 0), 650);
-for (const row of scan27) {
+const scan22 = require('./strength22.cjs').measure();
+console.table(scan22);
+assert.equal(scan22.reduce((n, row) => n + row.positions, 0), 650);
+for (const row of scan22) {
   const label = [row.group, row.mode, row.timeMs].join('/');
   assert.equal(row.regressions, 0, label);
   assert.equal(row.winningPicks, row.winnable, label);
@@ -475,6 +475,40 @@ const total33 = key => scan26.boundary.reduce((n, row) => n + row[key], 0);
 assert.equal(total33('winnable'), 1650);
 assert.ok(total33('bits') <= 50000 && total33('childNodes') <= 80000);
 assert.equal(scan26.pressure.positions, 76);
+
+// Keep the clock-sensitive challenges apart from unseen positions. Every
+// labelled request also checks the returned certificates against the oracle.
+assert.equal(total33('played'), 2343);
+assert.ok(total33('both') >= 2279);
+const scan27 = require('./strength27.cjs').measure(ai);
+console.log('v2.7.0', JSON.stringify(scan27));
+const { challenges: hard27, middle: fresh27 } = scan27;
+assert.equal(hard27.requests, 58);
+assert.equal(hard27.wins, 58);
+assert.equal(hard27.only, 2);
+assert.ok(hard27.roots >= 34 && hard27.played >= 45 && hard27.both >= 25);
+assert.ok(hard27.bits > 0 && hard27.bits <= 2326983);
+assert.equal(fresh27.requests, 240);
+assert.equal(fresh27.unknown, 8);
+assert.equal(fresh27.wins, 162);
+assert.equal(fresh27.only, 18);
+assert.equal(fresh27.roots, 240);
+assert.equal(fresh27.played, 120);
+assert.ok(fresh27.bits > 0 && fresh27.bits <= 217621);
+for (const [group, calls, wins, unique, played, both, ceiling] of [
+  ['audit33', 2310, 1584, 198, 2310, 2181, 500000],
+  ['audit34', 2312, 1462, 476, 2280, 2190, 50000],
+  ['holdout34', 2312, 1394, 136, 2269, 2205, 110000]
+]) {
+  const c = scan27[group];
+  assert.equal(c.boards + c.unknown, 96);
+  assert.equal(c.requests, calls);
+  assert.equal(c.wins, wins);
+  assert.equal(c.only, unique);
+  assert.ok(c.played >= played && c.both >= both, group);
+  assert.ok(c.resolved > 0 && c.resolved <= c.attempts && c.attempts <= calls);
+  assert.ok(c.childNodes > 0 && c.childNodes <= ceiling);
+}
 
 // Timed runs report actual proof coverage separately. Wall-clock pressure
 // may leave a result unproved, but a claimed win must always be correct.

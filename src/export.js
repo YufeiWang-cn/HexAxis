@@ -243,8 +243,9 @@ footer{padding-top:15px}
       }
       const child = row.childReview;
       if (child) out.push(t('实战着补查 ', 'Played move check ') + coord(child.index) +
-        t(' · 33 → 32 空格 · ', ' · 33 → 32 open cells · ') +
-        (child.proven ? label(child.proven, child.proofType) : t('待核实', 'Unverified')) +
+        ' · ' + (child.remaining === 33 ? '34 → 33' : '33 → 32') + t(' 空格 · ', ' open cells · ') +
+        (child.proven ? label(child.proven, child.proofType) : child.stop === 'limit' ? t('节点用尽', 'Node limit') :
+          child.stop === 'time' ? t('时间用尽', 'Time limit') : t('待核实', 'Unverified')) +
         ' · ' + count(child.nodes) + t(' 节点', child.nodes === 1 ? ' node' : ' nodes'));
       if (Number.isFinite(row.rawPlayedScore) && row.proofs?.some(p => p.index === row.move)) {
         out.push(t('实战着原始估分 ', 'Original move estimate ') + coord(row.move) +
@@ -367,7 +368,11 @@ footer{padding-top:15px}
       const pair = row.source === 'deep' ? ` (${number(row.bestScore)} / ${number(row.playedScore)})` : '';
       const extra = row.move === row.best ? '' : line(t('实战变化', 'Played line'), row.playedPv, row.move);
       const recheck = changes(row);
-      const distance = Number.isInteger(row.beforeDistance) && Number.isInteger(row.afterDistance) ?
+      const distance = Number.isInteger(row.fasterDistance) && Number.isInteger(row.afterDistance) ?
+        '<small>' + t('已知更快胜线', 'Known faster win') + ' ' + coord(row.best) + ' · ' + count(row.fasterDistance) +
+        t(' 手，实战 ', ' plies, played ') + coord(row.move) + ' · ' + count(row.afterDistance + 1) +
+        t(' 手。全局最短胜距待定，本手不计分。', ' plies. Fastest win unknown. No grade.') + '</small>' :
+        Number.isInteger(row.beforeDistance) && Number.isInteger(row.afterDistance) ?
         '<small>' + t('最优手数', 'Optimal plies') + ' ' + count(row.beforeDistance) + ' · ' +
         t('实战手数', 'Played plies') + ' ' + count(row.afterDistance + 1) +
         (row.lossOfTempo > 0 ? ' · ' + (row.afterDistance + 1 > row.beforeDistance ?
@@ -412,7 +417,7 @@ footer{padding-top:15px}
   <header>
     <div><b class="brand"><svg aria-hidden="true" width="31" height="22" viewBox="0 0 31 22">
       <path d="M5 0H14L19 8L14 16H5L0 8Z" fill="#cf432e"/>
-      <path d="M17 6H26L31 14L26 22H17L12 14Z" fill="#285ecc"/></svg>HexAxis v2.6.0</b>
+      <path d="M17 6H26L31 14L26 22H17L12 14Z" fill="#285ecc"/></svg>HexAxis v2.7.0</b>
       <h1>${title}</h1></div>
     <p>${size} × ${size}　·　${rows.length} ${t('手', 'moves')}　·　${rules}<br>
       ${deep ? t('深度复盘', 'Deep review') : t('快速复盘', 'Quick review')}</p>

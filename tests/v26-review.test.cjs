@@ -187,7 +187,7 @@ test('33-space diagnostics describe only the current measured move and never rai
     .split(' ').map(m => rules.parseCoord(m, 7));
   const childReview = { index: moves[16], remaining: 32, budgetMs: 42, nodes: 63, bitNodes: 9,
     proven: 2, proofType: 'search' };
-  const raw = { ...root(1, 1, 1), played: proof(moves[16], 1, 2), stats: { childReview } };
+  const raw = { ...root(1, 1, 1), played: proof(moves[16], 1, 2), stats: { childReview, bitNodes: 9 } };
   const last = (r, next) => report({ ...game, moves }, [...Array(16), r, next]).rows[16];
   const row = last(raw);
   assert.deepEqual(row.childReview, childReview);
@@ -202,7 +202,7 @@ test('33-space diagnostics describe only the current measured move and never rai
   }
   for (const edit of [{ remaining: 33 }, { index: 1 }, { proven: 1 }, { proofType: 'other' },
     { nodes: -1 }, { nodes: 101 }, { bitNodes: 64 }, { budgetMs: 51 }, { proofType: 'virtual' }, { budgetMs: 500 }]) {
-    const r = last({ ...raw, stats: { childReview: { ...childReview, ...edit } } });
+    const r = last({ ...raw, stats: { ...raw.stats, childReview: { ...childReview, ...edit } } });
     assert.equal(r.childReview, null);
     assert.equal(r.directPlayed, true);
   }

@@ -236,17 +236,27 @@
   // to this particular measurement, not an earlier cached visit.
   function childTrace(raw, point, move) {
     const item = raw?.stats?.childReview;
-    if (!item || point.empty !== 33 || item.remaining !== 32 || item.index !== move ||
+    if (!item || !Number.isFinite(raw.budgetMs)) return null;
+    const limits = ai.reviewLimits(raw.budgetMs);
+    if (![33, 34].includes(point.empty) || item.remaining !== point.empty - 1 || item.index !== move ||
         !Number.isInteger(move) || raw.reusedPosition || raw.played?.reusedProof ||
         raw.played?.index !== move || raw.played.fromChild ||
         item.proven !== (raw.played.proven || 0) || ![0, 1, 2].includes(item.proven) ||
-        !(Number.isFinite(item.budgetMs) && item.budgetMs > 0 && item.budgetMs <= Math.min(50, raw.budgetMs / 2)) ||
+        !(Number.isFinite(item.budgetMs) && item.budgetMs > 0 && item.budgetMs <= Math.min(limits.timeMs, raw.budgetMs / 2)) ||
         ![item.nodes, item.bitNodes].every(n => Number.isSafeInteger(n) && n >= 0) ||
-        item.bitNodes > Math.min(8192, item.nodes) || item.nodes > raw.nodes ||
-        item.bitNodes > raw.stats.bitNodes || item.proven && item.proofType !== raw.played.proofType ||
+        item.bitNodes > Math.min(limits.cap, item.nodes) || !(item.nodes <= raw.nodes) ||
+        !(item.bitNodes <= raw.stats.bitNodes) || item.proven && item.proofType !== raw.played.proofType ||
         (item.proven ? !['tactic', 'search', 'virtual'].includes(item.proofType) : item.proofType !== null)) return null;
-    const { index, remaining, budgetMs, nodes, bitNodes, proven, proofType } = item;
-    return { index, remaining, budgetMs, nodes, bitNodes, proven, proofType };
+    const { index, remaining, budgetMs, nodes, bitNodes, proven, proofType, phase, limit, stop } = item;
+    const trace = { index, remaining, budgetMs, nodes, bitNodes, proven, proofType };
+    if (phase === undefined && stop === undefined && limit === undefined) {
+      return remaining === 32 && budgetMs <= 50 && bitNodes <= 8192 ? trace : null;
+    }
+    if (!['iteration', 'finish'].includes(phase) || !Number.isInteger(limit) ||
+        limit < 128 || limit > limits.cap || limit % 128 || bitNodes > limit ||
+        limit <= 8192 && budgetMs > 50 || !proven && (stop === 'limit') !== (bitNodes === limit) ||
+        (proven ? stop !== 'proved' : !['time', 'limit', 'incomplete'].includes(stop))) return null;
+    return { ...trace, phase, limit, stop };
   }
 
   function trace(analysis, search, points, moves, k, conflict = points[k].conflict) {
@@ -258,7 +268,7 @@
     const proofs = [];
     if (!conflict && analysis) {
       const byIndex = new Map();
-      for (const p of channels(analysis)) {
+      for (const p of analysis.allReplies ? channels(analysis).concat(directLines) : channels(analysis)) {
         if (!Number.isInteger(p.index) || point.cells[p.index] !== 0 || !p.proofType ||
             p.pv?.[0] !== p.index || !verifiedLine(p, point) ||
             p.fromChild && (!evidence.validChild(p, point.cells, point.side) ||
@@ -360,11 +370,24 @@
       const analysis = supportedAnalysis(analyses[k], points, moves, k);
       const search = analysis === analyses[k] ? comparisons[k] : compare(analysis, before, move);
       const rating = grade(points, size, moves, k, pieRule, search, estimates[k]);
-      const { best, reason } = rating;
+      const { reason } = rating;
       const source = sourceOf(rating, before, after);
       const disputes = conflictDetails(before, after, move);
       const conflict = !!disputes.conflictReason;
       const details = trace(analysis, search, points, moves, k, conflict);
+      // The exact distance conditional on a move can be compared even
+      // when the global optimum is unknown. Do not assign a grade for it.
+      if (!conflict && reason === 'proven' && !before.solved && after.winner === before.side &&
+          Number.isInteger(after.distance)) {
+        const faster = details.proofs.filter(p => p.index !== move && p.proven === before.side &&
+          p.proofType === 'exact' && p.pv.length < after.distance + 1)
+          .sort((a, b) => a.pv.length - b.pv.length || a.index - b.index)[0];
+        if (faster) {
+          rating.best = faster.index;
+          rating.fasterDistance = faster.pv.length;
+        }
+      }
+      const { best } = rating;
       const confidence = source === 'exact' ? 'exact' :
         source === 'proof' || source === 'tactical' ? 'proof' :
         reason === 'exchange' || reason === 'opening' ? 'opening' :
@@ -373,7 +396,8 @@
       const choice = details.proofs.find(c => c.index === best) || details.candidates.find(c => c.index === best) ||
         (search?.actual?.index === best ? search?.actual : null);
       let pv = best === undefined ? [] : [best];
-      if (before.best === best && before.pv?.length) pv = before.pv;
+      if (rating.fasterDistance) pv = choice.pv;
+      else if (before.best === best && before.pv?.length) pv = before.pv;
       else if (reason === 'proven' && best === move) pv = [move, ...(after.pv || [])];
       else if (choice?.pv?.[0] === best && choice?.pv) pv = choice.pv;
       else if (search?.best?.index === best && search?.best?.pv) pv = search.best.pv;

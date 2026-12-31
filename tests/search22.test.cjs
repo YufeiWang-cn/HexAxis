@@ -62,10 +62,17 @@ test('two exact children survive an interrupted parent in either cache order', t
         }
         if (!swap) {
           const moves = opening.map(map).concat(played);
-          const results = Array(moves.length + 1).fill(null);
-          results[opening.length] = { ...r, ms: timeMs };
-          assert.ok(validate({ moves, size: 5, pieRule: false }, { results, checks: null,
-            checked: [], status: 'paused', checkPlan: null, budgetMs: 350, auto: false }));
+          const restore = answer => validate({ moves, size: 5, pieRule: false }, {
+            results: Array(moves.length + 1).fill(null).with(opening.length, { ...answer, ms: answer.budgetMs }),
+            checks: null, checked: [], status: 'paused', checkPlan: null, budgetMs: 350, auto: false
+          });
+          // A zero-budget cache lookup cannot masquerade as a 350 ms
+          // measurement. Interrupt a real 350 ms request on the first tick.
+          if (!timeMs) assert.equal(restore(r), null);
+          timer.step = 350;
+          const saved = restore(timeMs ? r : search(before, 5, side, { ...opts, timeMs: 350, played }));
+          assert.ok(saved);
+          assert.deepEqual(saved.results[opening.length].played, r.played);
         }
       }
     }

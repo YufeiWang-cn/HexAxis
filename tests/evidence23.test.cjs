@@ -27,10 +27,10 @@ function restore(m, parent, child = null) {
     results, status: 'paused', budgetMs: 350, auto: false, checks: null, checked: [], checkPlan: null
   }));
 }
-function search(m, k, analysis = true) {
+function search(m, k, analysis = true, timeMs = 5000) {
   const { cells, side } = rules.replay(5, m.moves.slice(0, k), false);
   return { ...ai.chooseMove(cells, 5, side, {
-    analysis, timeMs: 5000, level: analysis ? 'hard' : 'normal', played: analysis ? m.moves[k] : undefined
+    analysis, timeMs, level: analysis ? 'hard' : 'normal', played: analysis ? m.moves[k] : undefined
   }), ms: 1 };
 }
 
@@ -155,7 +155,7 @@ test('candidate-only facts cannot be contradicted by later proofs, played choice
 
 test('a missing or altered child source cannot certify itself through a parent with a different winning move', () => {
   const m = match('C2.A4.D4.C5.D5.A1.C4.A2.B5.A3.C1.E2.B1.E5.E4', 14);
-  const ledger = book(), parent = search(m, 14), child = search(m, 15), weak = estimate(12);
+  const ledger = book(), parent = search(m, 14, true, 350), child = search(m, 15), weak = estimate(12);
   ledger.collect(m, 15, child);
   const amended = ledger.resolve(m, 14, parent);
   const reload = restore(m, amended, weak);

@@ -390,6 +390,29 @@ async function evidenceChecks(browser, base) {
       await page.click('#lang');
     }
 
+    // At 34 open cells Blue can win with D6. The actual E3 instead
+    // leaves Red a verified virtual connection on the 33-cell child.
+    await fixture('7.0.F1.C1.D2.A3.D3.B3.G3.B4.E4.C5.D5.F5.F6.C6.E7.E3', .1, true);
+    await scan();
+    for (const en of [false, true]) {
+      if (en) await report();
+      const turn = el('.audit-turns [data-turn="16"]');
+      await turn.click();
+      await el('#evidence16').waitFor();
+      const detail = await el('#evidence16').textContent();
+      assert.match(detail, en ? /Played move checkE3.*34 → 33 open cells.*Red wins/ :
+        /实战着补查E3.*34 → 33 空格.*红方必胜/);
+      assert.match(detail, en ? /Winning to losing.*D6/ : /胜局转败.*D6/);
+      await sourceShot(en ? 'review34-en' : 'review34');
+      const saved = page.waitForEvent('download');
+      await page.click('#exportReport');
+      const html = await readFile(await (await saved).path(), 'utf8');
+      assert.match(html, en ? /Played move check E3.*34 → 33 open cells.*Red wins/ :
+        /实战着补查 E3.*34 → 33 空格.*红方必胜/);
+      await close();
+      await page.click('#lang');
+    }
+
     await fixture('7.0.C1.A1.A2.E1.B2.G2.E2.B3.F2.E3.A3.F3.D3.A5.A7.C6.C7.D7.B1', .5, true);
     const counts = async () => {
       await el('#exportReport:enabled').waitFor();
@@ -414,10 +437,99 @@ async function evidenceChecks(browser, base) {
       assert.doesNotMatch(await el('#evidence18').textContent(), /胜局转败|已证败着|红方必胜|蓝方必胜/);
       await close();
     }
-    console.log('PASS bilingual child proof navigation, export and scan evidence removal');
+    // Reuse a single worker to guarantee warm exact children near the end.
+    await ctx.addInitScript(() => Object.defineProperty(navigator, 'hardwareConcurrency', { value: 1 }));
+    await fixture('5.0.B2.D1.D2.B3.E3.D3.A4.B4.D4.C4.E4.C5.A5.B1.E1.A1.C1', .5, true);
+    await scan();
+    for (const restore of [false, true]) {
+      if (restore) {
+        await page.reload();
+        await page.click('#first');
+        await study();
+        await report();
+        await page.waitForFunction(() => document.querySelector('#scanStatus').textContent.includes('深算完成'));
+      }
+      for (const step of [16, 17]) {
+        const label = await el('.audit-turns [data-turn="' + step + '"]').getAttribute('aria-label');
+        assert.match(label, /实战已证/);
+        assert.doesNotMatch(label, /实战着直接证明/);
+      }
+      await close();
+    }
+    console.log('PASS bilingual 33/34 child proof navigation, export, exact-cache sources and scan evidence removal');
     console.log('PASS report and live rankings, variation tree, dual proofs, bilingual export and narrow screens');
     assert.deepEqual(errors, []);
     console.log('PASS shortest win, played-move audit, child evidence, source filters, scan-to-compare, hints and position reuse');
+  } finally { await ctx.close(); }
+}
+
+// Compare a sibling's independently saved report before and after the
+// stronger branch is cleared. Each navigation passes through the real UI.
+async function branchIsolation(browser, base) {
+  const ctx = await browser.newContext({ locale: 'zh-CN', reducedMotion: 'reduce', viewport: desktop });
+  try {
+    await ctx.addInitScript(() => Object.defineProperty(navigator, 'hardwareConcurrency', { value: 1 }));
+    const prefix = '7.0.A1.C1.G1.E1.A2.F2.B3.A3.C4.G5.G4.A6.F5.B6.E6.F6.A7.B7.E7.C7.F7.';
+    const worker = await readFile(join(root, 'src', 'worker.js'), 'utf8');
+    await ctx.route('**/src/worker.js', route => route.fulfill({ contentType: 'text/javascript',
+      body: worker.replace('const result = search', `
+        let clock = 0;
+        const step = options.timeMs === 350 ? 1.3 : .1;
+        Object.defineProperty(performance, 'now', { configurable: true, value: () => clock += step });
+        const result = search`) }));
+    const counts = async page => {
+      await page.waitForSelector('#exportReport:enabled');
+      await page.waitForSelector('.audit [data-group=confirmed]');
+      return (await page.locator('.audit [data-group] b').allTextContents()).map(Number);
+    };
+    async function visit(page, move, saved = true) {
+      await page.goto(base + '#pos=' + prefix + move);
+      await page.waitForFunction(() => document.querySelectorAll('#board .taken').length === 22);
+      await page.click('#first');
+      await page.click('#study');
+      await page.waitForSelector('#choices button');
+      await page.click('#reportOpen');
+      await page.waitForSelector('#runScan:enabled');
+      if (saved) await page.waitForFunction(() => document.querySelector('#scanStatus').textContent.includes('深算完成'));
+      return counts(page);
+    }
+    async function scan(move, budget) {
+      const page = await ctx.newPage();
+      await visit(page, move, false);
+      await page.selectOption('#scanLimit', budget);
+      await page.locator('#verifyTurns').setChecked(budget === '800');
+      await page.click('#runScan');
+      await page.waitForFunction(() => document.querySelector('#scanStatus').textContent.includes('深算完成') &&
+        document.querySelector('#archiveInfo').textContent.includes('已保存'), null, { timeout: 45000 });
+      const result = await counts(page);
+      await page.close();
+      return result;
+    }
+    const sibling = await scan('B1', '350');
+    const page = await ctx.newPage();
+    await visit(page, 'B1');
+    await page.keyboard.press('Escape');
+    const expected = await visit(page, 'G2', false);
+    await page.close();
+    const stronger = await scan('G2', '800');
+    assert.ok(stronger[0] > sibling[0] && stronger[0] > expected[0]);
+    const shared = await ctx.newPage();
+    await visit(shared, 'G2');
+    await shared.keyboard.press('Escape');
+    const borrowed = await visit(shared, 'B1');
+    assert.ok(borrowed[0] > sibling[0]);
+    await shared.keyboard.press('Escape');
+    await visit(shared, 'G2');
+    await shared.click('#forgetScan');
+    await shared.waitForFunction(() => document.querySelector('#scanStatus').textContent.includes('整局快评'));
+    assert.deepEqual(await counts(shared), expected);
+    await shared.keyboard.press('Escape');
+    for (const tab of [shared, await ctx.newPage()]) {
+      assert.deepEqual(await visit(tab, 'B1'), sibling);
+      await tab.keyboard.press('Escape');
+      assert.deepEqual(await visit(tab, 'G2', false), expected);
+    }
+    console.log('PASS branch evidence is removed on clear, revisit and in a new tab', { sibling, expected, borrowed });
   } finally { await ctx.close(); }
 }
 
@@ -1257,6 +1369,7 @@ async function main() {
     finally { await mobile.close(); }
     assert.deepEqual(errors, []);
     await evidenceChecks(browser, base);
+    await branchIsolation(browser, base);
     console.log('PASS storage errors, AI recovery, isolated demo and offline fallback');
   } finally {
     server.close();

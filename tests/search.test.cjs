@@ -144,7 +144,7 @@ test('exact symmetric roots reuse all choices, legal paths and the winner at zer
       assert.deepEqual(cached.pv, original.pv.map(map));
       assert.deepEqual(cached.candidates, original.candidates.map(c =>
         ({ index: map(c.index), score: c.score, pv: c.pv.map(map),
-          proven: exchange ? other(c.proven) : c.proven, proofType: 'exact' })));
+          proven: exchange ? other(c.proven) : c.proven, proofType: 'exact', reusedProof: true })));
       for (const { score, pv } of cached.candidates) {
         const testBoard = board.slice();
         let player = turn;
@@ -164,7 +164,7 @@ test('exact symmetric roots reuse all choices, legal paths and the winner at zer
     }
     const again = search(cells, 5, side, { timeMs: 0, analysis: true });
     assert.deepEqual(again.pv, original.pv);
-    assert.deepEqual(again.candidates, original.candidates);
+    assert.deepEqual(again.candidates, original.candidates.map(c => ({ ...c, reusedProof: true })));
   }
 });
 
@@ -184,7 +184,8 @@ test('a same-root principal line wins ties when a rotated analysis supplies extr
   assert.equal(enriched.nodes, 0);
   assert.deepEqual(enriched.pv, direct.pv);
   assert.deepEqual(enriched.candidates.map(c => c.index), [20, 21]);
-  assert.deepEqual(search(rotated, 5, side, { analysis: true, timeMs: 0 }).candidates, full.candidates);
+  assert.deepEqual(search(rotated, 5, side, { analysis: true, timeMs: 0 }).candidates,
+    full.candidates.map(c => ({ ...c, reusedProof: true })));
 });
 
 test('a symmetric ranking preserves the local PV for the recorded move as well as the shortlist', () => {
@@ -427,7 +428,7 @@ test('partial analysis preserves an exact main line until a full shortlist is av
     assert.ok(cached.stats.reused);
     assert.equal(cached.nodes, 0);
     assert.deepEqual(cached.pv, expected[0].pv);
-    assert.deepEqual(cached.candidates, expected);
+    assert.deepEqual(cached.candidates, expected.map(c => ({ ...c, reusedProof: true })));
   }
   assert.equal(search(cells, 5, 2, { timeMs: 0 }).candidates.length, 1);
 });

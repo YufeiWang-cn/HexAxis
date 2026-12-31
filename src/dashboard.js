@@ -108,8 +108,9 @@
       entry('playedAudit', t('confidence_' + row.moveStatus));
     }
     const child = row.childReview;
-    if (child) entry('childReview', name(child.index) + ' · ' + t('childWindow') + ' · ' +
-      t(child.proven ? 'proven' + child.proven : 'unverified') + ' · ' +
+    if (child) entry('childReview', name(child.index) + ' · ' + (child.remaining + 1) + ' → ' +
+      child.remaining + ' ' + t('childWindow') + ' · ' +
+      t(child.proven ? 'proven' + child.proven : child.stop ? 'child_' + child.stop : 'unverified') + ' · ' +
       child.nodes.toLocaleString() + ' ' + t(child.nodes === 1 ? 'oneNode' : 'nodes'));
     if (Number.isFinite(row.rawPlayedScore) && row.proofs.some(p => p.index === row.move)) {
       entry('rawPlayed', name(row.move) + ' · ' + (row.rawPlayedScore > 0 ? '+' : '') + row.rawPlayedScore);
@@ -294,12 +295,17 @@
       const events = [row.missedWin && 'missedWin', row.missedBlock && 'missedBlock', row.lostWin && 'lostWin'].filter(Boolean);
       const history = t('lineScore') + ' ' + row.before + ' → ' + row.after;
       const title = events.length ? events.map(t).join(' · ') : t(row.reason);
-      const hint = row.reason === 'proven' ? 'keptWinHint' : row.reason === 'alreadyLost' ? 'noChoiceHint' : '';
+      const hint = row.fasterDistance ? 'fasterHint' :
+        row.reason === 'proven' ? 'keptWinHint' : row.reason === 'alreadyLost' ? 'noChoiceHint' : '';
       const score = row.source === 'deep' ? '<p>' + t('depth') + ' ' + row.depth + ' · ' +
         t('played') + ' ' + row.playedScore + ' · ' + t('best') + ' ' + row.bestScore + ' · Δ' + row.gap +
         ' ' + t('searchUnits') + '</p>' : '';
       const recheck = changes(row, name);
-      const distance = Number.isInteger(row.beforeDistance) && Number.isInteger(row.afterDistance) ?
+      const distance = row.fasterDistance ?
+        '<p class="distance-note">' + t('fasterLine') + ' ' + name(row.best) + ' · ' + row.fasterDistance +
+        ' ' + t('plies') + '　' + t('played') + ' ' + name(row.move) + ' · ' + (row.afterDistance + 1) +
+        ' ' + t('plies') + '</p>' :
+        Number.isInteger(row.beforeDistance) && Number.isInteger(row.afterDistance) ?
         '<p class="distance-note">' + t('distanceBest') + ' ' + row.beforeDistance + ' · ' +
         t('distancePlayed') + ' ' + (row.afterDistance + 1) + (row.lossOfTempo > 0 ?
           ' · ' + t(row.afterDistance + 1 > row.beforeDistance ? 'winDelayed' : 'defenseLost') +

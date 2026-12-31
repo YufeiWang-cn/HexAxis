@@ -94,7 +94,8 @@ test('an interrupted reranking keeps the played exact child beside a play-only c
   assert.equal(partial.index, cached.index);
   assert.equal(partial.solved, true);
   assert.equal(partial.candidates.length, 1);
-  assert.deepEqual(partial.played, { index: 0, proven: 2, score: -999996, pv: [0, 22, 19, 24], proofType: 'exact' });
+  assert.deepEqual(partial.played, { index: 0, proven: 2, score: -999996, pv: [0, 22, 19, 24],
+    proofType: 'exact', reusedProof: true });
   assert.deepEqual(zero.played, partial.played);
   assert.ok(partial.stats.reused > 0);
   validate(cells, side, partial);

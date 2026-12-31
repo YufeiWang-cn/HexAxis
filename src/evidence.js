@@ -62,11 +62,17 @@
     // A fixed first move need not be optimal, but its exact continuation
     // must be optimal from the opponent's board, including off-list moves.
     const board = Uint8Array.from(cells);
-    const root = line.solved && tacticalConflict(board, side, line.proven, line.pv.length);
-    board[line.index] = side;
-    const child = tacticalConflict(board, 3 - side, line.proven, line.pv.length - 1);
-    if (root === 'winner' || child === 'winner') return 'winner';
-    return root || child || (line.score === score ? null : 'distance');
+    for (let i = 0; i < line.pv.length - 1; i++) {
+      if (i || line.solved) {
+        const reason = tacticalConflict(board, side, line.proven, line.pv.length - i);
+        // After an avoidable delay the rest of the line no longer
+        // represents optimal play. Its tactics cannot refute the root.
+        if (reason) return reason;
+      }
+      board[line.pv[i]] = side;
+      side = 3 - side;
+    }
+    return line.score === score ? null : 'distance';
   }
 
   function validExact(line, cells, side) {
@@ -108,8 +114,12 @@
   function certified(result, index) {
     if (!result || result.conflict || !Number.isInteger(index)) return null;
     let best = null;
-    for (const p of [proofOf(result, index), result.played, result, result.candidates?.find(c => c.index === index)]) {
-      if (p?.index === index && p.proven && (!best || stronger(p, best))) best = p;
+    // A complete proof reserves proofs[] for independent replies. Its raw
+    // search may contain a better demonstration of the same outcome.
+    for (const r of result.allReplies && result.raw ? [result, result.raw] : [result]) {
+      for (const p of [proofOf(r, index), r.played, r, r.candidates?.find(c => c.index === index)]) {
+        if (p?.index === index && p.proven && (!best || stronger(p, best))) best = p;
+      }
     }
     return best;
   }
@@ -389,7 +399,10 @@
           contradicts(result, p)) return quarantine(best, other);
       if (differentDistance(prior, p) || differentDistance(played, p) ||
           result.index === p.index && differentDistance(result, p)) return quarantine(best, other, 'distance');
-      if (!prior || stronger(p, prior)) {
+      // The sorted reply set is one certificate. Replacing just one
+      // dependency with a longer illustration could invalidate its proof.
+      // Keep the search in raw and the display line in played instead.
+      if (!prior || !result.allReplies && stronger(p, prior)) {
         const proofs = (result.proofs || []).filter(v => v !== prior);
         result = { ...result, proofs: [...proofs, p] };
       }
@@ -515,7 +528,9 @@
     }
     function childOf(base, index) {
       const id = base + '.' + index;
-      return dependencies.get(id) === base ? undefined : positions.get(id);
+      const edge = dependencies.get(id);
+      // A collective proof cannot be exported as a single child record.
+      return edge?.source === base || edge?.replies ? undefined : positions.get(id);
     }
     function checkBoard(m, k, result) {
       if (!result?.proven && !result?.played?.proven && !result?.proofs?.length &&
@@ -552,7 +567,9 @@
       // dependent root may be a refutation at its own parent, two plies up.
       const affected = new Set([id]);
       for (const invalid of affected) {
-        for (const [dependent, source] of dependencies) if (source === invalid) affected.add(dependent);
+        for (const [dependent, edge] of dependencies) {
+          if (edge.source === invalid || edge.replies?.includes(invalid)) affected.add(dependent);
+        }
       }
       for (const invalid of affected) {
         positions.delete(invalid);
@@ -619,8 +636,9 @@
       }
       return reason;
     }
-    function storeRoot(id, root, source, direct = false) {
-      if (revoked(id, root) || source && (blocked.has(source) || withdrawn.has(source))) return false;
+    function storeRoot(id, root, source, direct = false, replies) {
+      const stale = key => blocked.has(key) || withdrawn.has(key);
+      if (revoked(id, root) || source && stale(source) || replies?.some(stale)) return false;
       if (blocked.has(id)) return challenge(id, root);
       const old = positions.get(id);
       if (old && old.proven !== root.proven) return isolate(id);
@@ -633,7 +651,7 @@
       positions.set(id, root);
       indexChild(id, true);
       withdrawn.delete(id);
-      if (source) dependencies.set(id, source);
+      if (source) dependencies.set(id, { source, replies });
       else dependencies.delete(id);
       trim(positions, 340);
       // A child received after its parent can also contradict a move-only
@@ -732,7 +750,11 @@
             Object.assign(proof.candidates[0], edge);
           }
         }
-        changed = storeRoot(prefix(m, k), proof, source) || changed;
+        // An all-replies loss is built on demand, so there is no position
+        // entry connecting it to its supporting children. Bind its consumer
+        // to every imported reply, including responses outside the PV.
+        const replies = points[point.inferredFrom]?.replySources?.map(i => source + '.' + i);
+        changed = storeRoot(prefix(m, k), proof, source, false, replies) || changed;
       }
       return changed;
     }
@@ -751,6 +773,10 @@
     function retract(base, result, m, k) {
       let board;
       function invalid(line) {
+        // A sibling can carry the same derived root without a local step
+        // number. A stale copy must not restore a withdrawn continuation.
+        if (withdrawn.has(base) && (line?.inferredFrom != null ||
+            line?.shared && line.proofType === 'continuation' && !line.allReplies)) return true;
         if (!line?.fromChild) return false;
         if (revoked(base, line)) return true;
         if (!m) return false;
@@ -807,7 +833,8 @@
         updated = mergeLines(result, { proofs: [...lines.values()], played });
         if (updated.conflict) return updated;
       }
-      for (const line of childLines(base)) {
+      const children = [...childLines(base)];
+      for (const line of children) {
         const { index } = line, prior = certified(updated, index);
         if (prior && prior.proven !== line.proven) return quarantine(updated, line);
         if (differentDistance(prior, line)) return quarantine(updated, null, 'distance');
@@ -817,6 +844,9 @@
       }
       if (updated.solved || !updated.candidates?.length) return updated;
       const facts = [...(updated.proofs || []), updated.played, ...updated.candidates].filter(p => p?.proven);
+      // Display preferences can hide an independent source. Reconstruct
+      // a complete proof from the ledger, not the displayed ranking alone.
+      const completeLoss = () => lossRoot(m, k, [...facts, ...children, ...(lines?.values() || [])]);
       if (!facts.length) return updated;
       const win = winningChoice(facts);
       if (updated.proven) {
@@ -825,7 +855,7 @@
           return adjustedHead(updated, { ...fact, raw: measurement(updated), proofs: updated.proofs, played: updated.played });
         }
         if (updated.score < 0) {
-          const loss = lossRoot(m, k, facts);
+          const loss = completeLoss();
           if (loss?.solved) return promote(updated, loss);
         }
         return updated;
@@ -844,7 +874,7 @@
         // remains available in raw. Solved losses returned above already
         // have their optimal defense.
         if (!available.size) {
-          const loss = lossRoot(m, k, facts);
+          const loss = completeLoss();
           if (loss) return promote(updated, loss);
           // Nothing is unverified. Keep the refutations available for
           // inspection without manufacturing a new outside choice.
@@ -876,7 +906,7 @@
         const win = winningChoice(lines);
         root = win ? winRoot(m, k, win) : lossRoot(m, k, lines);
       }
-      const source = dependencies.get(base);
+      const source = dependencies.get(base)?.source;
       if (source && k < m.moves.length && source === prefix(m, k + 1)) root = { ...root, inferredFrom: k + 1 };
       if (source && k && source === prefix(m, k - 1)) root = { ...root, inferredFrom: k - 1 };
       return resolve(m, k, prefer(root, branches.get(key(m, k))));
