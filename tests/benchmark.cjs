@@ -510,6 +510,67 @@ for (const [group, calls, wins, unique, played, both, ceiling] of [
   assert.ok(c.childNodes > 0 && c.childNodes <= ceiling);
 }
 
+// Keep individual placement and per-position floors alongside aggregate
+// coverage. Gaining an easy proof must not mask a lost difficult one.
+const v28 = require('./strength28.cjs').measure(ai);
+const races = Object.values(v28.races);
+const sum28 = key => races.reduce((n, r) => n + r[key], 0);
+assert.equal(sum28('calls'), 165);
+assert.equal(sum28('hits'), 165);
+assert.ok(sum28('roots') >= 115 && sum28('played') >= 158 && sum28('both') >= 111);
+assert.ok(sum28('bits') > 0 && sum28('bits') <= 5500000);
+console.log('v2.8.0 middlegame', JSON.stringify(v28.races));
+
+const floors28 = {
+  audit34: { expected: [2210, 1462, 2139, 2107, 31], ceiling: 145000,
+    misses: {
+      5440707: [4, 10, 20, 32, 33, 34, 38, 39, 41, 43, 44, 45, 47, 48],
+      5440903: [2, 12],
+      5440906: [12, 20],
+      5440911: [49, 58, 66, 75, 76],
+      5440913: [14, 15, 23],
+      5440916: [0, 1, 3, 5, 8, 9, 10, 11, 15, 16, 19, 23, 24, 37, 45, 46, 47, 49, 64, 69, 70, 71, 72, 77, 80],
+      5441132: [3, 16, 17, 22, 31, 36, 46, 51, 60, 66, 67, 78, 106, 108, 109, 110, 116],
+      5441343: [7, 43, 96]
+    },
+    incomplete: { 5440707: 14, 5440903: 34, 5440906: 2, 5440911: 5, 5440913: 3, 5440916: 25, 5441132: 17, 5441343: 3 } },
+  audit35: { expected: [2135, 1400, 2079, 1942, 35], ceiling: 79000,
+    misses: {
+      5451132: [35],
+      5451322: [0, 10, 14, 15, 36, 39, 52, 54, 57, 59, 60, 64, 68, 70, 76, 81, 91, 92, 94, 97, 102, 109, 114, 120, 121, 130, 140, 153, 166],
+      5451341: [3, 4, 7, 16, 22, 27, 31, 51, 52, 56, 60, 67, 68, 80, 83, 92, 106, 112, 115, 117, 118, 136, 138, 142, 154, 165]
+    },
+    incomplete: { 5450719: 34, 5450920: 34, 5451132: 35, 5451322: 29, 5451335: 35, 5451341: 26 } },
+  holdout35: { expected: [2065, 1540, 2058, 1995, 37], ceiling: 35000,
+    misses: {
+      8450914: [50],
+      8451124: [32, 43, 70],
+      8451311: [50, 58, 62]
+    },
+    incomplete: { 8450914: 35, 8451124: 32, 8451311: 3 } },
+  small35: { expected: [280, 140, 280, 280, 232], ceiling: 1000,
+    misses: {},
+    incomplete: {  } }
+};
+for (const [name, floor] of Object.entries(floors28)) {
+  const { sizes, kinds, misses, incomplete, ...row } = v28[name];
+  console.log('v2.8.0', name, JSON.stringify(row));
+  const [calls, winnable, proven, both, unknown] = floor.expected;
+  assert.deepEqual([row.calls, row.hits, row.winnable, row.unknown], [calls, winnable, winnable, unknown]);
+  assert.ok(row.played >= proven && row.both >= both, name);
+  assert.ok(row.childNodes > 0 && row.childNodes <= floor.ceiling, name);
+  for (const [seed, missing] of Object.entries(misses)) {
+    for (const move of missing) assert.ok(floor.misses[seed]?.includes(move), name + '/' + seed + '/' + move);
+  }
+  for (const [seed, count] of Object.entries(incomplete)) {
+    assert.ok(count <= (floor.incomplete[seed] || 0), name + '/' + seed + ' paired proofs');
+  }
+  for (const split of [sizes, kinds]) {
+    assert.equal(Object.values(split).reduce((sum, item) => sum + item.calls, 0), calls);
+    for (const item of Object.values(split)) assert.equal(item.hits, item.winnable);
+  }
+}
+
 // Timed runs report actual proof coverage separately. Wall-clock pressure
 // may leave a result unproved, but a claimed win must always be correct.
 // The two 5x5 winning sets were computed by independent exhaustive search.

@@ -1,12 +1,12 @@
 [![HexAxis · 纵横](docs/cover.svg)](https://yufeiwang-cn.github.io/HexAxis/)
 
-<p align="center"><a href="https://yufeiwang-cn.github.io/HexAxis/"><strong>Play Hex</strong></a> · <a href="https://yufeiwang-cn.github.io/HexAxis/?puzzle=1"><strong>Solve move 27</strong></a> · <a href="https://yufeiwang-cn.github.io/HexAxis/?puzzle=1&amp;analysis=11"><strong>Try analysis</strong></a> · <a href="https://yufeiwang-cn.github.io/HexAxis/?puzzle=1&amp;analysis=23&amp;report=1"><strong>Game report</strong></a> · <a href="https://github.com/YufeiWang-cn/HexAxis/archive/refs/tags/v2.7.0.zip">Download v2.7.0</a> · <a href="README.md">简体中文</a></p>
+<p align="center"><a href="https://yufeiwang-cn.github.io/HexAxis/"><strong>Play Hex</strong></a> · <a href="https://yufeiwang-cn.github.io/HexAxis/?puzzle=1"><strong>Solve move 27</strong></a> · <a href="https://yufeiwang-cn.github.io/HexAxis/?puzzle=1&amp;analysis=11"><strong>Try analysis</strong></a> · <a href="https://yufeiwang-cn.github.io/HexAxis/?puzzle=1&amp;analysis=23&amp;report=1"><strong>Game report</strong></a> · <a href="https://github.com/YufeiWang-cn/HexAxis/archive/refs/tags/v2.8.0.zip">Download v2.8.0</a> · <a href="README.md">简体中文</a></p>
 
 **HexAxis** brings a Hex board, a local search engine and interactive game review into one browser tab. Play against the computer or a friend, find the move where the game turned, then take a different path while keeping the original game intact.
 
 The name refers to the two axes of the board. The Chinese title, **纵横**, echoes an expression for alliances built across and along geographic lines. In Hex, connecting your two edges also cuts off your opponent.
 
-**New in v2.7.0** · [What should Blue play on move 16?](https://yufeiwang-cn.github.io/HexAxis/#pos=7.0.F1.C1.D2.A3.D3.B3.G3.B4.E4.C5.D5.F5.F6.C6.E7) Only one of 34 open cells keeps the win. Pick a move, then check how it changes the outcome in the game report. [See the benchmark](#34-cell-checks-and-middlegame-picks)
+**New in v2.8.0** · [B3 or F2 for Red on move 15?](https://yufeiwang-cn.github.io/HexAxis/#pos=7.0.A3.E1.E3.A2.C4.D2.E4.E2.D5.C3.A7.G3.E7.A4) Only one of 35 open cells keeps the win. [Compare the two lines](#red-to-play-with-35-open-cells) · [See the benchmark](#35-cell-checks-and-middlegame-retests)
 
 ## Find the move that does both
 
@@ -41,6 +41,23 @@ Play **E5**. Red joins E4 to D6 and connects the two red borders. If red plays e
 [![The five-ply win for Blue after A4, with all twelve choices grouped by winner](docs/certificates-en.png)](https://yufeiwang-cn.github.io/HexAxis/#pos=5.0.C2.B4.A5.D5.D4.C1.E2.A1.B1.D3.E3.C5.B3.B2)
 
 [See the B2 line in Chinese](docs/certificates.png)
+
+</details>
+
+## Red to play with 35 open cells
+
+[Try move 15 on the 7 × 7 board](https://yufeiwang-cn.github.io/HexAxis/#pos=7.0.A3.E1.E3.A2.C4.D2.E4.E2.D5.C3.A7.G3.E7.A4). Red needs to connect top to bottom. B3 sits close to A3 and C4, while F2 is far from Red’s stones. Which move keeps the win?
+
+<details>
+<summary><strong>Reveal the only winning move and compare the reply</strong></summary>
+
+Only [F2](https://yufeiwang-cn.github.io/HexAxis/#pos=7.0.A3.E1.E3.A2.C4.D2.E4.E2.D5.C3.A7.G3.E7.A4.F2) wins for Red. After [B3](https://yufeiwang-cn.github.io/HexAxis/#pos=7.0.A3.E1.E3.A2.C4.D2.E4.E2.D5.C3.A7.G3.E7.A4.B3), Blue has a winning line starting at G1. The [independent solver](tests/corpus28.cjs) checked all 35 choices on synthetic position `6450800`.
+
+Open the B3 branch, return to the start, then open the full report under Analysis. Select 350 ms per move, turn off automatic rechecks and run deep review. Select **15** in the played-move panel to compare both lines. **35 → 34** means the engine placed B3 on a copy and checked the 34-cell position with Blue to play. The verdict “Winning to losing” requires evidence for both positions.
+
+[![Move 15 in deep review. F2 keeps Red’s win and B3 gives Blue a winning line.](docs/review35-en.png)](https://yufeiwang-cn.github.io/HexAxis/#pos=7.0.A3.E1.E3.A2.C4.D2.E4.E2.D5.C3.A7.G3.E7.A4.B3)
+
+The screenshot uses a fixed-step clock. Your device may prove the result another way or leave the move unresolved within the budget.
 
 </details>
 
@@ -260,12 +277,22 @@ Switching resets unsaved trials. Use **Save line** to keep a branch. Each search
 [See the Chinese interface](docs/verification.png)
 
 - **Move numbers** · Green means verified, amber means unverified and red flags a conflict. Select a number to open its explanation and move the plot cursor. If a filter hides the move, the list switches back to **All**.
-- **Direct proof** · Only a proof obtained by the selected search counts as direct, including a 33- or 34-cell check during that call. The report distinguishes exact cache hits, reused positions, merged proofs and neighboring positions. When two wins have verified lengths, the report can show the faster known line while withholding a grade until the global optimum is proven.
+- **Direct proof** · Only a proof obtained by the selected search counts as direct, including checks at 33–35 open cells during that call. The report distinguishes exact cache hits, reused positions, merged proofs and neighboring positions. When two wins have verified lengths, the report can show the faster known line while withholding a grade until the global optimum is proven.
 - **Both positions proven** · Check whether the winner changed between the two positions. A move can pass both filters, so the counts overlap. Both exclude conflicts and swaps. The HTML export preserves these counts.
 - **Verification and grading** · Knowing the winner after a move can verify its outcome. Grading a change of winner also requires evidence about the position before the move. A win can be known while its shortest distance remains open. Swap decisions are excluded. The final position helps verify the last move without adding another turn.
 - **Open questions** · Filter by **Unverified** to see where the outcome remains open. Conflicts suspend grading. The report and offline HTML locate each disagreement before, after or across the move. Disputed winners take priority over disputed distances.
 - **Refuted picks** · If every ranked move loses, the engine can offer an unverified move outside the shortlist. The report keeps the first search for inspection and drops its stability and score gap. For multiple exact winning choices, hints prefer the shortest known win and break ties by coordinate. When every legal move independently loses, the parent can be declared lost. Deriving the longest defense from those moves requires all their exact distances.
-- **Restoring a review** · The archive checks the played move, evidence source and budget against the first pass. Each branch saves its own searches and explicitly adopted analyses. Shared evidence is combined for display. Clearing one review leaves other branches’ independent proofs intact. **Run deep review again after upgrading to v2.7.0.** Saved games and notes carry over.
+- **Temporary evidence** · Live analysis and related branches can refresh a report. The page and exported HTML separate the saved count, extra moves verified here and affected records. A matching measurement also identifies the source and budget. Reopening the branch can show just its own saved batch.
+- **Proof dependencies** · To declare a loss, the evidence must cover every possible defense. A branch borrowing this conclusion carries its dependencies. Evicting or withdrawing a source retracts the dependent claims and preserves independent searches. One immediate threat can still be blocked, so it cannot establish a forced loss in two plies.
+- **Restoring a review** · The archive checks the played move, evidence source and budget against the first pass. Pausing and freezing the recheck plan use the same validation rules. Manual adoption binds the candidates, budget and position reuse to the accepted measurement. Each branch saves its own searches and explicitly adopted analyses. Shared evidence is combined for display. Clearing one review leaves other branches’ independent proofs intact. **Run deep review again after upgrading to v2.8.0.** Saved games and notes carry over.
+
+### What will survive a reload?
+
+[Open this branch](https://yufeiwang-cn.github.io/HexAxis/#pos=7.0.A1.C1.G1.E1.A2.F2.B3.A3.C4.G5.G4.A6.F5.B6.E6.F6.A7.B7.E7.C7.F7.G2) and inspect move 21. In the example below, the saved 350 ms batch verified one move. Live analysis at 800 ms established that Red lost a win by playing F7. The page now shows two verified moves, one with both positions proven. The summary separates the saved and live counts, and each affected row identifies its source.
+
+[![Move 21 with the saved batch, live evidence and their separate search budgets](docs/temporary-en.png)](docs/temporary-en.png)
+
+Reloading restores the saved batch. Export the current HTML report to keep a copy of the temporary conclusions and their sources. The screenshot uses the fixed-step clock in the [browser regression](tests/v28-browser.cjs).
 
 ### Follow the evidence
 
@@ -370,7 +397,9 @@ Tactical checks cover immediate wins, forced blocks, forks and double bridges wi
 
 - **With 27–32 cells open** · The first two iterations reserve time for proving outcomes. With 27 open cells and a moderate setup cost, the static leader gets a short probe of up to 4,096 visits before the second iteration revises the ranking. With 12 or more mandatory defenses, try a proven counter as a candidate and check it independently for the other color. Normally the engine checks up to six choices. Smaller defense sets can be checked in full.
 - **Checking the played move** · With 27–32 cells open, analysis can resume the actual move for up to 131,072 visits before deepening an unresolved position. Once the root is proven, the check can take up to 55% of the remaining time, capped at 256 ms and 262,144 visits within the shared allowance. After 160,000 entries a child table reserves space for branching decisions. At 262,144 entries the engine stops resuming that instance.
-- **With 33 or 34 cells open** · After depth two or at the end of a search, analysis can check an unresolved move once on a private copy with 32 or 33 cells left, even if the root is unresolved. The check needs over 8 ms left and uses at most half the remaining time. Its limits grow from 90 ms and 32,768 bitboard visits at 350 ms to 180 ms and 65,536 visits at 2,000 ms. It shares the overall work allowance and uses at most 50 ms when at most 8,192 visits remain.
+- **With 33–35 cells open** · After depth two or at the end of a search, analysis can check an unresolved move once on a private copy with 32–34 cells left, even if the root is unresolved. The check needs over 8 ms left and uses at most half the remaining time. Its limits grow from 90 ms and 32,768 bitboard visits at 350 ms to 180 ms and 65,536 visits at 2,000 ms. It shares the overall work allowance and uses at most 50 ms when at most 8,192 visits remain.
+- **Critical replies** · The engine checks a forced block or up to nine mandatory defenses from intersecting threats. If it can only try the top two replies, one winning reply can refute the move. Failing to find one leaves the outcome open. A 33-cell child can search one reply further to reach the 32-cell frontier within the shared time and work limits.
+- **Middlegame scheduling** · With 27 cells left, play retains the first ranking. Review gives critical defenses an initial slice and can resume both the played move and a promising counter. A move seen in a refutation needs a fresh proof for the other side.
 - **Proof dependencies** · An all-replies proof keeps its independent child evidence even when a longer line is available for display. Withdrawing evidence invalidates dependent conclusions up the tree. Exact lines are checked for immediate tactical contradictions at every ply.
 
 On boards of size 9 or larger with more than 26 open cells, Hard analysis uses the fifth-best score to rule out candidates that cannot reach the shortlist. The played move keeps its full search window. With up to 13 open cells, the engine also looks for solved child positions in the cache. A winning child settles the outcome for the mover, while the fastest win still requires comparison with other moves. A losing child rules out only that choice.
@@ -393,7 +422,7 @@ The panel reports completed depth, nodes, nodes per second and elapsed time. Dep
 
 ## Run locally
 
-Unzip the [download](https://github.com/YufeiWang-cn/HexAxis/archive/refs/tags/v2.7.0.zip) and open `index.html`. The app needs no build, dependencies, account or API keys. Local files can use the full budget with an [offline worker](src/offline.js). When workers are unavailable the interface shows the 650 ms main-thread limit and keeps stronger prior results. Alternatively, serve the folder locally and open [localhost:8000](http://localhost:8000/).
+Unzip the [download](https://github.com/YufeiWang-cn/HexAxis/archive/refs/tags/v2.8.0.zip) and open `index.html`. The app needs no build, dependencies, account or API keys. Local files can use the full budget with an [offline worker](src/offline.js). When workers are unavailable the interface shows the 650 ms main-thread limit and keeps stronger prior results. Alternatively, serve the folder locally and open [localhost:8000](http://localhost:8000/).
 
 ```bash
 python -m http.server 8000 --bind 127.0.0.1
@@ -405,7 +434,7 @@ Run `npm test` on Node.js 22 or later. The [test suite](tests) compares connecti
 
 Run `npm run benchmark` to repeat the [endgame checks](tests/benchmark.cjs). Seed `20260504` generates 1,000 distinct 5×5 positions with nine cells left and no immediate win for either side. An independent exhaustive solver checks the winner, optimal distance and top grade across all **9,000 possible next moves**. There are 497 positions with both winning and losing moves, including 92 with exactly one winning move.
 
-| Hard mode on the same positions | v1.6.0 | v1.7.0 through v2.7.0 |
+| Hard mode on the same positions | v1.6.0 | v1.7.0 through v2.8.0 |
 | --- | ---: | ---: |
 | Fastest win found in 724 winning positions | 716 | 724 |
 | Longest defense found in 276 forced losses | 269 | 276 |
@@ -498,6 +527,35 @@ The [v2.4.0 benchmark](tests/strength24.cjs) covers **189 distinct 7×7 position
 
 - In a v2.4.0 checkout, run `node tests/strength24.cjs`. Add `--compare` with the v2.3.0 commit available locally. Run `node tests/corpus24.cjs` to recompute the new labels and exclusions independently. CI uses frozen labels.
 - [Search and caching](tests/search24.test.cjs) · [Evidence](tests/evidence24.test.cjs) · [Reports and export](tests/report24.test.cjs) · [Recovery](tests/archive24.test.cjs) · [Benchmark checks](tests/strength24.test.cjs) · [Browser tests](tests/browser.cjs)
+
+#### 35-cell checks and middlegame retests
+
+**Can the engine verify the move you actually played?** The [v2.8.0 benchmark](tests/strength28.cjs) requests every legal placement on each independently solved board. Each call starts cold on Hard with a 350 ms budget and 0.1 ms per clock read. Counts are requests. “Both” requires proof of the outcome before the move and after the chosen placement.
+
+| Sample | Solved / sampled | Played in v2.7.0 | Played in v2.8.0 | Both in v2.8.0 |
+| --- | ---: | ---: | ---: | ---: |
+| Two previous 34-cell sets | 136 / 192 | 4,549 / 4,624 | **4,598 / 4,624** | 4,435 |
+| Additional 34-cell set | 65 / 96 | 2,103 / 2,210 | **2,139 / 2,210** | 2,107 |
+| 35-cell audit | 61 / 96 | 1,094 / 2,135 | **2,079 / 2,135** | 1,942 |
+| Second 35-cell set | 59 / 96 | 1,014 / 2,065 | **2,058 / 2,065** | 1,995 |
+| Extra 7×7 set with 35 open cells | 8 / 240 | 208 / 280 | **280 / 280** | 280 |
+| **35-cell total** | **128 / 432** | **2,316 / 4,480 · 51.70%** | **4,417 / 4,480 · 98.59%** | **4,217** |
+
+- **34 open cells** · On the previous two sets, missing proofs fell from 75 to 26 and child nodes from 145,819 to 122,725. In the additional set, 71 moves remain unverified, 25 of them on seed 5440916. The new tests check for lost proofs per move and track paired coverage per board.
+- **35 open cells** · Both versions picked a winning move in all 3,080 winnable requests. Of 63 unresolved moves, 55 belong to seeds 5451322 and 5451341. Total nodes rose from 1,063,095 to 1,097,726. If all mandatory defenses fit in a close ranking, the engine reserves time to finish the next root iteration.
+- **Middlegame review** · Try every legal placement in [Red’s 27-cell position](https://yufeiwang-cn.github.io/HexAxis/#pos=7.0.E1.C1.C2.A2.D2.B2.G2.B3.A4.C3.B4.C5.B5.C6.D5.D6.A6.G6.F6.B7.G7.C7) and [Blue’s 28-cell position](https://yufeiwang-cn.github.io/HexAxis/#pos=7.0.B1.C1.A2.D1.D3.E1.A4.C2.B4.E2.A5.B3.C5.C3.D5.G4.C6.B5.G6.D7.F7). We paired budgets of 350, 800 and 1,600 ms with clock steps of 1, 1.3 and 1 ms respectively. Winning picks rose from 107 to **165 out of 165**, root proofs from 61 to 115, played-move proofs from 157 to 158 and paired proofs from 61 to 111. Bitboard visits fell from 6,757,505 to 5,472,301.
+- **Play without a requested move** · On 77 mixed 7×7 positions with 27 open cells, five fixed budgets and three clock steps produced 1,155 calls. Winning picks rose from 1,146 to **1,153**, with 8.63% fewer bitboard visits. All improvements came from seed 52206. It still missed at 350 ms with steps of 0.7 and 1 ms.
+
+The [528 new synthetic boards](tests/corpus28.cjs) include three groups of 24 boards per size at 7, 9, 11 and 13, plus 240 additional 7×7 boards. An independent solver labeled 193 within 25,000 visits per position. The other 335 only check legality and work limits. Solved samples favor easier positions, particularly in the extra 7×7 set. The second 35-cell set also informed budget checks. These numbers cannot predict match win rates or device latency.
+
+```bash
+node tests/strength28.cjs
+node tests/strength28.cjs --compare
+node tests/strength28.cjs --play --compare
+node tests/corpus28.cjs
+```
+
+`--compare` reads local v2.7.0 commit `263e4c5`. The last command recomputes all labels and can take several minutes. The sections below preserve measurements from earlier releases.
 
 #### 34-cell checks and middlegame picks
 
@@ -599,7 +657,7 @@ The first command runs both sweeps. The second requires the v2.4.0 commit locall
 - **Fixed work budget** · The B3 position is embedded in all five board sizes. Rotations and color-transposed counterparts give 20 variants of the same tactical pattern. The solver found the unique winning move in all 20 within 120,000 visits per position.
 - **Timed analysis** · Five positions at 350, 800 and 2,000 ms check move selection, proof coverage, refutations and paired replies. Separate 350 ms measurements cover the eight boundary positions and twelve larger boards. Results depend on device speed and load. These checks do not predict match win rates.
 
-Optional browser checks use an installed Chrome, an isolated profile and a loopback server. The last command regenerates the 35 screenshots in `docs/`.
+Optional browser checks use an installed Chrome, an isolated profile and a loopback server. The last command regenerates the 39 screenshots in `docs/`.
 
 ```bash
 npm install --no-save --package-lock=false playwright

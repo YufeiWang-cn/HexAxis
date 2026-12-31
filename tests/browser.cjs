@@ -24,6 +24,18 @@ async function serve(req, res) {
   res.writeHead(404).end();
 }
 
+async function reportShot(page, name) {
+  if (!capture) return;
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.mouse.move(0, 0);
+  await page.evaluate(() => {
+    document.querySelector('#deskDialog').scrollTop = 0;
+    document.querySelector('.overview').scrollTop = 0;
+  });
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({ path: join(root, 'docs', name + '.png'), animations: 'disabled', fullPage: true });
+}
+
 // Isolate the archive, worker tables and page cache from the demo suite.
 async function evidenceChecks(browser, base) {
   const ctx = await browser.newContext({ locale: 'zh-CN', reducedMotion: 'reduce', viewport: desktop });
@@ -81,14 +93,7 @@ async function evidenceChecks(browser, base) {
     await page.click('#evidence15 [data-proof="12"]');
     assert.match(await ledger.textContent(), /C3.*红方必胜.*1 手.*本轮搜索/);
     await page.click('#evidence15 [data-proof="19"]');
-    async function sourceShot(name) {
-      if (!capture) return;
-      await page.setViewportSize({ width: 1440, height: 1000 });
-      await page.mouse.move(0, 0);
-      await page.evaluate(() => { document.querySelector('#deskDialog').scrollTop = 0; });
-      await page.evaluate(() => document.fonts.ready);
-      await page.screenshot({ path: join(root, 'docs', name + '.png'), animations: 'disabled', fullPage: true });
-    }
+    const sourceShot = name => reportShot(page, name);
     await sourceShot('sources');
     const download = page.waitForEvent('download');
     await page.click('#exportReport');
@@ -390,6 +395,28 @@ async function evidenceChecks(browser, base) {
       await page.click('#lang');
     }
 
+    // The 35-cell position has a unique Red win. Check that the played
+    // B3 is independently reviewed and survives bilingual report export.
+    await fixture('7.0.A3.E1.E3.A2.C4.D2.E4.E2.D5.C3.A7.G3.E7.A4.B3', .1, true);
+    await scan();
+    for (const en of [false, true]) {
+      if (en) await report();
+      await el('.audit-turns [data-turn="15"]').click();
+      await el('#evidence15').waitFor();
+      const detail = await el('#evidence15').textContent();
+      assert.match(detail, en ? /Played move checkB3.*35 → 34 open cells.*Blue wins/ :
+        /实战着补查B3.*35 → 34 空格.*蓝方必胜/);
+      assert.match(detail, en ? /Winning to losing.*F2/ : /胜局转败.*F2/);
+      await sourceShot(en ? 'review35-en' : 'review35');
+      const saved = page.waitForEvent('download');
+      await page.click('#exportReport');
+      const html = await readFile(await (await saved).path(), 'utf8');
+      assert.match(html, en ? /Played move check B3.*35 → 34 open cells.*Blue wins/ :
+        /实战着补查 B3.*35 → 34 空格.*蓝方必胜/);
+      await close();
+      await page.click('#lang');
+    }
+
     // At 34 open cells Blue can win with D6. The actual E3 instead
     // leaves Red a verified virtual connection on the 33-cell child.
     await fixture('7.0.F1.C1.D2.A3.D3.B3.G3.B4.E4.C5.D5.F5.F6.C6.E7.E3', .1, true);
@@ -456,7 +483,7 @@ async function evidenceChecks(browser, base) {
       }
       await close();
     }
-    console.log('PASS bilingual 33/34 child proof navigation, export, exact-cache sources and scan evidence removal');
+    console.log('PASS bilingual 33/34/35 child proof navigation, export, exact-cache sources and scan evidence removal');
     console.log('PASS report and live rankings, variation tree, dual proofs, bilingual export and narrow screens');
     assert.deepEqual(errors, []);
     console.log('PASS shortest win, played-move audit, child evidence, source filters, scan-to-compare, hints and position reuse');
@@ -1370,6 +1397,7 @@ async function main() {
     assert.deepEqual(errors, []);
     await evidenceChecks(browser, base);
     await branchIsolation(browser, base);
+    await require('./v28-browser.cjs')(browser, base, reportShot);
     console.log('PASS storage errors, AI recovery, isolated demo and offline fallback');
   } finally {
     server.close();

@@ -6,7 +6,7 @@
 })(globalThis, (rules, engine, review, deep) => {
   'use strict';
   const limit = 8;
-  const version = '2.7.0';
+  const version = '2.8.0';
   const keyOf = data => [version, data.size, +data.pieRule, ...data.moves].join('.');
 
   // Only unfinished, independent first-pass searches can be salvaged.
@@ -15,7 +15,8 @@
     if (snapshot?.checks !== null || snapshot.checkPlan !== null || snapshot.firstPass ||
         !Array.isArray(snapshot.results) || snapshot.results.some(r =>
           r && (r.recheck || r.shared || r.raw || r.history || r.conflict || r.adjusted))) return null;
-    const results = snapshot.results.map(r => r && !deep.matchesBudget(r, snapshot.budgetMs) ? null : r);
+    const results = snapshot.results.map(r =>
+      r && (r.reusedPosition || !deep.matchesBudget(r, snapshot.budgetMs)) ? null : r);
     if (!results.some(Boolean) || results.every((r, k) => r === snapshot.results[k])) return null;
     return validate(data, { ...snapshot, results });
   }

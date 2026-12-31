@@ -238,7 +238,7 @@
     const item = raw?.stats?.childReview;
     if (!item || !Number.isFinite(raw.budgetMs)) return null;
     const limits = ai.reviewLimits(raw.budgetMs);
-    if (![33, 34].includes(point.empty) || item.remaining !== point.empty - 1 || item.index !== move ||
+    if (point.empty < 33 || point.empty > ai.MAX_REVIEW || item.remaining !== point.empty - 1 || item.index !== move ||
         !Number.isInteger(move) || raw.reusedPosition || raw.played?.reusedProof ||
         raw.played?.index !== move || raw.played.fromChild ||
         item.proven !== (raw.played.proven || 0) || ![0, 1, 2].includes(item.proven) ||
@@ -256,6 +256,13 @@
         limit < 128 || limit > limits.cap || limit % 128 || bitNodes > limit ||
         limit <= 8192 && budgetMs > 50 || !proven && (stop === 'limit') !== (bitNodes === limit) ||
         (proven ? stop !== 'proved' : !['time', 'limit', 'incomplete'].includes(stop))) return null;
+    if (item.replies !== undefined) {
+      const { required, checked, solved, probes } = item.replies || {};
+      if (remaining < 33 || ![required, checked, solved, probes].every(n => Number.isInteger(n) && n >= 0) ||
+          required > 9 || checked > (required || 2) || solved > checked || probes > checked ||
+          remaining !== 33 && probes) return null;
+      trace.replies = { required, checked, solved, probes };
+    }
     return { ...trace, phase, limit, stop };
   }
 

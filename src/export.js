@@ -243,10 +243,13 @@ footer{padding-top:15px}
       }
       const child = row.childReview;
       if (child) out.push(t('实战着补查 ', 'Played move check ') + coord(child.index) +
-        ' · ' + (child.remaining === 33 ? '34 → 33' : '33 → 32') + t(' 空格 · ', ' open cells · ') +
+        ' · ' + (count(child.remaining) + 1) + ' → ' + count(child.remaining) + t(' 空格 · ', ' open cells · ') +
         (child.proven ? label(child.proven, child.proofType) : child.stop === 'limit' ? t('节点用尽', 'Node limit') :
           child.stop === 'time' ? t('时间用尽', 'Time limit') : t('待核实', 'Unverified')) +
-        ' · ' + count(child.nodes) + t(' 节点', child.nodes === 1 ? ' node' : ' nodes'));
+        ' · ' + count(child.nodes) + t(' 节点', child.nodes === 1 ? ' node' : ' nodes') +
+        (child.replies ? t(' · 应手已证 ', ' · Replies proven ') + count(child.replies.solved) + '/' +
+          count(child.replies.checked) + (count(child.replies.required) ?
+            t(' · 必应 ', ' · Required replies ') + count(child.replies.required) : '') : ''));
       if (Number.isFinite(row.rawPlayedScore) && row.proofs?.some(p => p.index === row.move)) {
         out.push(t('实战着原始估分 ', 'Original move estimate ') + coord(row.move) +
           ' · ' + (row.rawPlayedScore > 0 ? '+' : '') + number(row.rawPlayedScore));
@@ -280,6 +283,13 @@ footer{padding-top:15px}
       return out.map(item => '<small>' + item + '</small>').join('');
     }
 
+    function temporaryOrigins(list) {
+      if (!Array.isArray(list) || !list.length) return t('关联局面，预算未知', 'Related position, budget unknown');
+      return list.map(item => (item?.kind === 'branchSource' ? t('其他分支', 'Another branch') :
+        item?.kind === 'liveSource' ? t('当前分析', 'Live analysis') : t('复用同局面分析', 'Reused position analysis')) +
+        ' ' + number(item?.budgetMs) + ' ms').join(' · ');
+    }
+
     function changes(row) {
       const check = row.recheck;
       const verdict = w => [1, 2].includes(w) ? player(w) + t('必胜', ' wins with best play') : t('待核实', 'Unverified');
@@ -291,11 +301,15 @@ footer{padding-top:15px}
         (check.initialWinner !== check.finalWinner ? ' · ' + verdict(check.initialWinner) + ' → ' + verdict(check.finalWinner) : '') +
         (check.kept ? t(' · 保留原结果', ' · Kept prior result') : '') + '</small>' : '';
       const time = ms => ms === 0 ? t('沿用局面证明', 'Shared position proof') : number(ms) + ' ms';
-      return ledger(row) + extra + (Array.isArray(row.history) ? row.history.map(h =>
+      const temporary = row.temporary ? '<small>' + t('临时依据', 'Page-only evidence') + ' · ' +
+        temporaryOrigins(row.temporary) + (row.budgetMs ? ' · ' + t('报告所用分析 ', 'Report search ') +
+          time(row.budgetMs) : '') + '</small>' : '';
+      const pick = (h, index, ms) => coord(index) +
+        (row.temporary && !h?.manual && h?.budgetMs === h?.nextBudgetMs ? '' : ' (' + time(ms) + ')');
+      return ledger(row) + extra + temporary + (Array.isArray(row.history) ? row.history.map(h =>
         '<small>' + (h?.manual ? t('手动深算', 'Manual review') : t('证明更新', 'Proof update')) +
         (h?.reusedPosition ? t(' · 复用同局面分析', ' · Reused position analysis') : '') +
-        ' · ' + coord(h?.index) + ' (' + time(h?.budgetMs) + ') → ' +
-        coord(h?.next) + ' (' + time(h?.nextBudgetMs) + ')' +
+        ' · ' + pick(h, h?.index, h?.budgetMs) + ' → ' + pick(h, h?.next, h?.nextBudgetMs) +
         (h?.winner !== h?.nextWinner ? ' · ' + verdict(h?.winner) + ' → ' + verdict(h?.nextWinner) : '') + '</small>').join('') : '');
     }
 
@@ -312,9 +326,14 @@ footer{padding-top:15px}
     function auditPanel(a) {
       if (!a?.total) return '';
       const v = report.verification;
+      const temp = report.temporary;
       return '<section class="coverage">' + heading(t('实战着核验', 'Played moves'),
         auditLabels.confirmed + ' ' + count(a.confirmed) + '/' + count(a.total)) +
         '<p>' + t('按实战落子后的胜负统计，不含换边决策。', 'Outcomes after actual placements, excluding swap decisions.') + '</p>' +
+        (temp ? '<p>' + t('批次已证 ', 'Verified in batch ') + count(temp.confirmed) +
+          t(' · 本页补证 +', ' · Verified on this page +') + count(temp.added) +
+          t(' · 未写入批次的更新 ', ' · Updates outside the batch ') + count(temp.updated) +
+          ' · ' + temporaryOrigins(temp.sources) + '</p>' : '') +
         (v ? '<p>' + t('实战着直接证明 ', 'Direct proof ') + count(v.directPlayed) +
           t(' · 前后均已证 ', ' · Both positions proven ') + count(v.bothKnown) +
           t('。直接证明不含复用，两项可重叠。', '. Direct proofs exclude reuse. A move can count toward both.') + '</p>' : '') +
@@ -417,7 +436,7 @@ footer{padding-top:15px}
   <header>
     <div><b class="brand"><svg aria-hidden="true" width="31" height="22" viewBox="0 0 31 22">
       <path d="M5 0H14L19 8L14 16H5L0 8Z" fill="#cf432e"/>
-      <path d="M17 6H26L31 14L26 22H17L12 14Z" fill="#285ecc"/></svg>HexAxis v2.7.0</b>
+      <path d="M17 6H26L31 14L26 22H17L12 14Z" fill="#285ecc"/></svg>HexAxis v2.8.0</b>
       <h1>${title}</h1></div>
     <p>${size} × ${size}　·　${rows.length} ${t('手', 'moves')}　·　${rules}<br>
       ${deep ? t('深度复盘', 'Deep review') : t('快速复盘', 'Quick review')}</p>

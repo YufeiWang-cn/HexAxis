@@ -111,7 +111,9 @@
     if (child) entry('childReview', name(child.index) + ' · ' + (child.remaining + 1) + ' → ' +
       child.remaining + ' ' + t('childWindow') + ' · ' +
       t(child.proven ? 'proven' + child.proven : child.stop ? 'child_' + child.stop : 'unverified') + ' · ' +
-      child.nodes.toLocaleString() + ' ' + t(child.nodes === 1 ? 'oneNode' : 'nodes'));
+      child.nodes.toLocaleString() + ' ' + t(child.nodes === 1 ? 'oneNode' : 'nodes') +
+      (child.replies ? ' · ' + t('repliesProven') + ' ' + child.replies.solved + '/' + child.replies.checked +
+        (child.replies.required ? ' · ' + t('repliesRequired') + ' ' + child.replies.required : '') : ''));
     if (Number.isFinite(row.rawPlayedScore) && row.proofs.some(p => p.index === row.move)) {
       entry('rawPlayed', name(row.move) + ' · ' + (row.rawPlayedScore > 0 ? '+' : '') + row.rawPlayedScore);
     }
@@ -146,16 +148,20 @@
     const check = row.recheck;
     const time = ms => ms ? ms + ' ms' : t('sharedProof');
     const verdict = w => w ? t('proven' + w) : t('unverified');
+    const temporary = row.temporary ? '<p class="revision-note">' + t('tempSource') + ' · ' +
+      (row.temporary.map(item => t(item.kind) + ' ' + time(item.budgetMs)).join(' · ') || t('linkedSource')) +
+      (row.budgetMs ? ' · ' + t('reportSource') + ' ' + time(row.budgetMs) : '') + '</p>' : '';
+    const pick = (h, index, ms) => name(index) +
+      (row.temporary && !h.manual && h.budgetMs === h.nextBudgetMs ? '' : ' (' + time(ms) + ')');
     const revisions = (row.history || []).map(h => '<p class="revision-note">' +
       t(h.manual ? 'manualReview' : 'proofUpdate') + (h.reusedPosition ? ' · ' + t('reusedPosition') : '') +
-      ' · ' + name(h.index) + ' (' + time(h.budgetMs) +
-      ') → ' + name(h.next) + ' (' + time(h.nextBudgetMs) + ')' +
+      ' · ' + pick(h, h.index, h.budgetMs) + ' → ' + pick(h, h.next, h.nextBudgetMs) +
       (h.winner !== h.nextWinner ? ' · ' + verdict(h.winner) + ' → ' + verdict(h.nextWinner) : '') + '</p>').join('');
     return (check ? '<p class="check-note">' + t('verifiedExtra') + ' · ' + t('extra_' + check.reason) +
       ' · ' + check.budgetMs + ' ms · ' + name(check.initialBest) + ' → ' + name(check.finalBest) +
       (Number.isInteger(check.initialDepth) ? ' · ' + t('depth') + ' ' + check.initialDepth + ' → ' + check.finalDepth : '') +
       (check.initialWinner !== check.finalWinner ? ' · ' + verdict(check.initialWinner) + ' → ' + verdict(check.finalWinner) : '') +
-      (check.kept ? ' · ' + t('retained') : '') + '</p>' : '') + revisions;
+      (check.kept ? ' · ' + t('retained') : '') + '</p>' : '') + temporary + revisions;
   }
   function research(row, name) {
     if (!row.depth && row.budgetMs == null) return ledger(row, name);

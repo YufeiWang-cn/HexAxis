@@ -2,9 +2,9 @@
 // survive cancellation. A nonterminal tail is evidence, not an extra move.
 ((root, factory) => {
   if (typeof module === 'object') module.exports = factory(require('./rules.js'), require('./engine.js'),
-    require('./report.js'), require('./review.js'));
-  else root.HexDeep = factory(root.HexRules, root.HexEngine, root.HexReport, root.HexReview);
-})(globalThis, (rules, engine, report, review) => {
+    require('./report.js'), require('./review.js'), require('./ai.js'));
+  else root.HexDeep = factory(root.HexRules, root.HexEngine, root.HexReport, root.HexReview, root.HexAI);
+})(globalThis, (rules, engine, report, review, ai) => {
   'use strict';
   // Reconstruct the frozen first pass even if the other worker has
   // replaced a neighbour already. A zero winner denotes an unknown outcome.
@@ -46,15 +46,16 @@
   }
   function matchesHistory(result, selected, { cells, side }) {
     const history = result?.history;
-    if (history == null) return true;
-    if (!Array.isArray(history) || history.length > 8) return false;
-    if (!history.length) return true;
     const measured = engine.measurement(result);
+    if (measured?.reusedPosition !== undefined && measured.reusedPosition !== true) return false;
+    if (history == null) return !measured?.reusedPosition;
+    if (!Array.isArray(history) || history.length > 8) return false;
+    if (!history.length) return !measured?.reusedPosition;
     if (!measured) return false;
     // A compacted log can start after the batch. All surviving transitions
     // must be contiguous. Positions and scores describe the displayed
     // decision, while budgets and depths refer to the underlying search.
-    let expected = history.length < 8 ? selected : null;
+    let expected = history.length < 8 ? selected : null, adopted;
     const consistent = (index, depth, ms, score, winner) =>
       Number.isInteger(index) && cells[index] === 0 &&
       Number.isInteger(depth) && depth >= 0 && depth <= cells.length &&
@@ -62,14 +63,23 @@
       (winner === 0 || score !== 0 && winner === (score > 0 ? side : 3 - side));
     for (const h of history) {
       if (!h || typeof h.manual !== 'boolean' ||
+          h.adoption !== undefined && (!h.manual || typeof h.adoption !== 'string') ||
           h.reusedPosition !== undefined && (!h.manual || h.reusedPosition !== true) ||
           !consistent(h.index, h.depth, h.budgetMs, h.score, h.winner) ||
           !consistent(h.next, h.nextDepth, h.nextBudgetMs, h.nextScore, h.nextWinner) ||
           !h.manual && (h.depth !== h.nextDepth || h.budgetMs !== h.nextBudgetMs) ||
           expected && (h.index !== expected.index || h.score !== expected.score ||
             h.winner !== expected.winner || h.depth !== expected.depth || h.budgetMs !== expected.budgetMs)) return false;
+      if (h.manual) adopted = h;
       expected = { index: h.next, score: h.nextScore, winner: h.nextWinner,
         depth: h.nextDepth, budgetMs: h.nextBudgetMs };
+    }
+    // Ledger-only updates may follow a manual search without replacing it.
+    // The most recent adoption still owns the measurement and its origin.
+    if (!!adopted?.reusedPosition !== !!measured.reusedPosition) return false;
+    if (adopted?.adoption !== undefined) {
+      try { if (adopted.adoption !== engine.adoption(measured)) return false; }
+      catch { return false; }
     }
     return expected.depth === measured.depth && expected.budgetMs === measured.budgetMs &&
       expected.index === result.index && expected.score === result.score && expected.winner === (result.proven || 0);
@@ -184,8 +194,10 @@
       const { side } = cache.at(k);
       const empty = size * size - k + Number(moves[1] === 'swap');
       const opportunity = !p.initialWinner && p.childWinner === 3 - side;
-      const reachable = empty <= 34 || results[k].stats?.bitNodes > 0;
-      return 2 * Number(opportunity) + Number(reachable);
+      // Prioritize established shorter checks before the wider 35-cell
+      // window, then earlier estimates outside the reachable frontier.
+      const reachable = empty <= 34 || results[k].stats?.bitNodes > 0 ? 2 : empty <= ai.MAX_REVIEW ? 1 : 0;
+      return 3 * Number(opportunity) + reachable;
     }
     const selected = order.map(k => plan(k, conflicts)).filter(p => p.reason)
       .map(p => ({ plan: p, benefit: benefit(p.step, p) }))
@@ -210,6 +222,16 @@
     return measured.budgetMs === (measured.limited ? Math.min(650, budgetMs) : budgetMs);
   }
 
+  // Apply the same constraints on both sides of freezing. A valid paused
+  // measurement must still be valid when copied into the frozen first pass.
+  function independent(first, budgetMs, { cells, side }, played) {
+    return !!first && !first.recheck && !first.history && !first.shared && !first.raw &&
+      !first.adjusted && !first.fallback && !first.reusedPosition &&
+      first.budgetMs === (first.limited ? Math.min(650, budgetMs) : budgetMs) &&
+      Number.isInteger(first.depth) && first.depth >= 0 && first.depth <= cells.length &&
+      Number.isFinite(first.score) && engine.validAnalysis(first, cells, side, played);
+  }
+
   // No plan may exist before the first pass, including the final position,
   // is complete. An empty frozen plan is valid only if replay also selects
   // no checks. Later manual choices must never rewrite the selection basis.
@@ -220,10 +242,13 @@
         !priorities.every(k => Number.isInteger(k) && k > 0 && k <= data.moves.length)) return false;
     const { order, tail } = schedule(data, cache, priorities);
     if (results.length !== data.moves.length + Number(tail) ||
+        data.pieRule && (results[0] || results[1]) ||
         results.some((r, k) => r?.recheck && !checked.includes(k))) return false;
     for (const k of order) {
       const r = results[k];
       if (r && !r.recheck && !matchesBudget(r, budgetMs)) return false;
+      if (r && checks === null && auto && budgetMs < 2000 &&
+          !independent(r, budgetMs, cache.at(k), data.moves[k])) return false;
     }
     if (checks === null) return !firstPass && !checked.length && snapshot.status !== 'complete' &&
       (checkPlan === null || !auto && Array.isArray(checkPlan) && !checkPlan.length);
@@ -235,12 +260,8 @@
         data.pieRule && (firstPass[0] || firstPass[1])) return false;
     for (const k of order) {
       const first = firstPass[k], current = results[k];
-      const position = cache.at(k), { cells, side } = position;
-      if (!current || !first || first.recheck || first.history || first.shared || first.raw ||
-          first.adjusted || first.fallback || first.reusedPosition ||
-          first.budgetMs !== (first.limited ? Math.min(650, budgetMs) : budgetMs) ||
-          !Number.isInteger(first.depth) || first.depth < 0 || first.depth > cells.length ||
-          !Number.isFinite(first.score) || !engine.validAnalysis(first, cells, side, data.moves[k])) return false;
+      const position = cache.at(k);
+      if (!current || !independent(first, budgetMs, position, data.moves[k])) return false;
       const original = reading(first, budgetMs);
       // The discarded first result remains independently bound to its
       // receipt. For an unchecked move the measurement itself is available

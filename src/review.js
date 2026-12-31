@@ -111,7 +111,10 @@
     if (solved) fact.distance = pv.length;
     if (line.allReplies) {
       fact.allReplies = true;
-      fact.replySources = line.proofs.filter(p => p.fromChild).map(p => p.index);
+      // An earlier move may need the whole set to justify its win on a
+      // different branch. Never copy the search, played move or ranking.
+      const { index, score, proven, proofType, proofs } = line;
+      fact.replySet = { index, score, proven, proofType, pv, solved, proofs, allReplies: true, shared: true };
     }
     if (!offset && line.carrier?.length) fact.carrier = line.carrier.slice();
     if (!offset && line.pairs?.length) fact.pairs = line.pairs.map(pair => pair.slice());
@@ -176,6 +179,10 @@
     while (line.fromChild && line.index === moves[k]) {
       line = line.childSource;
       if (!accepts(++k, line)) return false;
+      if (line.allReplies) {
+        line = line.proofs.find(p => p.index === moves[k]);
+        if (!line) break;
+      }
     }
     return true;
   }
@@ -332,7 +339,7 @@
       for (const [i, point] of points.entries()) {
         for (const key of ['winner', 'solved', 'distance', 'proofType', 'best', 'pv', 'inferredFrom',
           'conflict', 'conflictReason', 'lostWin', 'fromChild', 'childSource', 'supplemental',
-          'agreedWinner', 'conflictMoves', 'allReplies', 'replySources', 'carrier', 'pairs', 'virtualWitness', 'reusedProof']) delete point[key];
+          'agreedWinner', 'conflictMoves', 'allReplies', 'replySet', 'carrier', 'pairs', 'virtualWitness', 'reusedProof']) delete point[key];
         point.score = point.staticScore;
         point.flag = sources[i].flag;
         if (conflicts[i]) {

@@ -10,6 +10,7 @@
   const { WIN, Table, keyOf, MAX_EXACT, cachedChildren, solve, prove, proveFrontier, createChildProbe } = searchTools;
   // An outcome certificate is not a distance-to-win score.
   const PROVEN = 750000;
+  const MAX_REVIEW = 35;
   const FAR = 255;
   const expired = {};
   const now = () => performance.now();
@@ -469,7 +470,7 @@
     return (input, size, side, options) => chooseMove(input, size, side, options, table);
   }
 
-  function chooseMove(input, size, side, options = {}, table = new Table()) {
+  function chooseMove(input, size, side, options = {}, table = new Table(), reviewReply = false) {
     // Rechecks must not confirm a verdict by reading it back. Isolate
     // both exact and selective entries, leaving the live game cache intact.
     if (options.analysis && options.independentReview) table = new Table(table.capacity);
@@ -491,8 +492,8 @@
       ? Math.floor(options.frontierNodeLimit / 128) * 128 : Infinity;
     const continuation = enhanced && remaining >= 27 && remaining <= 32 && frontierCap > 0;
     const extended = continuation && remaining > 27;
-    const wideReview = enhanced && (remaining === 33 || remaining === 34) && played >= 0 && frontierCap > 0;
-    const outcomeKey = table.capacity && remaining > MAX_EXACT + 1 && remaining <= 34
+    const wideReview = enhanced && remaining >= 33 && remaining <= MAX_REVIEW && played >= 0 && frontierCap > 0;
+    const outcomeKey = table.capacity && remaining > MAX_EXACT + 1 && remaining <= MAX_REVIEW
       ? size + ':' + Number(!!options.pieRule) + ':' + keyOf(cells, side) : null;
     const iterations = [];
     const proofs = new Map();
@@ -527,7 +528,7 @@
       register({ index, proven, pv: [index, ...reply], proofType: score === undefined ? 'search' : 'exact', score,
         ...(cached ? { reusedProof: true } : {}) });
     }
-    // At 33 or 34 vacancies place the requested stone on a private board.
+    // At 33–35 vacancies place the requested stone on a private board.
     // The child has no requested move, so this never recurses to another
     // review. Both phases share one attempt and the parent's work ceiling.
     function reviewChild(phase) {
@@ -540,10 +541,19 @@
       const cap = Math.min(limits.cap, frontierCap - diagnostics.bitNodes);
       if (cap < 128) return;
       const time = cap <= 8192 ? 50 : limits.timeMs;
+      // Protect the next root iteration in a close race among mandatory
+      // defenses. Only shorten a check for an undecided candidate within
+      // one aspiration window of neutral. Clear outliers need their own
+      // refutation. These scores allocate time only, never decide outcomes.
+      const ranked = result.candidates;
+      const close = remaining === MAX_REVIEW && phase === 'iteration' && !result.proven &&
+        restriction && mustPlay.length <= maxChoices && ranked.length >= 2 &&
+        ranked[0].score - ranked[1].score <= 32 &&
+        ranked.some(c => c.index === played && Math.abs(c.score) <= 96);
       const after = Uint8Array.from(input);
       after[played] = side;
       const child = chooseMove(after, size, foe, { level: options.level, analysis: true,
-        timeMs: Math.min(time, spare * .5), frontierNodeLimit: cap });
+        timeMs: Math.min(time, spare * (close ? .1 : .5)), frontierNodeLimit: cap }, undefined, remaining > 33);
       nodes += child.nodes;
       diagnostics.bitNodes += child.stats.bitNodes;
       diagnostics.playedProbes++;
@@ -553,6 +563,7 @@
       diagnostics.childReview = { index: played, remaining: remaining - 1, phase, limit: cap, stop,
         budgetMs: child.budgetMs, nodes: child.nodes, bitNodes: child.stats.bitNodes,
         proven, proofType: proven ? child.proofType : null };
+      if (child.stats.replies) diagnostics.childReview.replies = child.stats.replies;
       if (!proven) return;
       const pv = [played, ...child.pv];
       const plan = proven === foe && child.carrier?.length
@@ -581,7 +592,7 @@
         // A fast tactical or virtual win often ends the root search before
         // any continuation probes. Spend only unused review time on the
         // missing played move. Never borrow time from play or the next job.
-        if (wideReview && answer.proven) reviewChild('finish');
+        if (wideReview && answer.proven && answer.index >= 0) reviewChild('finish');
         if (continuation && frontierCap > diagnostics.bitNodes && answer.proven &&
             played >= 0 && played !== answer.index && !proofs.has(played)) {
           const begin = now();
@@ -790,7 +801,8 @@
       diagnostics.probeLog.push({ index, visits, resumed, supplement, phase, entries: run.entries,
         stop: verdict ? 'proved' : run.saturated ? 'capacity' : visits >= cap ? 'limit' : 'time' });
       if (!verdict && !run.saturated && !supplement &&
-          (phase === 'stage' || phase === 'static' || index === played)) paused.set(index, run);
+          (phase === 'stage' || phase === 'static' || index === played ||
+            phase === 'counter' && visits < cap)) paused.set(index, run);
       else paused.delete(index);
       if (verdict) retain(index, verdict.winner, verdict.pv);
       return verdict;
@@ -804,8 +816,6 @@
       // continue its saved tree first. A completed ranking still gets to
       // replace that leader. Keep time for recovery and the actual move.
       const resumeAnchor = early && paused.has(fallback[0].index);
-      const share = resumeAnchor ? .9 : extended ? .72 : .55;
-      const start = now(), until = start + (budget.deadline - start) * share;
       // Earlier ranks only order probes. They cannot establish a value or
       // overrule a completed proof. At wider roots, revisit a move that
       // climbed at least two places into the top three. In a narrower race,
@@ -819,10 +829,18 @@
       const stable = !extended && challenger >= 0 && previousLeaders.some(c => c.index === anchor) &&
         result.candidates.some(c => c.index === anchor);
       const leaders = analysis ? result.candidates : previousLeaders;
+      const narrow = restriction && mustPlay.length < 12;
+      const staticReview = narrow && !result.depth && mustPlay.includes(played);
+      // Protect the top two defenses on an incomplete ranking. Reserve a
+      // longer slice if an actual defense or a prior leader needs testing.
+      const share = resumeAnchor ? .9 : staticReview || block ? .85 : extended ? .72 : .55;
+      const start = now(), until = start + (budget.deadline - start) * share;
       let queue;
       if (early) {
         queue = [anchor, result.index, leaders[1]?.index ?? -1, played,
           ...leaders.slice(2).map(c => c.index), ...mustPlay];
+      } else if (staticReview) {
+        queue = [anchor, fallback[1]?.index ?? -1, played, ...fallback.slice(2).map(c => c.index)];
       } else if (restriction && rising) {
         // A fast rise within a forced set can still be a losing reply.
         // Test the static block and the previous pair before chasing it.
@@ -837,7 +855,6 @@
       // Include every move in a small proved intersection, even if a
       // short first pass ranked only five. Keep one slot for an outside
       // recorded move. Both time and node ceilings still apply.
-      const narrow = restriction && mustPlay.length < 12;
       const limit = narrow ? mustPlay.length + 1 : 6;
       // Share a slow opening slice between up to three distinct leaders.
       // Preserve the memo for deeper passes only on this root. Small fixed
@@ -849,7 +866,9 @@
           if (verdict?.winner === side) { won = true; break; }
         }
       }
+      const split = early && restriction && !narrow && frontierCap >= 24576;
       const revisited = new Set();
+      let promoted = block ? reply : -1;
       while (queue.length) {
         const index = queue.shift();
         if (index < 0 || revisited.has(index) || proofs.has(index)) continue;
@@ -860,7 +879,26 @@
         if (tried.size >= limit && !paused.has(index)) continue;
         revisited.add(index);
         if (won && index !== played && (!extended || index !== result.index && index !== challenger)) continue;
-        const verdict = probe(index, until, 98304);
+        // Keep a wide review request from monopolizing the first slice.
+        // If unresolved, let one more leader run before resuming the same
+        // tree. A newly promoted reply gets its own short ordering pass.
+        const priority = !won && index === promoted && index !== played;
+        let verdict;
+        if (split && !won && !tried.has(index) && (priority || index === played)) {
+          verdict = probe(index, until, priority ? 1024 : 4096, 'stage');
+          if (index === played && paused.has(played) && queue.length) {
+            queue.splice(1, 0, index);
+            revisited.delete(index);
+            continue;
+          }
+        }
+        if (!verdict) verdict = probe(index, until, 98304, priority ? 'counter' : 'candidate');
+        // A counter can run out of local time just short of a verdict.
+        // Reuse only its own memo once, still inside both global limits.
+        if (!verdict && priority && paused.has(index)) {
+          const begin = now();
+          verdict = probe(index, begin + (budget.deadline - begin) * .65, 32768, 'reply');
+        }
         if (!tried.has(index)) break;
         if (!verdict) continue;
         if (verdict.winner === side) won = true;
@@ -868,7 +906,8 @@
         // ranking was cut short. The point needs a fresh proof as our move.
         else if ((!extended || restriction && !narrow || early && !restriction) && verdict.pv.length &&
             (!restriction || mustPlay.includes(verdict.pv[0]))) {
-          queue.unshift(verdict.pv[0]);
+          promoted = verdict.pv[0];
+          queue.unshift(promoted);
         }
       }
       // An unresolved root might use the entire rest of its budget on the
@@ -1047,8 +1086,8 @@
     // move. Only a full link or enemy winning key settles that child. A
     // nonempty threat intersection merely narrows the next reply list.
     const replyMasks = new Map(), examined = new Set();
-    function recheck(index) {
-      if (index < 0 || examined.size >= 4 || examined.has(index) || proofs.has(index) ||
+    function recheck(index, limit = 4) {
+      if (index < 0 || examined.size >= limit || examined.has(index) || proofs.has(index) ||
           budget.deadline - now() < 12) return;
       examined.add(index);
       diagnostics.virtualProbes++;
@@ -1075,6 +1114,56 @@
           replyMasks.set(index, mask);
           diagnostics.replyMasks++;
         }
+      }
+    }
+
+    // A wide review reaches 33 or 34 cells after the actual move. A single
+    // winning reply refutes it. Proving it wins requires an exhaustive set
+    // of defenses, never just the top ranked replies.
+    function verifyReplies() {
+      const block = views[foe].touch.findIndex((flags, i) => flags === 3 && !input[i]);
+      const forced = block >= 0 ? [block] : mustPlay.length <= 9 ? mustPlay : [];
+      const leaders = result.candidates.map(c => c.index);
+      const replies = forced.length
+        ? [...new Set([...leaders.filter(i => forced.includes(i)), ...forced])]
+        : leaders.slice(0, 2);
+      const begin = now(), until = begin + (budget.deadline - begin) * .65;
+      const limit = Math.min(frontierCap, budget.ms > 100 ? 4096 : 768);
+      const trace = diagnostics.replies = { required: forced.length, checked: 0, solved: 0, probes: 0 };
+      for (const index of replies) {
+        if (now() >= until) break;
+        if (!proofs.has(index)) {
+          nodes++;
+          recheck(index, 9);
+        }
+        // Only a 33-cell child is one reply away from the bitboard frontier.
+        // Debit every visit to the same child's allowance, even on timeout.
+        const cap = limit - diagnostics.bitNodes;
+        if (remaining === 33 && !proofs.has(index) && cap >= 128) {
+          const time = Math.min(until - now(), budget.ms * .18);
+          if (time >= 3) {
+            const next = Uint8Array.from(input);
+            next[index] = side;
+            const answer = chooseMove(next, size, foe, { level: options.level,
+              analysis: true, timeMs: time, frontierNodeLimit: cap });
+            trace.probes++;
+            nodes += answer.nodes;
+            diagnostics.bitNodes += answer.stats.bitNodes;
+            if (answer.proven) retain(index, answer.proven, answer.pv);
+          }
+        }
+        trace.checked++;
+        const proof = proofs.get(index);
+        if (!proof) continue;
+        trace.solved++;
+        if (proof.proven === side) {
+          recover();
+          return;
+        }
+      }
+      if (forced.length && forced.every(i => proofs.get(i)?.proven === foe)) {
+        const move = forced.includes(result.index) ? result.index : forced[0];
+        certificate = { winner: foe, type: 'search', move, pv: proofs.get(move).pv };
       }
     }
 
@@ -1389,7 +1478,7 @@
         // Keep the first play pass on its normal PVS windows so an early
         // timeout can still recover a tactical win. These bounds are hints
         // for the next probe order, never displayed as comparable scores.
-        if (!ply && extended && !analysis && depth === 1) previousLeaders.push({ index: i, score });
+        if (!ply && continuation && !analysis && depth === 1) previousLeaders.push({ index: i, score });
         if (compare && (cutoff === undefined || score > cutoff)) {
           const option = { index: i, score, pv: [i, ...lines[ply + 1]] };
           const winner = winners[ply + 1];
@@ -1494,7 +1583,7 @@
         const changed = depth > 1 && index !== result.index;
         if (changed) diagnostics.switches++;
         challenger = changed && config === settings.hard && remaining > 22 ? result.index : -1;
-        if (extended && !analysis && depth === 1) {
+        if (continuation && !analysis && depth === 1) {
           previousLeaders.sort((a, b) => b.score - a.score);
           previousLeaders = previousLeaders.slice(0, 5);
         } else if (analysis && (remaining === 27 || extended) && depth === 2) {
@@ -1511,6 +1600,10 @@
         if (certificate || Math.abs(score) > WIN / 2) {
           if (nodes === 1) budget.set(config.min, 'forced');
           break;
+        }
+        if (depth === 2 && reviewReply && !result.proven) {
+          verifyReplies();
+          if (certificate || result.proven) break;
         }
         // A missing root verdict must not block an independent measurement
         // of the actual move, even if it is also the estimated leader. Only
@@ -1556,5 +1649,5 @@
     return value(i) > threshold;
   }
 
-  return Object.freeze({ chooseMove, createSearch, shouldSwap, budgetMs, maxBudgetMs, reviewLimits, evaluate, scoreMoves });
+  return Object.freeze({ chooseMove, createSearch, shouldSwap, budgetMs, maxBudgetMs, reviewLimits, MAX_REVIEW, evaluate, scoreMoves });
 });

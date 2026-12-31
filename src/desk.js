@@ -45,7 +45,7 @@
     const dialog = id('deskDialog'), notes = session.notes;
     const name = i => i === 'swap' ? t('swap') : HexRules.coord(i, session.match.options.size);
     const note = step => notes.get(session.match, step);
-    let cancelReport, cachedKey, cached, page, lastInsight, searchFailed;
+    let cancelReport, cachedKey, cached, page, lastInsight, searchFailed, dirty;
     let scan, progress, source, quick, comparing, selection, reportJump;
     const archive = HexArchive.create();
     let complete = null, available = true, saved = false, conflict = false, revision = 0;
@@ -80,26 +80,23 @@
     function detach(game) {
       if (batches.delete(batchKey(game))) rebuild();
     }
+    // A changed prefix can affect another branch's cached report. Exports
+    // and the on-screen view must always refer to the same ledger state.
+    function invalidate() {
+      if (progress?.status === 'running') { dirty = true; return; }
+      cached = null;
+      cancelReport?.();
+      cancelReport = null;
+      if (dialog.open && page === 'report' && !document.hidden && cachedKey === identity(session.match)) report();
+    }
     function observe(match, points) {
-      if (book.observe(match, points) && cached && progress?.status !== 'running' &&
-          cachedKey === identity(match)) cached = null;
+      if (book.observe(match, points)) invalidate();
     }
     function remember(result) {
       const { match } = session;
       if (book !== liveBook) liveBook.remember(match, result);
       if (!book.remember(match, result)) return;
-      const best = known(match, match.cursor);
-      if (cachedKey !== identity(match)) return;
-      const reviewed = complete?.results[match.cursor];
-      if (reviewed && !book.conflictAt(match, match.cursor) && HexEngine.prefer(best, reviewed) === reviewed) return;
-      // The board worker can finish after a quick report has been opened.
-      // Refresh that snapshot, leaving an active batch to publish its own.
-      if (progress?.status === 'running') return;
-      cached = null;
-      if (dialog.open && page === 'report' && !document.hidden) {
-        cancelReport?.();
-        report();
-      }
+      invalidate();
     }
 
     function evidence(match) {
@@ -111,9 +108,72 @@
 
     // Project the ledger onto a report only. Never write these borrowed
     // proofs back into another branch's snapshot or its resume queue.
-    function reportResults(batch) {
+    function reportResults(batch, ledger) {
       const match = session.match;
-      return batch.results.map((r, k) => r && book.resolve(match, k, HexEngine.promote(r, known(match, k))));
+      return batch.results.map((r, k) => r && ledger.resolve(match, k, HexEngine.promote(r, ledger.known(match, k))));
+    }
+
+    // Reproduce the report a fresh tab could rebuild from this batch alone.
+    // Keep this comparison out of both IndexedDB and the live evidence book.
+    const baselines = new WeakMap();
+    function isolated(batch) {
+      if (!baselines.has(batch)) {
+        const ledger = HexEngine.createEvidence(HexReview.witness);
+        batch.results.forEach((r, k) => ledger.collect(session.match, k, r));
+        baselines.set(batch, { analyses: reportResults(batch, ledger) });
+      }
+      return baselines.get(batch);
+    }
+    function facts(r, direct = false) {
+      return [r, r?.played, ...(r?.candidates || []), ...(r?.proofs || [])]
+        .filter(p => p?.proven && (!direct || !p.fromChild && !p.reusedProof))
+        .map(p => JSON.stringify([p.index, p.proven, p.pv]));
+    }
+    function markTemporary(result, base, analyses) {
+      const { match } = session;
+      const all = new Map(), perStep = new Map();
+      // Only cite a budget when a new certificate matches the actual
+      // measured line at the same prefix. Inferences may have no budget.
+      for (const [k, r] of analyses.entries()) {
+        const prior = new Set(facts(base.analyses[k]));
+        const extra = new Set(facts(r).filter(key => !prior.has(key)));
+        if (!extra.size) continue;
+        const add = (kind, record) => {
+          const raw = HexEngine.measurement(record);
+          if (!raw?.budgetMs || !facts(raw, true).some(key => extra.has(key))) return;
+          const item = { kind: raw.reusedPosition ? 'reusedPosition' : kind, budgetMs: raw.budgetMs };
+          const key = item.kind + item.budgetMs;
+          if (!perStep.has(k)) perStep.set(k, new Map());
+          perStep.get(k).set(key, item);
+        };
+        add('liveSource', liveBook.known(match, k));
+        for (const { match: other, results } of batches.values()) {
+          if (other.options.size === match.options.size && other.options.pieRule === match.options.pieRule &&
+              results !== complete.results && results[k] && match.moves.slice(0, k).every((m, j) => m === other.moves[j])) {
+            add('branchSource', results[k]);
+          }
+        }
+      }
+      let updated = 0, added = 0;
+      const signature = r => r && JSON.stringify([r.moveStatus, r.beforeWinner, r.afterWinner, r.winner,
+        r.beforeProofType, r.afterProofType, r.proofType, r.beforeDistance, r.afterDistance, r.distance, r.reason,
+        r.best, r.grade, r.conflictReason, r.pv, r.playedPv, r.proofs, r.origins, r.history]);
+      function annotate(row, saved, k) {
+        if (!row || signature(row) === signature(saved)) return;
+        const entries = new Map();
+        for (const step of [k, k + 1, row.beforeFrom, row.afterFrom, row.inferredFrom]) {
+          for (const [key, item] of perStep.get(step) || []) {
+            entries.set(key, item);
+            all.set(key, item);
+          }
+        }
+        row.temporary = [...entries.values()];
+        if (row.moveStatus === 'confirmed' && saved?.moveStatus !== 'confirmed') added++;
+        updated++;
+      }
+      result.rows.forEach((row, k) => annotate(row, base.report.rows[k], k));
+      annotate(result.tail, base.report.tail, result.rows.length);
+      if (updated) result.temporary = { confirmed: base.report.audit.confirmed, updated, added, sources: [...all.values()] };
     }
     function manualChange() {
       if (!complete || progress?.status !== 'complete' || cachedKey !== identity(session.match)) return;
@@ -170,6 +230,10 @@
       if (complete?.tail) info.push('tailChecked');
       id('archiveInfo').textContent = info.map(t).join(' · ') +
         (status === 'complete' && checked.length ? ' · ' + t('verifiedExtra') + ' ' + checked.length : '');
+      const temp = cached?.temporary;
+      if (temp) id('archiveInfo').textContent += ' · ' + t('batchConfirmed') + ' ' + temp.confirmed +
+        ' · ' + t('pageConfirmed') + ' +' + temp.added + ' · ' + t('pageOnly') + ' ' + temp.updated +
+        temp.sources.map(item => ' · ' + t(item.kind) + ' ' + item.budgetMs + ' ms').join('');
     }
     function persist(action = 'write') {
       if (conflict || source.storageFailed) return;
@@ -214,8 +278,9 @@
           attach(source, next);
           complete = next;
           cached = null;
+          dirty = false;
           if (dialog.open && page === 'report') report();
-        }
+        } else if (dirty && next.status !== 'running') invalidate();
         persist();
         scanUI();
       }, { resume });
@@ -256,7 +321,7 @@
       report();
     };
     id('exportReport').onclick = () => {
-      if (!cached || cachedKey !== identity(session.match)) return;
+      if (!cached || dirty || cachedKey !== identity(session.match)) return;
       const { size, pieRule } = source;
       const html = HexExport.html({ report: cached, size, pieRule, lang: document.documentElement.lang,
         note, includeNotes: id('includeNotes').checked, deep: !!complete });
@@ -271,6 +336,7 @@
       const key = identity(session.match);
       if (key !== cachedKey) {
         scan?.dispose();
+        dirty = false;
         cachedKey = key;
         cached = quick = scan = progress = complete = null;
         source = { size, pieRule, moves: moves.slice(), times: times.slice() };
@@ -317,17 +383,31 @@
         HexDashboard.show(result, { name, jump: step => go(null, step), note, toggle,
           deep: !!complete });
       }
-      if (cached) return display(cached);
+      if (cached && !dirty) return display(cached);
+      dirty = false;
       id('archiveBar').hidden = id('scanBar').hidden = true;
-      const analyses = complete ? reportResults(complete) : evidence(session.match) || [];
+      const analyses = complete ? reportResults(complete, book) : evidence(session.match) || [];
       const data = { size, pieRule, moves: source.moves, times: source.times, analyses };
       view.innerHTML = '<div class="processing" role="status">' + t('searching') +
         '<progress max="' + moves.length + '" value="0"></progress></div>';
       const bar = view.querySelector('progress');
-      cancelReport = HexReport.run(data, step => { bar.value = step; }, display, () => {
+      const base = complete && (batches.size > 1 || !liveBook.empty()) ? isolated(complete) : null;
+      function failed() {
         view.textContent = t('failed');
         cancelReport = null;
-      });
+      }
+      function render(offset = 0) {
+        cancelReport = HexReport.run(data, step => { bar.value = step + offset; }, result => {
+          if (base?.report && result.rows) markTemporary(result, base, analyses);
+          else if (base) base.report = result;
+          display(result);
+        }, failed);
+      }
+      if (base && !base.report && analyses.some((r, k) => r !== base.analyses[k])) {
+        bar.max = moves.length * 2;
+        cancelReport = HexReport.run({ ...data, analyses: base.analyses }, step => { bar.value = step; },
+          result => { base.report = result; render(moves.length); }, failed);
+      } else render();
     }
 
     function tree() {
@@ -497,7 +577,7 @@
     window.addEventListener('pagehide', stop);
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) stop();
-      else if (dialog.open && page === 'report' && id('reportView').querySelector('progress')) report();
+      else if (dialog.open && page === 'report' && (!cached || dirty)) report();
       else if (dialog.open && page !== 'report') requestAnalysis();
     });
     for (const key of ['tree', 'report', 'compare']) {

@@ -90,7 +90,7 @@ const labels = {
   7280722: 'all', 7280723: 'all',
 };
 
-function corpus() {
+function labelled(groups, labels) {
   const seen = new Set();
   const result = {};
   for (const group of groups) {
@@ -108,7 +108,8 @@ function corpus() {
   return result;
 }
 
-module.exports = { corpus };
+const corpus = () => labelled(groups, labels);
+module.exports = { corpus, labelled };
 
 if (require.main === module) {
   const boards = corpus();
