@@ -1,14 +1,20 @@
 <p align="center">
-  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=en"><img src="docs/cover.svg" alt="HexAxis · The game of Hex" width="100%"></a>
+  <a href="README.md">简体中文</a>&nbsp;· <strong>English</strong>&nbsp;｜
+  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=en"><strong>Play&nbsp;online&nbsp;↗</strong></a>&nbsp;·
+  <a href="#how-to-play">How&nbsp;to&nbsp;play</a>&nbsp;·
+  <a href="#from-play-to-review">Preview</a>&nbsp;·
+  <a href="https://github.com/YufeiWang-cn/HexAxis/issues">Feedback</a>
 </p>
+
+<a href="docs/hero-en.png"><img src="docs/hero-en.png" alt="HexAxis with AI play, two players and deep review. Red wins on the 9×9 board by playing E5 on move 27 to connect top to bottom" width="100%"></a>
 
 <p align="center"><strong>Play Hex in English or Simplified Chinese. Switch languages mid-game.</strong></p>
 <p align="center">
-  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=en"><strong>Play in English ↗</strong></a> ·
-  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=en&amp;puzzle=1">Try a puzzle</a> ·
-  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=en&amp;puzzle=1&amp;analysis=11">Explore a replay</a> ·
-  <a href="https://github.com/YufeiWang-cn/HexAxis/archive/refs/tags/v2.9.1.zip">Download v2.9.1</a> ·
-  <a href="README.md">简体中文 README</a>
+  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=en"><strong>Play&nbsp;in&nbsp;English&nbsp;↗</strong></a>&nbsp;·
+  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=en&amp;puzzle=1">Try&nbsp;a&nbsp;puzzle</a>&nbsp;·
+  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=en&amp;puzzle=1&amp;analysis=11">Explore&nbsp;a&nbsp;replay</a>&nbsp;·
+  <a href="https://github.com/YufeiWang-cn/HexAxis/archive/refs/tags/v2.9.1.zip">Download&nbsp;v2.9.1</a>&nbsp;·
+  <a href="README.md">简&NoBreak;体&NoBreak;中&NoBreak;文&nbsp;README</a>
 </p>
 
 **HexAxis** runs in your browser. Play against the computer or share a device with a friend. Revisit any move, compare two lines side by side and save the review as an offline HTML file.
@@ -20,6 +26,10 @@ Select **中文** or **English** in the top right to switch languages. You can a
 [Play from this position](https://yufeiwang-cn.github.io/HexAxis/?lang=en&puzzle=1) · Blue just played E8. Red is next. Select any screenshot to enlarge it.
 
 The name **HexAxis** comes from the two axes of the board. The Chinese name **纵横** evokes the ancient alliance strategies known as 合纵连横 and the directions each player connects.
+
+<p align="center">
+  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=en"><img src="docs/cover.svg" alt="HexAxis · The game of Hex" width="100%"></a>
+</p>
 
 ## How to play
 

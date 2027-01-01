@@ -1,14 +1,20 @@
 <p align="center">
-  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=zh-CN"><img src="docs/cover.svg" alt="HexAxis · 纵横" width="100%"></a>
+  <strong>简体中文</strong>&nbsp;· <a href="README.en.md">English</a>&nbsp;｜
+  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=zh-CN"><strong>在线试玩&nbsp;↗</strong></a>&nbsp;·
+  <a href="#一分钟学会海克斯棋">玩&NoBreak;法&NoBreak;指&NoBreak;南</a>&nbsp;·
+  <a href="#从对弈到复盘">界&NoBreak;面&NoBreak;展&NoBreak;示</a>&nbsp;·
+  <a href="https://github.com/YufeiWang-cn/HexAxis/issues">问&NoBreak;题&NoBreak;反&NoBreak;馈</a>
 </p>
+
+<a href="docs/hero.png"><img src="docs/hero.png" alt="HexAxis 纵横，支持人机对弈、双人同屏和深度复盘。9×9 棋盘上，红方第 27 手落在 E5，连通上下两边获胜" width="100%"></a>
 
 <p align="center"><strong>一盘海克斯棋，简体中文与 English 随时切换。</strong></p>
 <p align="center">
-  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=zh-CN"><strong>中文试玩 ↗</strong></a>　·　
-  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=zh-CN&amp;puzzle=1">试试残局</a>　·　
-  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=zh-CN&amp;puzzle=1&amp;analysis=11">体验复盘</a>　·　
-  <a href="https://github.com/YufeiWang-cn/HexAxis/archive/refs/tags/v2.9.1.zip">下载离线版 v2.9.1</a>　·　
-  <a href="README.en.md">English README</a>
+  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=zh-CN"><strong>中文试玩&nbsp;↗</strong></a>&nbsp;·
+  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=zh-CN&amp;puzzle=1">试试残局</a>&nbsp;·
+  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=zh-CN&amp;puzzle=1&amp;analysis=11">体验复盘</a>&nbsp;·
+  <a href="https://github.com/YufeiWang-cn/HexAxis/archive/refs/tags/v2.9.1.zip">下&NoBreak;载&NoBreak;离&NoBreak;线&NoBreak;版&nbsp;v2.9.1</a>&nbsp;·
+  <a href="README.en.md">English&nbsp;README</a>
 </p>
 
 **HexAxis · 纵横** 是一款在浏览器里运行的海克斯棋（Hex）游戏。可以和 AI 对弈，也可以两个人共用一台设备。下完后回到任意一手，并排试走不同路线，或保存离线复盘报告。
@@ -20,6 +26,10 @@
 [从这里接着下](https://yufeiwang-cn.github.io/HexAxis/?lang=zh-CN&puzzle=1) · 蓝方刚下在 E8，轮到红方了。点击任意截图可放大。
 
 **Axis** 指棋盘上的两条轴。中文名「纵横」取意合纵连横，红方纵贯，蓝方横连。
+
+<p align="center">
+  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=zh-CN"><img src="docs/cover.svg" alt="HexAxis · 纵横" width="100%"></a>
+</p>
 
 ## 一分钟学会海克斯棋
 

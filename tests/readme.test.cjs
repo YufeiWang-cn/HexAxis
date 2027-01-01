@@ -13,8 +13,31 @@ for (const [file, other, lang, suffix] of [
   ['README.en.md', 'README.md', 'en', '-en']
 ]) {
   const doc = readFileSync(join(root, file), 'utf8').replaceAll('&amp;', '&');
+  const home = 'https://yufeiwang-cn.github.io/HexAxis/?lang=' + lang;
+  test(file + ' starts with localized navigation and a full-size poster, retaining the playable cover', () => {
+    const en = lang === 'en';
+    const nav = doc.match(/^<p align="center">([\s\S]*?)<\/p>/)?.[1].replaceAll('&nbsp;', ' ').replaceAll('&NoBreak;', '');
+    assert.ok(nav);
+    const text = nav.replace(/<[^>]+>/g, '').trim().replace(/\s+/g, ' ');
+    assert.equal(text, en
+      ? '简体中文 · English ｜ Play online ↗ · How to play · Preview · Feedback'
+      : '简体中文 · English ｜ 在线试玩 ↗ · 玩法指南 · 界面展示 · 问题反馈');
+    assert.ok(nav.includes('<strong>' + (en ? 'English' : '简体中文') + '</strong>'));
+    assert.ok(nav.includes('<a href="' + home + '"><strong>'));
+    const anchors = Array.from(doc.matchAll(/^## (.+)$/gm), m => '#' + m[1].toLowerCase().replaceAll(' ', '-'));
+    assert.deepEqual(Array.from(nav.matchAll(/href="([^"]+)"/g), m => m[1]),
+      [other, home, anchors[0], anchors[1], 'https://github.com/YufeiWang-cn/HexAxis/issues']);
+
+    const hero = 'docs/hero' + suffix + '.png';
+    const link = '<a href="' + hero + '"><img src="' + hero + '"';
+    assert.ok(doc.slice(doc.indexOf('</p>') + 4).trimStart().startsWith(link));
+    const png = readFileSync(join(root, hero));
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [2080, 1052]);
+    const cover = '<a href="' + home + '"><img src="docs/cover.svg"';
+    assert.ok(doc.indexOf(cover) > doc.indexOf('src="docs/puzzle' + suffix + '.png"'));
+  });
+
   test(file + ' keeps the localized play, puzzle, replay, download and report links', () => {
-    const home = 'https://yufeiwang-cn.github.io/HexAxis/?lang=' + lang;
     const puzzle = home + '&puzzle=1';
     const header = doc.split('## ')[0];
     const links = Array.from(header.matchAll(/<a href="([^"]+)">(?!<img)/g), m => m[1]);

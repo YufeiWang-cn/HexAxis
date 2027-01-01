@@ -8,6 +8,7 @@ const { readFile } = require('node:fs/promises');
 // the built-in demo. No browser profile, user game or clipboard is read.
 module.exports = async function gallery(browser, base, capture) {
   const local = pathToFileURL(join(__dirname, '..', 'index.html')).href;
+  if (capture) await require('./hero.cjs')(browser, local);
   for (const [url, locale] of [[base, 'en-US'], [local, 'zh-CN']]) {
     const ctx = await browser.newContext({ locale, reducedMotion: 'reduce', viewport: { width: 1440, height: 900 } });
     const errors = [];
