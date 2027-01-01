@@ -2,22 +2,30 @@
   <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=en"><img src="docs/cover.svg" alt="HexAxis · 纵横" width="100%"></a>
 </p>
 
-<p align="center"><strong>Play Hex, trace the winning path, and explore the moves you almost played.</strong></p>
+<p align="center"><strong>Play Hex in English or Simplified Chinese. Switch languages mid-game.</strong></p>
 <p align="center">
-  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=en"><strong>Play online ↗</strong></a> ·
-  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=en&amp;puzzle=1">Try a puzzle</a> ·
+  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=en"><strong>Play in English ↗</strong></a> ·
+  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=zh-CN"><strong>中文试玩 ↗</strong></a> ·
   <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=en&amp;puzzle=1&amp;analysis=11">Explore a replay</a> ·
   <a href="https://github.com/YufeiWang-cn/HexAxis/archive/refs/tags/v2.9.1.zip">Download v2.9.1</a> ·
-  <a href="README.md">简体中文</a>
+  <a href="README.md">简体中文 README</a>
 </p>
 
-**HexAxis** is a browser game for playing Hex against the computer or a friend on the same device. After the game, return to any turn, try two ideas side by side, or export a self-contained HTML review.
+**HexAxis** lets you play Hex against the computer or a friend in your browser. Revisit any move, compare two lines side by side and save the review for offline use.
 
-The two axes of the board give HexAxis its name. The Chinese name **纵横** evokes the ancient alliance strategies known as 合纵连横 and the directions each player connects.
+Select **中文** or **English** in the top right to switch without interrupting play or review. Your browser remembers manual choices when local storage is enabled. The links above set the language for that visit only.
 
-[![A Hex board with red and blue stones approaching the center](docs/puzzle-en.png)](https://yufeiwang-cn.github.io/HexAxis/?lang=en&puzzle=1)
+<table>
+<tr><th width="50%">Simplified Chinese</th><th width="50%">English</th></tr>
+<tr>
+<td><a href="docs/puzzle.png"><img src="docs/puzzle.png" alt="Simplified Chinese interface, 9×9 board after Blue played E8 on move 26" width="100%"></a></td>
+<td><a href="docs/puzzle-en.png"><img src="docs/puzzle-en.png" alt="English interface, the same 9×9 board after Blue played E8 on move 26" width="100%"></a></td>
+</tr>
+</table>
 
-**Switch languages** with **中文** or **English** in the top right, including inside settings, records and review dialogs. The clock keeps running during play, and AI searches and deep reviews continue. Your browser remembers manual choices. [Open in Simplified Chinese](https://yufeiwang-cn.github.io/HexAxis/?lang=zh-CN) for this visit only.
+Select either image to enlarge it. Red is up after Blue’s move at E8. Try the same position in [English](https://yufeiwang-cn.github.io/HexAxis/?lang=en&puzzle=1) or [Simplified Chinese](https://yufeiwang-cn.github.io/HexAxis/?lang=zh-CN&puzzle=1).
+
+The name **HexAxis** comes from the two axes of the board. The Chinese name **纵横** evokes the ancient alliance strategies known as 合纵连横 and the directions each player connects.
 
 ## How to play
 

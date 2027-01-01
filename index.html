@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="application-version" content="2.9.1">
-  <meta name="description" content="HexAxis 纵横 · 在浏览器里与 AI 或朋友下海克斯棋。整局深算定位胜负转折，双棋盘对比不同下法，离线保存复盘报告。">
+  <meta name="description" content="HexAxis 纵横 · 在浏览器里与 AI 或朋友下海克斯棋，随时切换简体中文和 English，回看关键手并保存离线复盘报告。">
   <title>HexAxis · 纵横 | 海克斯棋</title>
   <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="src/style.css">
@@ -230,6 +230,20 @@
   <dialog id="helpDialog" aria-labelledby="rulesTitle">
     <div class="heading"><h2 id="rulesTitle" data-t="rules"></h2><button class="square close" data-icon="x" data-label="close"></button></div>
     <div class="guide">
+      <details class="language-guide">
+        <summary data-t="languageGuide"></summary>
+        <p data-t="languageHelp"></p>
+        <div class="language-pair">
+          <a href="docs/puzzle.png" target="_blank" rel="noopener">
+            <img src="docs/puzzle.png" loading="lazy" data-alt="previewZh" alt="简体中文">
+            <span data-t="simplified"></span>
+          </a>
+          <a href="docs/puzzle-en.png" target="_blank" rel="noopener">
+            <img src="docs/puzzle-en.png" loading="lazy" data-alt="previewEn" alt="English">
+            <span lang="en">English</span>
+          </a>
+        </div>
+      </details>
       <div id="example" aria-hidden="true"></div>
       <p data-t="how"></p>
       <h3 data-t="pie"></h3><p data-t="pieText"></p>

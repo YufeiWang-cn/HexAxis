@@ -2,6 +2,7 @@
   'use strict';
   // Paths share a 24 × 24 view box.
   const paths = {
+    globe: 'M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0M2 12h20M12 2C6 7 6 17 12 22C18 17 18 7 12 2Z',
     zoom: 'M20 20L16 16M18 10.5A7.5 7.5 0 1 1 3 10.5A7.5 7.5 0 1 1 18 10.5M7 10.5H14M10.5 7V14',
     chart: 'M3 3V21H22M6 15L11 9L15 12L21 5M17 5H21V9',
     share: 'M8 11L16 6M8 13L16 18M8 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0M22 5a3 3 0 1 1-6 0a3 3 0 1 1 6 0M22 19a3 3 0 1 1-6 0a3 3 0 1 1 6 0',
@@ -186,9 +187,15 @@
     noteHelp: ['仅勾选时将批注和收藏写入 HTML 报告，棋谱与分享链接始终不含批注。', 'Notes and stars only enter HTML reports when selected. Records and shared links exclude them.'],
     recorded: ['已保存到本机', 'Saved locally'], marked: ['已批注', 'Annotated'],
     title: ['HexAxis · 纵横 | 海克斯棋', 'HexAxis · Play Hex'],
-    description: ['在浏览器里与 AI 或朋友下海克斯棋。整局深算定位胜负转折，双棋盘对比不同下法，离线保存复盘报告。',
-      'Play Hex against the computer or a friend. Review turning points, compare moves side by side and save an offline report.'],
+    description: ['在浏览器里与 AI 或朋友下海克斯棋，随时切换简体中文和 English，回看关键手并保存离线复盘报告。',
+      'Play Hex against the computer or a friend. Switch between English and Simplified Chinese, revisit key moves and save an offline report.'],
     language: ['English', '中文'],
+    simplified: ['简体中文', 'Simplified Chinese'],
+    languageGuide: ['简体中文 / English · 切换与预览', 'English / Simplified Chinese · Preview'],
+    languageHelp: ['点右上角的 English 切换到英文，对局和复盘会继续。允许本机存储时，浏览器会记住你的选择。点图可放大。',
+      'Use the top-right button to switch to Simplified Chinese without interrupting play or review. Your browser remembers your choice if local storage is enabled. Select an image to enlarge it.'],
+    previewZh: ['简体中文界面，9×9 棋盘第 26 手，轮到红方', 'Simplified Chinese interface, 9×9 board after move 26, Red to play'],
+    previewEn: ['英文界面，9×9 棋盘第 26 手，轮到红方', 'English interface, 9×9 board after move 26, Red to play'],
     clock1: ['红方用时', 'Red elapsed time'], clock2: ['蓝方用时', 'Blue elapsed time'],
     seconds2: ['2 秒', '2 s'], seconds5: ['5 秒', '5 s'], seconds10: ['10 秒', '10 s'],
     millis350: ['350 毫秒', '350 ms'], millis800: ['800 毫秒', '800 ms'], millis2000: ['2,000 毫秒', '2,000 ms'],
@@ -292,6 +299,8 @@
       button.lang = en ? 'zh-CN' : 'en';
       button.textContent = t('language');
     });
+    id('lang').insertAdjacentHTML('afterbegin', icon('globe'));
+    document.querySelectorAll('[data-alt]').forEach(image => image.alt = t(image.dataset.alt));
     document.querySelectorAll('[data-t]').forEach(x => x.textContent = t(x.dataset.t));
     document.querySelectorAll('[data-label]').forEach(x => label(x, x.dataset.label));
     for (const name of ['help','files']) label(id(name), name === 'help' ? 'rules' : name);

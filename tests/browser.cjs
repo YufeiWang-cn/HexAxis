@@ -10,11 +10,11 @@ const { once } = require('node:events');
 const root = join(__dirname, '..');
 const capture = process.argv.includes('--screenshots');
 const desktop = { width: 1440, height: 900 };
-const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml' };
+const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', png: 'image/png' };
 
 async function serve(req, res) {
   const name = req.url.split('?')[0].slice(1) || 'index.html';
-  if (/^(index\.html|src\/[a-z]+\.(js|css)|assets\/mark\.svg)$/.test(name)) {
+  if (/^(index\.html|src\/[a-z]+\.(js|css)|assets\/mark\.svg|docs\/puzzle(-en)?\.png)$/.test(name)) {
     const data = await readFile(join(root, name)).catch(() => null);
     if (data) {
       res.writeHead(200, { 'Content-Type': types[name.split('.').pop()] + '; charset=utf-8' });

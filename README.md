@@ -2,22 +2,30 @@
   <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=zh-CN"><img src="docs/cover.svg" alt="HexAxis · 纵横" width="100%"></a>
 </p>
 
-<p align="center"><strong>一盘海克斯棋，从第一手到最后一条连线。</strong></p>
+<p align="center"><strong>一盘海克斯棋，简体中文与 English 随时切换。</strong></p>
 <p align="center">
-  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=zh-CN"><strong>在线开局 ↗</strong></a>　·　
-  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=zh-CN&amp;puzzle=1">试试残局</a>　·　
+  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=zh-CN"><strong>中文试玩 ↗</strong></a>　·　
+  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=en"><strong>Play in English ↗</strong></a>　·　
   <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=zh-CN&amp;puzzle=1&amp;analysis=11">体验复盘</a>　·　
   <a href="https://github.com/YufeiWang-cn/HexAxis/archive/refs/tags/v2.9.1.zip">下载离线版 v2.9.1</a>　·　
-  <a href="README.en.md">English</a>
+  <a href="README.en.md">English README</a>
 </p>
 
-**HexAxis** 是一款在浏览器里运行的海克斯棋（Hex）游戏。可以和 AI 对弈，也可以两个人共用一台设备。下完后回到任何一步，把两种走法摆在一起试一试，或者导出一份能离线打开的复盘报告。
+**HexAxis · 纵横** 是一款在浏览器里运行的海克斯棋（Hex）游戏。可以和 AI 对弈，也可以两个人共用一台设备。下完后回到任意一手，并排试走不同路线，或保存离线复盘报告。
+
+点右上角的 **English** 或 **中文** 即可切换，对局和复盘会继续。允许本机存储时，浏览器会记住你的手动选择。上方试玩链接只指定本次打开的语言。
+
+<table>
+<tr><th width="50%">简体中文</th><th width="50%">English</th></tr>
+<tr>
+<td><a href="docs/puzzle.png"><img src="docs/puzzle.png" alt="简体中文界面，9×9 棋盘第 26 手蓝方落在 E8" width="100%"></a></td>
+<td><a href="docs/puzzle-en.png"><img src="docs/puzzle-en.png" alt="英文界面，同一 9×9 棋盘第 26 手蓝方落在 E8" width="100%"></a></td>
+</tr>
+</table>
+
+点图可放大。蓝方刚下在 E8，轮到红方了。用[简体中文](https://yufeiwang-cn.github.io/HexAxis/?lang=zh-CN&puzzle=1)或 [English](https://yufeiwang-cn.github.io/HexAxis/?lang=en&puzzle=1) 接着下这盘棋。
 
 **Axis** 指棋盘上的两条轴。中文名「纵横」取意合纵连横，红方纵贯，蓝方横连。
-
-[![浅色棋盘，红蓝棋子从各自的目标边向中腹延伸](docs/puzzle.png)](https://yufeiwang-cn.github.io/HexAxis/?lang=zh-CN&puzzle=1)
-
-**切换语言**　点右上角的 **English** 或 **中文**，也可以直接在设置、棋谱和复盘窗口里切换。棋钟继续计时，AI 思考和深算进度都会保留。浏览器会记住手动选择。[直接打开英文版](https://yufeiwang-cn.github.io/HexAxis/?lang=en)仅指定本次显示语言。
 
 ## 一分钟学会海克斯棋
 

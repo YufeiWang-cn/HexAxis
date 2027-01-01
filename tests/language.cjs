@@ -56,6 +56,21 @@ async function play(browser, base, en) {
     await click('#help');
     assert.equal(await el('#rulesTitle').textContent(), en ? 'Rules' : '玩法');
     await checkScreen();
+    await click('.language-guide summary');
+    await page.waitForFunction(() => {
+      const images = document.querySelectorAll('.language-pair img');
+      return images.length === 2 && [...images].every(image =>
+        image.naturalWidth >= 1200 && image.naturalHeight >= 750 && image.closest('a').href === image.src);
+    });
+    for (const english of [!en, en]) {
+      await click('#helpDialog [data-language]');
+      assert.equal(await el('.language-guide').evaluate(section => section.open), true);
+      assert.match(await el('.language-guide p').textContent(), english ? /browser remembers/ : /浏览器会记住/);
+      const descriptions = await el('.language-pair img').evaluateAll(images => images.map(image => image.alt));
+      assert.match(descriptions[0], english ? /Simplified Chinese.*move 26/ : /简体中文.*26 手/);
+      assert.match(descriptions[1], english ? /English.*move 26/ : /英文.*26 手/);
+      await checkScreen();
+    }
     await page.keyboard.press('Escape');
     await click('#new');
     await click('#settings [name=size][value="7"]');
