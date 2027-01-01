@@ -32,7 +32,7 @@ for (const [file, other, lang, suffix] of [
     const link = '<a href="' + hero + '"><img src="' + hero + '"';
     assert.ok(doc.slice(doc.indexOf('</p>') + 4).trimStart().startsWith(link));
     const png = readFileSync(join(root, hero));
-    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [2080, 1052]);
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [2280, 1108]);
     const cover = '<a href="' + home + '"><img src="docs/cover.svg"';
     assert.ok(doc.indexOf(cover) > doc.indexOf('src="docs/puzzle' + suffix + '.png"'));
   });
