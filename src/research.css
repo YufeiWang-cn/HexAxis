@@ -125,7 +125,6 @@
 #archiveBar button { height: 24px; padding: 0 6px; text-decoration: underline; text-underline-offset: 3px }
 .trial-note { margin-top: 4px }
 .swap-trial { background:var(--soft); border-radius:8px; padding:0 10px; height:30px; gap:5px; font-size:13px }
-#layers button { padding: 0 2px }
 .proof-map .mate-pair { fill: none; stroke: var(--side); stroke-width: 3.5; stroke-dasharray: 6 3 }
 .proof-map .carrier, .proof-map .proof-key circle { fill: var(--side); stroke: var(--card); stroke-width: 2 }
 .proof-map .proof-key text { fill: white; font-size: 16px; font-weight: 750 }

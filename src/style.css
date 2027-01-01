@@ -160,7 +160,7 @@ dialog::backdrop { background: #0b132353; backdrop-filter: blur(4px) }
 .heading { margin: -4px -6px 21px 0 }
 dialog h2 { font-size: 21px }
 dialog .primary { width: 100% }
-dialog form, .records { display: grid; gap: 18px }
+dialog form { display: grid; gap: 18px }
 dialog p { color: var(--sub); margin-bottom: 18px; font-size: 14px; line-height: 1.8 }
 dialog h3 { font-size: 15px; margin-bottom: 6px }
 legend, .pie b { font-size: 14px; font-weight: 650 }
@@ -177,8 +177,7 @@ legend, .pie b { font-size: 14px; font-weight: 650 }
 .pie input::before { content: ''; display: block; width: 18px; height: 18px; background: white; border-radius: 50%; transition: transform .18s }
 .pie input:checked { background: var(--blue) }
 .pie input:checked::before { transform: translateX(18px) }
-.records { gap: 10px }
-.records button { border: 1px solid var(--stroke); justify-content: flex-start; height: 51px; gap: 12px }
+.records button { border: 1px solid var(--stroke); justify-content: flex-start; gap: 12px }
 .records small { padding-top: 6px }
 .warning { color: var(--sub); font-size: 13px; margin: 0 }
 #example { display: grid; place-items: center; background: var(--bg); padding: 14px; margin-bottom: 14px; border-radius: 12px }
@@ -230,9 +229,8 @@ legend, .pie b { font-size: 14px; font-weight: 650 }
   #status { font-size: 17px }
   #detail { padding-left: 9px; font-size: 12px }
   .signal { width: 10px; height: 10px }
-  .actions { gap: 8px }
+  .actions { gap: 8px; flex-wrap: wrap }
   .actions button { height: 39px; min-width: 80px; padding: 0 12px; font-size: 13px }
-  .actions { flex-wrap: wrap }
   aside { padding: 14px; gap: 10px }
   .players { gap: 7px }
   .player { padding: 10px 9px; gap: 8px; position: relative }
@@ -257,7 +255,6 @@ legend, .pie b { font-size: 14px; font-weight: 650 }
   .brand span { display: none }
   .avatar { display: none }
   .who b:before { content: ''; display: inline-block; background: var(--side); width: 9px; height: 9px; margin-right: 6px; border-radius: 50% }
-  #detail { max-width: 108px }
   #dimensions { padding: 2px 5px }
   :lang(en) .actions .icon { display: none }
   .actions button { padding: 0 9px }
@@ -273,9 +270,8 @@ legend, .pie b { font-size: 14px; font-weight: 650 }
 #panel.studying #new { display: none }
 #panel:not(.studying) #new { flex-shrink: 0 }
 #filesDialog { width: min(460px,94vw) }
-.records { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px }
+.records { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px }
 .records > :is(h3,small,div), .records #demo, .records #share { grid-column: 1/-1 }
-.records .warning { display: none }
 .records > h3 { margin-top: 10px }
 .records > button { height: 42px; font-size: 13px; gap: 8px; padding: 0 10px }
 .records #storageNotice { padding: 0 }
@@ -311,7 +307,7 @@ legend, .pie b { font-size: 14px; font-weight: 650 }
 #statistics b { font-size: 13px }
 .layer-title { margin: 12px 0 9px; padding-top: 14px; border-top: 1px solid var(--stroke) }
 #layers { display: flex; background: var(--soft); padding: 4px; border-radius: 10px; gap: 2px }
-#layers button { flex: 1; font-size: 12px; height: 32px; border-radius: 7px; padding: 0 5px; font-weight: 600 }
+#layers button { flex: 1; min-width: 0; font-size: 12px; height: 32px; border-radius: 7px; padding: 0 2px; font-weight: 600 }
 #layers button[aria-pressed=true] { background: var(--card); color: var(--side,var(--ink)); box-shadow: 0 1px 5px #0001 }
 #layerNote { font-size: 12px; display: block; padding: 9px 0 3px }
 .overlay { pointer-events: none }
@@ -319,7 +315,6 @@ legend, .pie b { font-size: 14px; font-weight: 650 }
 #zoom, #searchInfo:empty { display: none }
 #searchInfo { font-size: 12px; color: var(--sub); margin: 4px 0 8px; line-height: 1.5 }
 #searchInfo.solved { color: var(--ink); font-weight: 600 }
-#layers button { min-width: 0; padding: 0 3px }
 :lang(en) #layers button { font-size: 11px; flex-basis: auto }
 .rank use { fill: var(--side) }
 .highlighted use { stroke: var(--ink); stroke-width: 2.4 }

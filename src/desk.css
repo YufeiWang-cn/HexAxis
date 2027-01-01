@@ -1,8 +1,8 @@
-.study-tools, .switcher, #lines { display: flex; gap: 5px }
+.study-tools, #lines { display: flex; gap: 5px }
 .study-tools { margin: 0 0 14px; flex: none }
 .study-tools button, #lines button, #pin { padding: 0 7px; height: 33px; gap: 4px; background: var(--soft); font-size: 12px; border-radius: 8px }
 .study-tools button { flex: 1 1 auto }
-.study-tools .icon, #trials .icon, .callout .icon { width: 16px; height: 16px }
+#trials .icon, .callout .icon { width: 16px; height: 16px }
 @media (min-width: 901px) and (max-height: 950px) {
   #analysis > .panel-top { margin-bottom: 6px }
   .study-tools { margin-bottom: 9px }
@@ -11,14 +11,14 @@
   #trend { height: clamp(80px,11svh,105px) }
 }
 #reportOpen, #lines [aria-pressed=true], #pin[aria-pressed=true] { background: var(--active); color: var(--on) }
-#deskDialog { width: min(990px, 96vw); padding: clamp(14px, 2.2vw, 30px); overscroll-behavior: contain; font-variant-numeric: tabular-nums }
+#deskDialog { padding: clamp(14px, 2.2vw, 30px); overscroll-behavior: contain; font-variant-numeric: tabular-nums }
 #deskDialog .heading { margin: 0 0 18px; gap: 10px }
-#deskDialog > .heading { padding-bottom: 18px; border-bottom: 1px solid var(--stroke) }
+#deskDialog > .heading { border-bottom: 1px solid var(--stroke) }
 #deskDialog > .heading .switcher { margin-left: auto }
 #deskDialog h2 { font-size: 23px; margin-bottom: 2px }
 #deskDialog small, #deskDialog p { font-size: 12px }
 #deskDialog p { margin: 9px 0 0; line-height: 1.65 }
-.switcher { align-items: center; padding: 3px; border-radius: 10px; background: var(--soft); gap: 0 }
+.switcher { display: flex; align-items: center; gap: 0; padding: 3px; border-radius: 10px; background: var(--soft) }
 .switcher button { font-size: 13px; padding: 0 15px; height: 32px; border-radius: 8px; color: var(--sub) }
 .switcher [aria-pressed=true], .switcher [aria-pressed=true]:hover { color: var(--ink); background: var(--card); box-shadow: 0 1px 5px #1113 }
 #reportView, .tree-tools { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); gap: clamp(16px, 2vw, 30px) }
@@ -58,12 +58,12 @@
 #deskDialog .move-grades .heading, #deskDialog .tree-tools .heading { margin-bottom: 6px }
 #deskDialog .heading h3 { margin-bottom: 0 }
 .move-grades .switcher button { font-size: 12px; height: 27px; padding: 0 11px }
-.move-grades { --star: 32px; --cols: .55fr 1fr 1fr 1.25fr 1.1fr; min-width: 0; display: flex; flex-direction: column }
+.move-grades { --star: 32px; min-width: 0; display: flex; flex-direction: column }
 .row-head, .rating { display: grid; grid-template-columns: var(--cols); align-items: center; gap: 2px; text-align: center }
 .row-head { font-size: 12px; background: var(--soft); padding: 8px var(--star) 8px 0; border-radius: 8px; margin: 12px 0 2px }
-#ratedRows { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; height: clamp(260px, 47svh, 442px); font-size: 13px; text-align: center }
+#ratedRows { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; font-size: 13px; text-align: center }
 .rated-row { display: flex; align-items: center; border-bottom: 1px solid var(--stroke) }
-.rating { padding: 0; flex: 1; font-size: 13px; min-height: 42px; height: auto; white-space: normal }
+.rating { padding: 0; flex: 1; font-size: 13px; height: auto; white-space: normal }
 .rating small { font-weight: 400 }
 .rating b:before { width: 8px; height: 8px }
 .rating span { font-weight: 500 }
@@ -88,28 +88,22 @@
 #markedSteps button { display: block; overflow: hidden; text-overflow: ellipsis; text-align: left; padding: 0 6px; height: 34px; font-size: 13px }
 @media (max-width: 840px) {
   #reportView, .tree-tools { grid-template-columns: minmax(0,1fr) }
-  #deskDialog { width: min(560px,96vw) }
   .summary-card { padding: 10px }
   .summary-pair { gap: 6px }
   .metrics { gap: 6px; font-size: 10px }
   .metrics b { font-size: 12px }
   .accuracy strong { font-size: 28px }
   .grade-key { display: grid; grid-template-columns: repeat(3,1fr) }
-  #deskDialog > .heading { flex-wrap: wrap; gap: 6px; padding-bottom: 10px; margin-bottom: 12px }
+  #deskDialog > .heading { flex-wrap: wrap; gap: 6px }
   #deskDialog > .heading .switcher { order: 1; width: 100% }
   #deskDialog > .heading .switcher button { flex: 1 }
   #deskDialog h2 { font-size: 19px }
   #deskDialog small, .grade { font-size: 11px }
   .grade { padding: 3px }
-  .rating { font-size: 12px }
   .move-grades .switcher button { padding: 0 7px }
   #treeView .panel-top { display: block }
   .study-tools button { height: 37px }
 }
 @media (max-width: 380px) {
   .summary-card { padding: 8px }
-  .metrics { flex-wrap: wrap }
-  .rating b:before { display: none }
-  .study-tools button { font-size: 11px }
-  .study-tools .icon { display: none }
 }

@@ -37,7 +37,7 @@
     if (reason === 'proven') return 'proof';
     if (reason === 'alreadyLost') return 'tactical';
     if (grade === null) return 'unrated';
-    if (reason === 'onePly' || reason === 'deep' || reason === 'exact') return reason;
+    if (reason === 'onePly' || reason === 'exact') return reason;
     if (reason === 'lostWin') return before.solved && after.solved ? 'exact' : 'proof';
     return 'tactical';
   }
