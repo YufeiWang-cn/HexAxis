@@ -47,6 +47,7 @@
     const note = step => notes.get(session.match, step);
     let cancelReport, cachedKey, cached, page, lastInsight, searchFailed, dirty;
     let scan, progress, source, quick, comparing, selection, reportJump;
+    let translateReport, translateCompare, reportFailed, noteStatus;
     const archive = HexArchive.create({ onChange: () => syncCopies() });
     let complete = null, available = true, saved = false, conflict = false, revision = 0;
     const identity = match => JSON.stringify([match.options.size, match.options.pieRule, match.moves, match.times]);
@@ -262,7 +263,8 @@
     }
     function save(step, edit) {
       const stored = notes.set(session.match, step, { ...note(step), ...edit });
-      id('noteStatus').textContent = t(stored ? 'recorded' : 'unsaved');
+      noteStatus = stored ? 'recorded' : 'unsaved';
+      id('noteStatus').textContent = t(noteStatus);
     }
     const toggle = step => save(step, { star: !note(step).star });
 
@@ -387,10 +389,11 @@
     };
     id('exportReport').onclick = async () => {
       const previous = cached;
+      const lang = document.documentElement.lang;
       if (await syncCopies() || cached !== previous || !dialog.open || page !== 'report') return;
       if (!cached || dirty || cachedKey !== identity(session.match)) return;
       const { size, pieRule } = source;
-      const html = HexExport.html({ report: cached, size, pieRule, lang: document.documentElement.lang,
+      const html = HexExport.html({ report: cached, size, pieRule, lang,
         note, includeNotes: id('includeNotes').checked, deep: !!complete });
       const link = document.createElement('a');
       link.download = 'HexAxis-review-' + size + 'x' + size + '-' + cached.rows.length + '.html';
@@ -399,6 +402,8 @@
       setTimeout(() => URL.revokeObjectURL(link.href), 2000);
     };
     function report() {
+      translateReport = null;
+      reportFailed = false;
       const { options: { size, pieRule }, moves, times } = session.match;
       const key = identity(session.match);
       if (key !== cachedKey) {
@@ -447,7 +452,7 @@
         cached = result;
         id('archiveBar').hidden = id('scanBar').hidden = false;
         scanUI();
-        HexDashboard.show(result, { name, jump: step => go(null, step), note, toggle,
+        translateReport = HexDashboard.show(result, { name, jump: step => go(null, step), note, toggle,
           deep: !!complete });
       }
       if (cached && !dirty) return display(cached);
@@ -460,6 +465,7 @@
       const bar = view.querySelector('progress');
       const base = complete && (batches.size > 1 || !liveBook.empty()) ? isolated(complete) : null;
       function failed() {
+        reportFailed = true;
         view.textContent = t('failed');
         cancelReport = null;
       }
@@ -477,8 +483,11 @@
       } else render();
     }
 
-    function tree() {
+    function tree(restore = false) {
       const { match } = session, step = match.cursor;
+      const draft = restore && id('annotation');
+      const scroll = restore && { left: id('lineGraph').scrollLeft, top: id('lineGraph').scrollTop,
+        marked: id('markedSteps').scrollTop, field: draft.scrollTop };
       const family = HexLines.build(library.list(), session.kind ? null : library.current?.id, match);
       const view = id('treeView');
       view.innerHTML = '<div class="panel-top"><h3>' + family.lines.length + ' ' + t('lineCount') +
@@ -499,7 +508,7 @@
         button.onclick = () => go(line, line.moves.length);
         id('lines').append(button);
       }
-      requestAnalysis();
+      if (!restore) requestAnalysis();
       trials();
       const pin = id('pin'), field = id('annotation');
       function marks() {
@@ -534,10 +543,16 @@
       }
       field.placeholder = t('noteHint');
       field.maxLength = HexNotes.LIMIT;
-      field.value = note(step).text;
+      field.value = draft ? draft.value : note(step).text;
       field.oninput = () => { save(step, { text: field.value }); marks(); };
       pin.onclick = () => { toggle(step); marks(); };
       marks();
+      if (draft) {
+        field.setSelectionRange(draft.selectionStart, draft.selectionEnd, draft.selectionDirection);
+        id('lineGraph').scrollTo(scroll.left, scroll.top);
+        id('markedSteps').scrollTop = scroll.marked;
+        field.scrollTop = scroll.field;
+      }
     }
 
     // A search may complete while a note is being edited. Only update the
@@ -600,6 +615,7 @@
 
     function compare() {
       comparing = insight();
+      translateCompare = null;
       const view = id('compareView');
       const result = current(comparing);
       if (!result) {
@@ -607,11 +623,39 @@
         if (!searchFailed) requestAnalysis();
         return;
       }
-      HexCompare.show(view, session.match, result, name, moves => { dialog.close(); tryMove(moves); });
+      translateCompare = HexCompare.show(view, session.match, result, name, moves => { dialog.close(); tryMove(moves); });
     }
     async function refreshReport(reopen = true) {
       if (await syncCopies(reopen)) return;
       if (dialog.open && page === 'report' && !document.hidden) report();
+    }
+    function captions() {
+      id('verifyTurns').parentElement.title = t('verifyHelp');
+      id('includeNotes').parentElement.title = t('noteHelp');
+      const { moves, options } = session.match;
+      id('deskMeta').textContent = options.size + '×' + options.size + ' · ' + t('moves') + ' ' + moves.length;
+      id('noteStatus').textContent = noteStatus ? t(noteStatus) : '';
+    }
+    // Choosing another tab pauses a scan. Changing language only updates the
+    // current view, leaving pending workers, notes and report options alone.
+    function translate() {
+      if (!dialog.open) return;
+      const top = dialog.scrollTop;
+      captions();
+      if (page === 'tree') tree(true);
+      else if (page === 'compare') {
+        if (translateCompare) {
+          current(comparing);
+          translateCompare = translateCompare();
+        } else id('compareView').textContent = t(searchFailed ? 'waitLine' : 'searching');
+      } else {
+        if (progress && !id('scanBar').hidden) scanUI();
+        const view = id('reportView'), processing = view.querySelector('.processing');
+        if (translateReport) translateReport = translateReport();
+        else if (processing) processing.firstChild.textContent = t('searching');
+        else view.textContent = t(reportFailed ? 'failed' : 'searching');
+      }
+      dialog.scrollTop = top;
     }
     function open(which) {
       stop();
@@ -621,15 +665,12 @@
       } else if (page === 'report') selection = 'batch';
       id('searchSources').hidden = true;
       page = which;
-      id('verifyTurns').parentElement.title = t('verifyHelp');
       if (!dialog.open) {
         id('includeNotes').checked = false;
-        id('includeNotes').parentElement.title = t('noteHelp');
         openDialog('deskDialog');
       }
-      const { moves, options } = session.match;
-      id('deskMeta').textContent = options.size + '×' + options.size + ' · ' + t('moves') + ' ' + moves.length;
-      id('noteStatus').textContent = notes.available ? '' : t('unsaved');
+      noteStatus = notes.available ? '' : 'unsaved';
+      captions();
       id('archiveBar').hidden = id('scanBar').hidden = true;
       for (const key of ['tree', 'report', 'compare']) {
         id(key + 'View').hidden = page !== key;
@@ -673,7 +714,7 @@
       id('recheck').disabled = id('manualBudget').disabled || !!done;
       id('recheck').textContent = t(pending && deepScan ? 'scanning' : done ? 'scanned' : 'deeper');
     }
-    return { update, dismiss, lookup, evidence, observe, recordSearch,
+    return { update, translate, dismiss, lookup, evidence, observe, recordSearch,
       resolve: (match, step, result) => book.resolve(match, step, result),
       move: (match, proposed, fresh) => book.move(match, proposed, lookup(match), fresh) };
   }

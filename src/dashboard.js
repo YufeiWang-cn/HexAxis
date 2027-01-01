@@ -13,7 +13,7 @@
     t(row.grade === null ? row.reason : grades[row.grade]);
   const gradeBadge = row => '<span class="grade g' + row.grade + '">' + label(row) + '</span>';
 
-  function evaluation(view, report, name) {
+  function evaluation(view, report, name, state) {
     const root = view.querySelector('.review-plot');
     const { staticScores, searchScores, proofScores, rows } = report, end = rows.length;
     const x = i => (8 + 434 * i / Math.max(1, end)).toFixed(2);
@@ -64,14 +64,14 @@
       const box = plot.getBoundingClientRect();
       inspect(Math.min(end, Math.max(0, Math.round(((e.clientX - box.left) * 450 / box.width - 8) * end / 434))));
     };
-    inspect(report.highlight || end);
+    inspect(state.point ?? (report.highlight || end));
     function show(key) {
       root.dataset.visible = key;
       for (const button of root.querySelectorAll('[data-curve]')) {
         button.setAttribute('aria-pressed', String(button.dataset.curve === key));
       }
     }
-    show('bothCurves');
+    show(state.curve || 'bothCurves');
     root.onclick = e => { if (e.target.dataset.curve) show(e.target.dataset.curve); };
   }
 
@@ -99,8 +99,9 @@
     const entry = (key, value) => lines.push('<div><dt>' + t(key) + '</dt><dd>' + value + '</dd></div>');
     if (Number.isInteger(row.rawBest)) {
       entry('rawDecision', name(row.rawBest) + ' · ' + t('depth') + ' ' + row.depth +
-        ' · ' + (row.nodes ?? '–').toLocaleString() + ' ' + t(row.nodes === 1 ? 'oneNode' : 'nodes') + ' · ' + (row.searchMs ?? '–') + ' ms' +
-          (row.reusedPosition ? ' · ' + t('reusedPosition') : ''));
+        ' · ' + (row.nodes ?? '–').toLocaleString(document.documentElement.lang) + ' ' +
+        t(row.nodes === 1 ? 'oneNode' : 'nodes') + ' · ' + (row.searchMs ?? '–') + ' ms' +
+        (row.reusedPosition ? ' · ' + t('reusedPosition') : ''));
     }
     if (row.refuted?.includes(row.rawBest)) entry('refutedLeader', row.refuted.map(name).join(' · '));
     if (row.fallback && Number.isInteger(row.best)) entry('outsidePick', name(row.best) + ' · ' + t('unverified'));
@@ -111,7 +112,7 @@
     if (child) entry('childReview', name(child.index) + ' · ' + (child.remaining + 1) + ' → ' +
       child.remaining + ' ' + t('childWindow') + ' · ' +
       t(child.proven ? 'proven' + child.proven : child.stop ? 'child_' + child.stop : 'unverified') + ' · ' +
-      child.nodes.toLocaleString() + ' ' + t(child.nodes === 1 ? 'oneNode' : 'nodes') +
+      child.nodes.toLocaleString(document.documentElement.lang) + ' ' + t(child.nodes === 1 ? 'oneNode' : 'nodes') +
       (child.replies ? (child.replies.checked ? ' · ' + t('repliesProven') + ' ' +
         child.replies.solved + '/' + child.replies.checked : '') +
         (child.replies.required ? ' · ' + t('repliesRequired') + ' ' + child.replies.required : '') +
@@ -288,7 +289,8 @@
       ' ' + t('deepScale') + '</p></details>';
   }
 
-  function show(report, { name, jump, note, toggle, deep }) {
+  function show(report, options, state = {}) {
+    const { name, jump, note, toggle, deep } = options;
     const view = id('reportView');
     view.innerHTML = '<div class="overview">' + overview(report, name, deep) +
       '</div><div class="move-grades"><div class="heading"><h3>' + t('grading') +
@@ -297,9 +299,9 @@
       '</div></div><small id="jumpNote"></small><div class="row-head">' +
       ['#', t('played'), t('best'), t('gradeTitle'), t('ms')].map(a => '<span>' + a + '</span>').join('') +
       '</div><div id="ratedRows"></div></div>';
-    if (deep) evaluation(view, report, name);
+    if (deep) evaluation(view, report, name, state);
     view.querySelector('.overview').insertAdjacentHTML('beforeend', '<p>' + t('countHint') + '</p>');
-    let filter = 'allMoves';
+    let filter = state.filter || 'allMoves';
     const list = id('ratedRows');
     function evidence(row) {
       const events = [row.missedWin && 'missedWin', row.missedBlock && 'missedBlock', row.lostWin && 'lostWin'].filter(Boolean);
@@ -372,20 +374,20 @@
         list.insertAdjacentHTML('afterbegin', '<button data-after="0">★ ' + t('startNode') + '</button>');
       }
     }
+    function inspectProof(button) {
+      const panel = button.closest('.proof-ledger');
+      const record = panel.dataset.record;
+      const row = record === 'tail' ? report.tail : report.rows[Number(record) - 1];
+      const proof = row.proofs.find(p => p.index === Number(button.dataset.proof));
+      for (const option of panel.querySelectorAll('[data-proof]')) {
+        option.setAttribute('aria-pressed', String(option === button));
+      }
+      panel.querySelector('.proof-inspector div').innerHTML = proofLine(proof, name, row);
+    }
     view.onclick = e => {
       const button = e.target.closest('button');
       if (!button) return;
-      if (button.dataset.proof != null) {
-        const panel = button.closest('.proof-ledger');
-        const record = panel.dataset.record;
-        const row = record === 'tail' ? report.tail : report.rows[Number(record) - 1];
-        const proof = row.proofs.find(p => p.index === Number(button.dataset.proof));
-        for (const option of panel.querySelectorAll('[data-proof]')) {
-          option.setAttribute('aria-pressed', String(option === button));
-        }
-        panel.querySelector('.proof-inspector div').innerHTML = proofLine(proof, name, row);
-        return;
-      }
+      if (button.dataset.proof != null) return inspectProof(button);
       const { before, after, star, filter: next, detail = button.dataset.inspect || button.dataset.turn } = button.dataset;
       if (before) jump(+before - 1);
       else if (after) jump(+after);
@@ -428,6 +430,39 @@
       }
     };
     redraw();
+    const summary = view.querySelector('.overview');
+    if (state.filter) {
+      for (const control of list.querySelectorAll('[data-detail]')) {
+        if (!state.expanded.has(control.dataset.detail)) continue;
+        id('evidence' + control.dataset.detail).hidden = false;
+        control.setAttribute('aria-expanded', 'true');
+      }
+      selectTurn(state.turn);
+      for (const panel of view.querySelectorAll('.proof-ledger')) {
+        const index = state.proofs.get(panel.dataset.record);
+        const choice = index && panel.querySelector('[data-proof="' + index + '"]');
+        if (choice && choice.getAttribute('aria-pressed') !== 'true') inspectProof(choice);
+      }
+      summary.querySelectorAll('details').forEach((item, i) => { item.open = state.details[i]; });
+      summary.scrollTop = state.top;
+      list.scrollTop = state.scroll;
+    }
+    // Keep view choices separate from the report and its active scan.
+    // Restoring them directly avoids synthetic clicks, jumps or fresh searches.
+    return () => {
+      const plot = summary.querySelector('.review-plot');
+      const proofs = new Map();
+      for (const button of view.querySelectorAll('[data-proof][aria-pressed=true]')) {
+        proofs.set(button.closest('.proof-ledger').dataset.record, button.dataset.proof);
+      }
+      return show(report, options, {
+        filter, proofs, top: summary.scrollTop, scroll: list.scrollTop,
+        curve: plot?.dataset.visible, point: plot?.querySelector('input').valueAsNumber,
+        turn: view.querySelector('[data-turn][aria-current]')?.dataset.turn,
+        details: [...summary.querySelectorAll('details')].map(item => item.open),
+        expanded: new Set([...list.querySelectorAll('[data-detail][aria-expanded=true]')].map(b => b.dataset.detail))
+      });
+    };
   }
   globalThis.HexDashboard = { show };
 })();

@@ -22,8 +22,11 @@ function interrupted(cells, size, side, options) {
   }
 }
 
-test('archive keys distinguish rule and moves, omit clocks and notes', () => {
-  assert.ok(keyOf(data).startsWith(require('../package.json').version + '.'));
+test('2.9.1 keeps 2.9.0 review keys across languages, distinguishing rules and moves', () => {
+  const release = require('../package.json').version;
+  const format = release === '2.9.1' ? '2.9.0' : release;
+  assert.equal(keyOf(data), format + '.5.1.2.swap.6.8.7');
+  assert.equal(keyOf({ ...data, lang: 'zh-CN' }), keyOf({ ...data, lang: 'en' }));
   assert.notEqual(keyOf(data), keyOf({ ...data, pieRule: false }));
   assert.notEqual(keyOf(data), keyOf({ ...data, moves: data.moves.slice(0, -1) }));
   assert.equal(keyOf(data), keyOf({ ...data, times: [12], note: 'local' }));

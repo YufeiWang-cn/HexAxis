@@ -95,7 +95,7 @@
     return { current, seek, load, play };
   }
 
-  function show(view, match, result, name, save) {
+  function show(view, match, result, name, save, trials = []) {
     const { t, icon } = HexUI;
     const { size } = match.options, { side } = match.state;
     const actual = match.moves[match.cursor];
@@ -135,7 +135,9 @@
         '<div class="moves-preview"></div><div class="tactic-copy"></div>';
       view.querySelector('.boards').append(section);
       const get = selector => section.querySelector(selector);
-      const select = get('select'), model = sandbox(match);
+      // The visible prefix alone cannot reconstruct a trial after a rewind.
+      // Keep each model, including its forward history, on language changes.
+      const select = get('select'), model = trials[n]?.model || sandbox(match);
       const play = i => {
         if (!legal(model.current().board, i)) return;
         select.selectedIndex = options.length - 1;
@@ -189,9 +191,16 @@
       }
       get('.save-line').onclick = () => save(model.current().moves);
       select.onchange = () => render(model.load(options[select.selectedIndex].pv));
-      select.selectedIndex = n && recorded && actual !== result.index ? options.length - 2 : n;
-      select.onchange();
+      if (trials[n]) {
+        select.selectedIndex = trials[n].select.selectedIndex;
+        render(model.current());
+      } else {
+        select.selectedIndex = n && recorded && actual !== result.index ? options.length - 2 : n;
+        select.onchange();
+      }
+      trials[n] = { model, select };
     }
+    return () => show(view, match, result, name, save, trials);
   }
   return { show, sandbox, explain, assessment };
 });

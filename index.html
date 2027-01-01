@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="application-version" content="2.9.1">
   <meta name="description" content="HexAxis 纵横 · 在浏览器里与 AI 或朋友下海克斯棋。整局深算定位胜负转折，双棋盘对比不同下法，离线保存复盘报告。">
   <title>HexAxis · 纵横 | 海克斯棋</title>
   <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
@@ -40,7 +41,7 @@
   <header>
     <div class="topbar wrap">
       <div class="brand"><img src="assets/mark.svg" alt="" width="40" height="40">
-        <h1>HexAxis</h1><span>纵横</span>
+        <h1>HexAxis</h1><span id="brandName" lang="zh-CN">纵横</span>
       </div>
       <nav>
         <button id="temporary" class="quiet" data-icon="alert" data-label="unsaved" hidden><span data-t="unsaved"></span></button>
@@ -48,7 +49,7 @@
         <button id="files" class="quiet" data-icon="folder"><span data-t="files"></span></button>
         <i class="divider"></i>
         <button id="theme" class="square" data-icon="moon" data-label="theme"></button>
-        <button id="lang" class="square" data-label="lang">EN</button>
+        <button type="button" id="lang" class="language" data-language data-label="lang">English</button>
       </nav>
     </div>
   </header>
@@ -92,12 +93,12 @@
           <div class="player s1" id="player1">
             <div class="avatar"></div>
             <div class="who"><b></b><small data-t="goal1"></small></div>
-            <time>00:00</time>
+            <time data-label="clock1">00:00</time>
           </div>
           <div class="player s2" id="player2">
             <div class="avatar"></div>
             <div class="who"><b></b><small data-t="goal2"></small></div>
-            <time>00:00</time>
+            <time data-label="clock2">00:00</time>
           </div>
         </div>
       </div>
@@ -122,7 +123,7 @@
           <button id="compareOpen" data-t="compare"></button>
           <div class="manual-scan"><button id="recheck" data-t="deeper"></button>
             <select id="manualBudget" data-label="budget">
-              <option value="2000">2 s</option><option value="5000">5 s</option><option value="10000">10 s</option>
+              <option value="2000" data-t="seconds2"></option><option value="5000" data-t="seconds5"></option><option value="10000" data-t="seconds10"></option>
             </select>
           </div>
         </div>
@@ -176,9 +177,9 @@
         <progress id="scanProgress" max="1" value="0" data-label="batch"></progress>
       </div>
       <select id="scanLimit" data-label="perMove">
-        <option value="350">350 ms</option>
-        <option value="800" selected>800 ms</option>
-        <option value="2000">2,000 ms</option>
+        <option value="350" data-t="millis350"></option>
+        <option value="800" selected data-t="millis800"></option>
+        <option value="2000" data-t="millis2000"></option>
       </select>
       <button id="runScan"></button>
       <label class="verify-setting"><input type="checkbox" id="verifyTurns" checked><span data-t="verifyTurns"></span></label>

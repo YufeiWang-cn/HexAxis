@@ -1,13 +1,13 @@
 <p align="center">
-  <a href="https://yufeiwang-cn.github.io/HexAxis/"><img src="docs/cover.svg" alt="HexAxis · 纵横" width="100%"></a>
+  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=zh-CN"><img src="docs/cover.svg" alt="HexAxis · 纵横" width="100%"></a>
 </p>
 
 <p align="center"><strong>一盘海克斯棋，从第一手到最后一条连线。</strong></p>
 <p align="center">
-  <a href="https://yufeiwang-cn.github.io/HexAxis/"><strong>在线开局 ↗</strong></a>　·　
-  <a href="https://yufeiwang-cn.github.io/HexAxis/?puzzle=1">试试残局</a>　·　
-  <a href="https://yufeiwang-cn.github.io/HexAxis/?puzzle=1&amp;analysis=11">体验复盘</a>　·　
-  <a href="https://github.com/YufeiWang-cn/HexAxis/archive/refs/tags/v2.9.0.zip">下载离线版 v2.9.0</a>　·　
+  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=zh-CN"><strong>在线开局 ↗</strong></a>　·　
+  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=zh-CN&amp;puzzle=1">试试残局</a>　·　
+  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=zh-CN&amp;puzzle=1&amp;analysis=11">体验复盘</a>　·　
+  <a href="https://github.com/YufeiWang-cn/HexAxis/archive/refs/tags/v2.9.1.zip">下载离线版 v2.9.1</a>　·　
   <a href="README.en.md">English</a>
 </p>
 
@@ -15,7 +15,9 @@
 
 **Axis** 指棋盘上的两条轴。中文名「纵横」取意合纵连横，红方纵贯，蓝方横连。
 
-[![浅色棋盘，红蓝棋子从各自的目标边向中腹延伸](docs/puzzle.png)](https://yufeiwang-cn.github.io/HexAxis/?puzzle=1)
+[![浅色棋盘，红蓝棋子从各自的目标边向中腹延伸](docs/puzzle.png)](https://yufeiwang-cn.github.io/HexAxis/?lang=zh-CN&puzzle=1)
+
+**切换语言**　点右上角的 **English** 或 **中文**，也可以直接在设置、棋谱和复盘窗口里切换。棋钟继续计时，AI 思考和深算进度都会保留。浏览器会记住手动选择。[直接打开英文版](https://yufeiwang-cn.github.io/HexAxis/?lang=en)仅指定本次显示语言。
 
 ## 一分钟学会海克斯棋
 
@@ -41,9 +43,9 @@
 
 ### 一份能追溯依据的整局报告
 
-[打开示例报告](https://yufeiwang-cn.github.io/HexAxis/?puzzle=1&analysis=23&report=1) · [查看英文界面](docs/review36-en.png)
+[打开示例报告](https://yufeiwang-cn.github.io/HexAxis/?lang=zh-CN&puzzle=1&analysis=23&report=1) · [查看英文界面](docs/review36-en.png)
 
-先看整局快评，再按需启动深度复盘。报告把搜索估计、已证胜负和精确胜距分开显示。点开一手，可以看到当时的推荐、实际落子以及判断依据。v2.9.0 可对落子前最多还剩 **36 个空格**的实战着追加验证，预算用尽仍无法确定时保留“未证”。
+先看整局快评，再按需启动深度复盘。报告把搜索估计、已证胜负和精确胜距分开显示。点开一手，可以看到当时的推荐、实际落子以及判断依据。落子前最多还剩 **36 个空格**时可追加验证，预算用尽仍无法确定时保留“未证”。
 
 ![整局报告中的实战着、应手与胜负依据](docs/review36.png)
 
@@ -54,8 +56,8 @@
 
 - 手机上可放大棋盘，先选点再确认。最近对局保存在当前浏览器，也可以导入或导出 JSON。
 - 分享链接包含截至当前手的走法、棋盘尺寸及交换规则。获得链接的人可以还原这些内容。批注和收藏不会随链接或 JSON 发送。
-- HTML 报告可独立打开。导出前可选择是否附带批注。
-- **升级提示**　深算快照按版本隔离。升级后原有普通对局仍可使用，需要时请重新深算。重要的旧版报告请事先导出。
+- HTML 报告使用点击导出时的界面语言，可以独立打开。导出前可选择是否附带批注。
+- **升级提示**　v2.9.1 沿用 v2.9.0 的对局、批注和深算快照。语言偏好单独保存在本机，不随棋谱或分享链接传递。
 
 </details>
 

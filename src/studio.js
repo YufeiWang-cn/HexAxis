@@ -139,7 +139,7 @@
         const values = {depth: raw.depth, nodes: raw.nodes,
           speed: raw.ms ? Math.round(1000 * raw.nodes / raw.ms) : '–', ms: raw.ms + ' ms'};
         stats.innerHTML = Object.entries(values).map(([key, n]) =>
-          '<div><small>' + t(key) + '</small><b>' + n.toLocaleString() + '</b></div>').join('');
+          '<div><small>' + t(key) + '</small><b>' + n.toLocaleString(document.documentElement.lang) + '</b></div>').join('');
         if (result.conflict) {
           detail.textContent = t(result.conflictReason === 'distance' ? 'distanceConflict' : 'proofConflict');
         } else if (result.fallback && !result.proven) {
@@ -153,8 +153,8 @@
         } else if (result.depth === 0) {
           detail.textContent = t(cursor ? 'staticOrder' : 'opening');
         } else if (result.stats?.scouts || result.stats?.hits) {
-          detail.textContent = t('cacheHits') + ' ' + result.stats.hits.toLocaleString() +
-            '  ·  ' + t('scout') + ' ' + result.stats.scouts.toLocaleString();
+          detail.textContent = t('cacheHits') + ' ' + result.stats.hits.toLocaleString(document.documentElement.lang) +
+            '  ·  ' + t('scout') + ' ' + result.stats.scouts.toLocaleString(document.documentElement.lang);
         } else if (Math.abs(choice.score) > 500000) {
           detail.textContent = t('tactical');
         }

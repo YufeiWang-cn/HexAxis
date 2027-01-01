@@ -190,6 +190,12 @@
     noteHelp: ['仅勾选时将批注和收藏写入 HTML 报告，棋谱与分享链接始终不含批注。', 'Notes and stars only enter HTML reports when selected. Records and shared links exclude them.'],
     recorded: ['已保存到本机', 'Saved locally'], marked: ['已批注', 'Annotated'],
     title: ['HexAxis · 纵横 | 海克斯棋', 'HexAxis · Play Hex'],
+    description: ['在浏览器里与 AI 或朋友下海克斯棋。整局深算定位胜负转折，双棋盘对比不同下法，离线保存复盘报告。',
+      'Play Hex against the computer or a friend. Review turning points, compare moves side by side and save an offline report.'],
+    language: ['English', '中文'],
+    clock1: ['红方用时', 'Red elapsed time'], clock2: ['蓝方用时', 'Blue elapsed time'],
+    seconds2: ['2 秒', '2 s'], seconds5: ['5 秒', '5 s'], seconds10: ['10 秒', '10 s'],
+    millis350: ['350 毫秒', '350 ms'], millis800: ['800 毫秒', '800 ms'], millis2000: ['2,000 毫秒', '2,000 ms'],
     rules: ['玩法', 'Rules'], files: ['棋谱', 'Records'], lang: ['Switch to English', '切换到中文'],
     theme: ['切换明暗主题', 'Toggle theme'], numbers: ['显示手数', 'Move numbers'],
     focus: ['专注模式', 'Focus mode'], close: ['关闭', 'Close'], board: ['海克斯棋盘', 'Hex board'],
@@ -266,8 +272,18 @@
   function save(key, val) {
     try { localStorage.setItem('hexaxis.' + key, val); } catch { /* Storage is optional. */ }
   }
-  let en = (read('language') || navigator.language).toLowerCase().startsWith('en');
+  // A link may open a particular translation. Only a manual choice changes
+  // the browser preference. Neither becomes part of a game or a shared board.
+  function language(value) {
+    return /^(en|zh)(-|$)/i.exec(value)?.[1].toLowerCase();
+  }
+  const requested = language(new URLSearchParams(location.search).get('lang'));
+  let en = (requested || language(read('language')) || language(navigator.language)) === 'en';
   const t = key => strings[key][+en];
+  function setText(element, key) {
+    element.dataset.t = key;
+    element.textContent = t(key);
+  }
   function label(element, key) {
     element.setAttribute('aria-label', t(key));
     element.title = t(key);
@@ -275,7 +291,12 @@
   function translate() {
     document.documentElement.lang = en ? 'en' : 'zh-CN';
     document.title = t('title');
-    id('lang').textContent = en ? '中' : 'EN';
+    document.querySelector('meta[name="description"]').content = t('description');
+    id('brandName').hidden = en;
+    document.querySelectorAll('[data-language]').forEach(button => {
+      button.lang = en ? 'zh-CN' : 'en';
+      button.textContent = t('language');
+    });
     document.querySelectorAll('[data-t]').forEach(x => x.textContent = t(x.dataset.t));
     document.querySelectorAll('[data-label]').forEach(x => label(x, x.dataset.label));
     for (const name of ['help','files']) label(id(name), name === 'help' ? 'rules' : name);
@@ -283,6 +304,11 @@
   function toggleLanguage() {
     en = !en;
     save('language', en ? 'en' : 'zh');
+    if (requested) {
+      const url = new URL(location.href);
+      url.searchParams.delete('lang');
+      try { history.replaceState(history.state, '', url); } catch { /* Local file URLs may be read-only. */ }
+    }
     translate();
   }
   function theme(dark) {
@@ -293,6 +319,13 @@
     theme(document.documentElement.dataset.theme !== 'dark');
     save('theme', document.documentElement.dataset.theme);
   }
+  // Native modal dialogs make the top bar inert. Give every dialog the same
+  // control without closing it, submitting its form or pausing a review.
+  document.querySelectorAll('dialog > .heading .close').forEach(close => {
+    const button = id('lang').cloneNode(false);
+    button.removeAttribute('id');
+    close.before(button);
+  });
   document.querySelectorAll('[data-icon]').forEach(x =>
     x.insertAdjacentHTML('afterbegin', icon(x.dataset.icon)));
   id('sizes').innerHTML = [5, 7, 9, 11, 13].map(n =>
@@ -300,5 +333,5 @@
   id('theme').onclick = toggleTheme;
   theme(read('theme') === 'dark');
   translate();
-  globalThis.HexUI = { id, t, icon, label, read, save, toggleLanguage };
+  globalThis.HexUI = { id, t, setText, icon, label, read, save, toggleLanguage };
 })();

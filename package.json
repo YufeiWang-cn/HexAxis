@@ -1,6 +1,6 @@
 {
   "name": "hexaxis",
-  "version": "2.9.0",
+  "version": "2.9.1",
   "private": true,
   "description": "HexAxis 纵横 — a browser-based Hex board, search engine and replay studio.",
   "scripts": {
@@ -8,6 +8,7 @@
     "benchmark": "node tests/benchmark.cjs",
     "test:browser": "node tests/browser.cjs",
     "test:smoke": "node tests/browser.cjs --smoke",
+    "test:language": "node tests/language.cjs",
     "screenshots": "node tests/browser.cjs --screenshots"
   },
   "engines": {

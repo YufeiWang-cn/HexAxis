@@ -412,7 +412,7 @@ async function evidenceChecks(browser, base) {
       const html = await readFile(await (await saved).path(), 'utf8');
       assert.match(html, en ? /Played move check C1.*36 → 35 open cells.*Red wins/ :
         /实战着补查 C1.*36 → 35 空格.*红方必胜/);
-      assert.match(html, /HexAxis v2\.9\.0/);
+      assert.ok(html.includes('HexAxis v' + require('../package.json').version));
       await close();
       await page.click('#lang');
     }
@@ -592,6 +592,7 @@ async function main() {
     if (capture || process.argv.includes('--smoke')) {
       await require('./gallery.cjs')(browser, base, capture);
       if (!capture) {
+        await require('./language.cjs')(browser, base);
         await require('./v29-browser.cjs')(browser, base);
         return;
       }

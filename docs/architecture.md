@@ -24,6 +24,13 @@ flowchart TD
 | 胜负证据 | [evidence](../src/evidence.js) | 一手胜可以证明存在胜着。一手败只反驳该手。要从子局推导整局必败，必须覆盖所有应对 |
 | 复盘与批次 | [deep](../src/deep.js) · [archive](../src/archive.js) · [desk](../src/desk.js) | 区分原始测量、手动采纳、分支借证。删除或替换来源时重建依赖。完成态不得缺少必要测量 |
 | 呈现 | [review](../src/review.js) · [report](../src/report.js) · [dashboard](../src/dashboard.js) · [export](../src/export.js) | 同一报告驱动页面和导出。无法核实的诊断不进入展示，合法的独立证明保留 |
+| 界面语言 | [ui](../src/ui.js) · [app](../src/app.js) · [desk](../src/desk.js) | 切换语言只更新显示。棋钟、搜索任务和复盘批次继续由原有对象管理，界面语言不进入棋谱、存档键或分享链接 |
+
+### 双语界面与兼容性
+
+页面优先采用链接中的 `?lang=zh-CN` 或 `?lang=en`，其次是浏览器保存的手动选择，最后参考浏览器语言。手动切换会移除链接中的语言参数，保留残局、复盘位置和分享片段。未启用本机存储时仍能在当前页面切换。
+
+新增界面文案在 `src/ui.js` 登记中英文，静态元素用 `data-t` 或 `data-label`，临时消息用 `setText` 保存对应的词条名。复盘弹窗在重绘前记录筛选、曲线和试走位置。HTML 导出使用点击时的语言，批注保留用户原文。v2.9.1 沿用 v2.9.0 的证据格式与跨页通知通道。
 
 ## 结果契约
 
@@ -58,12 +65,14 @@ npm ci
 npm test
 npm run benchmark
 npm run test:smoke
+npm run test:language
 npm run test:browser
 npm run screenshots
 ```
 
 - **Unit and integration tests** exercise rules, time management, proof validity, cache reuse, replay and storage. The benchmark checks decisions and certificates against independent synthetic labels.
 - **Browser smoke tests** open both HTTP and local file entry points, run analysis, compare alternatives, export HTML and exercise cross-tab invalidation. The longer browser suite adds the complete interface and storage scenarios. The screenshot command updates tracked documentation images using the built-in demo and generated positions.
+- **Language checks** run in clean Chrome contexts. The smoke suite covers local HTTP. `npm run test:language` uses the offline entry point by default. Set `HEXAXIS_URL` to the published site URL ending in a slash to run the same checks against Pages. They cover AI replies, clocks, records, annotations, trial lines and active reviews. The presentation layer owns language choices. Record formats and the v2.9.0 review storage keys stay unchanged in v2.9.1.
 - **Data ownership** stays explicit. A worker supplies a measurement. The ledger merges supported evidence and tracks dependencies. A move can be refuted without proving its entire position lost. The report consumes verified outcomes and keeps estimates separate.
 - **Future module boundaries** should leave the public search and replay interfaces intact while extracting evidence validation, session state and scheduling. The [entry-point contract](../tests/v29-contract.test.cjs) checks the Node engine, HTTP worker and offline worker against one another for cold starts, cache reuse and independent rechecks.
 

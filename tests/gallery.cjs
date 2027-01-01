@@ -51,7 +51,7 @@ module.exports = async function gallery(browser, base, capture) {
       const saved = page.waitForEvent('download');
       await page.click('#exportReport');
       const html = await readFile(await (await saved).path(), 'utf8');
-      assert.match(html, /HexAxis v2\.9\.0/);
+      assert.ok(html.includes('HexAxis v' + require('../package.json').version));
       assert.deepEqual(errors, []);
       console.log('PASS', url === local ? 'offline' : 'HTTP', locale, 'demo, analysis, comparison and HTML');
     } finally { await ctx.close(); }

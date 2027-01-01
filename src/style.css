@@ -50,7 +50,15 @@ header { background: var(--card); border-bottom: 1px solid var(--stroke) }
 nav, .tools { gap: 4px }
 nav .quiet { padding: 0 12px; font-weight: 550; color: var(--sub) }
 .divider { width: 1px; height: 20px; margin: 0 10px; background: var(--stroke) }
-#lang { font-size: 13px; font-weight: 700 }
+.language {
+  min-width: 68px; height: 36px; padding: 0 10px;
+  font-size: 13px; font-weight: 650; color: var(--ink);
+  border: 1px solid var(--outline); background: var(--soft)
+}
+.language:enabled:hover { border-color: var(--sub); background: var(--card) }
+dialog > .heading > :first-child { min-width: 0; flex: 1 }
+dialog > .heading > button { flex-shrink: 0 }
+dialog > .heading > .language { margin-right: 6px }
 main {
   display: grid; grid-template-columns: minmax(0, 1fr) clamp(306px, 25.3vw, 360px);
   gap: var(--space); padding: var(--space) 0;
@@ -200,6 +208,10 @@ legend, .pie b { font-size: 14px; font-weight: 650 }
   .scroll { flex: none; min-height: 100px; max-height: 180px }
   #list { grid-template-columns: repeat(4, minmax(0,1fr)) }
 }
+@media (max-width: 700px) {
+  nav #temporary { width: 32px; padding: 0 }
+  #temporary span { display: none }
+}
 @media (max-width: 600px) {
   .brand { gap: 6px }
   .brand img { width: 32px; height: 32px }
@@ -209,6 +221,7 @@ legend, .pie b { font-size: 14px; font-weight: 650 }
   nav .quiet { padding: 0; width: 32px }
   nav .quiet span, nav .divider { display: none }
   nav { gap: 2px }
+  .language { height: 33px; padding: 0 8px }
   .square { height: 33px; width: 33px }
   main { padding-top: 12px; gap: 16px }
   .stage { gap: 8px }
@@ -248,6 +261,9 @@ legend, .pie b { font-size: 14px; font-weight: 650 }
   #dimensions { padding: 2px 5px }
   :lang(en) .actions .icon { display: none }
   .actions button { padding: 0 9px }
+}
+@media (max-width: 350px) {
+  .topbar:has(#temporary:not([hidden])) .brand img { display: none }
 }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
 .tools #study { padding: 0 12px; height: 36px }
@@ -304,7 +320,7 @@ legend, .pie b { font-size: 14px; font-weight: 650 }
 #searchInfo { font-size: 12px; color: var(--sub); margin: 4px 0 8px; line-height: 1.5 }
 #searchInfo.solved { color: var(--ink); font-weight: 600 }
 #layers button { min-width: 0; padding: 0 3px }
-:lang(en) #layers button { font-size: 11px }
+:lang(en) #layers button { font-size: 11px; flex-basis: auto }
 .rank use { fill: var(--side) }
 .highlighted use { stroke: var(--ink); stroke-width: 2.4 }
 .rank text { font-size: 17px }

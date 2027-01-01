@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const { t, icon, label, id, toggleLanguage } = HexUI;
+  const { t, setText, icon, label, id, toggleLanguage } = HexUI;
   const { coord, decodeRecord, encodeRecord } = HexRules;
   const { puzzle } = HexMatch;
   const draw = buildBoard(id('board'), playMove);
@@ -39,7 +39,7 @@
       change(() => {
         const valid = data => data.size === match.options.size && data.pieRule === match.options.pieRule &&
           data.moves.length >= step && line.moves.slice(0, step).every((m, i) => data.moves[i] === m);
-        if (!session.open(line.id, valid)) { toast(t('parentMissing')); return false; }
+        if (!session.open(line.id, valid)) { toast('parentMissing'); return false; }
         session.match.seek(step);
       }, '', true);
     },
@@ -48,7 +48,7 @@
       if (match.state.winner || !moves.length) return;
       const prefix = match.moves.slice(0, match.cursor);
       try { HexRules.replay(match.options.size, [...prefix, ...moves], match.options.pieRule); }
-      catch { toast(t('bad')); return; }
+      catch { toast('bad'); return; }
       change(() => {
         session.branch({ variation: true });
         for (const i of moves) session.match.commit(i);
@@ -76,14 +76,14 @@
   function notice(result) {
     if (!result.ok && !warned) {
       warned = true;
-      toast(t('memory'));
-    } else if (result.conflict) toast(t('conflict'));
+      toast('memory');
+    } else if (result.conflict) toast('conflict');
     id('temporary').hidden = library.available;
   }
 
-  function toast(text) {
+  function toast(key) {
     clearTimeout(toastTimer);
-    id('toast').textContent = text;
+    setText(id('toast'), key);
     id('toast').hidden = false;
     toastTimer = setTimeout(() => id('toast').hidden = true, 2800);
   }
@@ -323,7 +323,7 @@
         if (generation !== token) return;
         pending = '';
         failure = kind;
-        toast(t('failed'));
+        toast('failed');
       }
       render();
     }, kind === 'move' ? 240 : 70);
@@ -348,7 +348,7 @@
     failure = '';
     session.commit(move);
     resume(true);
-    if (move === 'swap') toast(t('swapped'));
+    if (move === 'swap') toast('swapped');
   }
   function playMove(i) {
     if (!interactive() || match.state.cells[i]) return;
@@ -456,7 +456,16 @@
     numberButton.setAttribute('aria-pressed', String(numbers));
     render();
   };
-  id('lang').onclick = () => { toggleLanguage(); render(); };
+  function switchLanguage() {
+    toggleLanguage();
+    // The last live announcement has already been read. Do not announce a
+    // stale AI move again or restart a pending search, playback or turn.
+    id('announcement').textContent = '';
+    if (id('filesDialog').open) showLibrary();
+    if (id('deskDialog').open) desk.translate();
+    render();
+  }
+  document.querySelectorAll('[data-language]').forEach(button => button.onclick = switchLanguage);
   id('help').onclick = () => openDialog('helpDialog');
   id('files').onclick = id('temporary').onclick = () => {
     openDialog('filesDialog');
@@ -528,7 +537,7 @@
     if (id('filesDialog').open) id('filesDialog').close();
     change(() => {
       if (parent ? session.openParent() : session.open(key)) return true;
-      toast(t(parent ? 'parentMissing' : 'missing'));
+      toast(parent ? 'parentMissing' : 'missing');
       return false;
     });
   }
@@ -567,7 +576,7 @@
       location.origin + location.pathname;
     id('positionLink').value = base + HexReview.share(match);
     if (id('filesDialog').open) id('filesDialog').close();
-    id('copy').textContent = t('copy');
+    setText(id('copy'), 'copy');
     openDialog('shareDialog');
   };
   id('copy').onclick = async () => {
@@ -576,11 +585,11 @@
     try {
       await navigator.clipboard.writeText(input.value);
       if (request !== copyVersion || !id('shareDialog').open) return;
-      id('copy').textContent = t('copied');
+      setText(id('copy'), 'copied');
     } catch {
       if (request !== copyVersion || !id('shareDialog').open) return;
       input.select();
-      id('copy').textContent = t('select');
+      setText(id('copy'), 'select');
     }
   };
 
@@ -605,11 +614,11 @@
       if (request !== reading || !id('filesDialog').open) return;
       id('filesDialog').close();
       change(() => session.create({ ...config, mode: 'local' }));
-      toast(t('loaded'));
+      toast('loaded');
     } catch {
       if (request !== reading || !id('filesDialog').open) return;
       id('filesDialog').close();
-      toast(t('bad'));
+      toast('bad');
     }
   };
   id('demo').onclick = () => {
@@ -631,7 +640,7 @@
       try {
         visit(HexReview.parse(location.hash), 'shared', location.hash);
         return;
-      } catch { toast(t('bad')); }
+      } catch { toast('bad'); }
     }
     const params = new URLSearchParams(location.search);
     if (params.has('puzzle')) {
@@ -648,5 +657,5 @@
   window.addEventListener('hashchange', readLocation);
   readLocation();
   if (!library.available) notice({ ok: false });
-  else if (library.damaged) toast(t('damaged'));
+  else if (library.damaged) toast('damaged');
 })();
