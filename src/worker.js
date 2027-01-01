@@ -1,5 +1,5 @@
 'use strict';
-importScripts('rules.js', 'search.js', 'resistance.js', 'virtual.js', 'ai.js');
+importScripts('rules.js', 'search.js', 'resistance.js', 'virtual.js', 'schedule.js', 'ai.js');
 const search = HexAI.createSearch();
 
 self.onmessage = ({ data: { id, cells, size, side, options } }) => {

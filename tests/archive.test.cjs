@@ -22,9 +22,9 @@ function interrupted(cells, size, side, options) {
   }
 }
 
-test('2.9.1 keeps 2.9.0 review keys across languages, distinguishing rules and moves', () => {
+test('2.9.2 keeps 2.9.0 review keys across languages, distinguishing rules and moves', () => {
   const release = require('../package.json').version;
-  const format = release === '2.9.1' ? '2.9.0' : release;
+  const format = ['2.9.1', '2.9.2'].includes(release) ? '2.9.0' : release;
   assert.equal(keyOf(data), format + '.5.1.2.swap.6.8.7');
   assert.equal(keyOf({ ...data, lang: 'zh-CN' }), keyOf({ ...data, lang: 'en' }));
   assert.notEqual(keyOf(data), keyOf({ ...data, pieRule: false }));

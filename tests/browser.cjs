@@ -582,6 +582,34 @@ async function branchIsolation(browser, base) {
   } finally { await ctx.close(); }
 }
 
+// The normal UI recovers from a broken report worker on the main thread.
+// Require a real worker reply as well so a missing import cannot pass smoke.
+async function checkReportWorker(browser, base) {
+  const page = await browser.newPage();
+  try {
+    await page.goto(base);
+    const count = await page.evaluate(async () => {
+      const worker = new Worker('src/analyst.js');
+      let timer;
+      try {
+        return await new Promise((resolve, reject) => {
+          timer = setTimeout(() => reject(Error('Report worker did not answer')), 10000);
+          worker.onerror = event => reject(Error(event.message || 'Report worker failed to load'));
+          worker.onmessage = ({ data }) => {
+            if (data.report) resolve(data.report.rows.length);
+          };
+          worker.postMessage({ size: 5, moves: [12, 11], analyses: [] });
+        });
+      } finally {
+        clearTimeout(timer);
+        worker.terminate();
+      }
+    });
+    assert.equal(count, 2);
+    console.log('PASS HTTP report worker produced both rows directly');
+  } finally { await page.close(); }
+}
+
 async function main() {
   const server = createServer(serve).listen(0, '127.0.0.1');
   let browser;
@@ -589,6 +617,7 @@ async function main() {
     await once(server, 'listening');
     const base = 'http://127.0.0.1:' + server.address().port + '/';
     browser = await chromium.launch({ channel: 'chrome', headless: true, chromiumSandbox: true });
+    if (!capture) await checkReportWorker(browser, base);
     if (capture || process.argv.includes('--smoke')) {
       await require('./gallery.cjs')(browser, base, capture);
       if (!capture) {

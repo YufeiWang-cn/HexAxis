@@ -13,7 +13,7 @@
   <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=zh-CN"><strong>中文试玩&nbsp;↗</strong></a>&nbsp;·
   <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=zh-CN&amp;puzzle=1">试试残局</a>&nbsp;·
   <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=zh-CN&amp;puzzle=1&amp;analysis=11">体验复盘</a>&nbsp;·
-  <a href="https://github.com/YufeiWang-cn/HexAxis/archive/refs/tags/v2.9.1.zip">下&NoBreak;载&NoBreak;离&NoBreak;线&NoBreak;版&nbsp;v2.9.1</a>&nbsp;·
+  <a href="https://github.com/YufeiWang-cn/HexAxis/archive/refs/tags/v2.9.2.zip">下&NoBreak;载&NoBreak;离&NoBreak;线&NoBreak;版&nbsp;v2.9.2</a>&nbsp;·
   <a href="README.en.md">English&nbsp;README</a>
 </p>
 
@@ -91,7 +91,7 @@
 - 在 **棋谱** 中点 **分享当前局面**，或点分析面板的分享图标，再点 **复制链接**。收到链接的人可以还原棋盘尺寸、交换规则和截至当前手的走法。批注和收藏不会随链接或 JSON 发送。
 - HTML 报告使用点击 **导出报告** 时的界面语言，可以离线打开。导出前可选择是否附带批注和收藏。
 - 语言偏好单独保存在本机，不随棋谱或分享链接传递。两种语言下都能使用同一份 JSON 棋谱或分享链接。
-- **升级提示**　v2.9.1 沿用 v2.9.0 的对局、批注和深算快照。升级前建议先导出重要报告。如果新版更改了快照格式，普通对局仍可使用，需要时请重新深算。
+- **升级提示**　v2.9.2 离线版已同步在线版的双语玩法图解和复盘界面。它兼容 v2.9.0、v2.9.1 的对局、批注和深算快照。升级前建议先导出重要报告。如果新版更改了快照格式，普通对局仍可使用，需要时请重新深算。
 
 </details>
 
@@ -107,4 +107,4 @@
 
 无需账号或后端。下载离线版后，解压并打开 `index.html` 即可玩。**对弈、搜索与复盘都在本机完成。**
 
-[架构与开发指南](docs/architecture.md) · [v2.9.0 测试方法与结果](docs/benchmarks.md) · [自动化测试](https://github.com/YufeiWang-cn/HexAxis/actions)
+[架构与开发指南](docs/architecture.md) · [v2.9.2 测试方法与结果](docs/benchmarks.md) · [自动化测试](https://github.com/YufeiWang-cn/HexAxis/actions)

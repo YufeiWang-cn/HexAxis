@@ -6,8 +6,8 @@
 })(globalThis, (rules, engine, review, deep) => {
   'use strict';
   const limit = 8;
-  // The 2.9.1 language patch retains the 2.9.0 evidence format, keys and
-  // change notifications, including when both versions are open at once.
+  // The 2.9.1 and 2.9.2 patches retain the 2.9.0 evidence format, keys and
+  // change notifications, including when different versions are open at once.
   const version = '2.9.0';
   const keyOf = data => [version, data.size, +data.pieRule, ...data.moves].join('.');
 

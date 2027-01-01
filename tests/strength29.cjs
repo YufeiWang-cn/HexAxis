@@ -121,7 +121,7 @@ function measure(engine, reused, enforce = true) {
 }
 
 function check(engine, reused) {
-  console.log('v2.9.0 played moves', JSON.stringify(measure(engine, reused)));
+  console.log('v' + require('../package.json').version + ' played moves', JSON.stringify(measure(engine, reused)));
 }
 module.exports = { check };
 if (require.main === module) {

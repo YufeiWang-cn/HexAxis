@@ -1,5 +1,5 @@
 'use strict';
-importScripts('rules.js', 'search.js', 'resistance.js', 'virtual.js', 'ai.js', 'evidence.js', 'review.js', 'report.js');
+importScripts('rules.js', 'search.js', 'resistance.js', 'virtual.js', 'schedule.js', 'ai.js', 'evidence.js', 'review.js', 'report.js');
 
 self.onmessage = ({ data }) => {
   const job = HexReport.build(data);

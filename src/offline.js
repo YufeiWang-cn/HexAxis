@@ -1,5 +1,5 @@
 // file: pages cannot reliably import neighbouring scripts in a Worker.
-// Package only the five engine factories already loaded by this page.
+// Package only the six engine factories already loaded by this page.
 // Positions and settings always travel separately via structured cloning.
 (() => {
   'use strict';
@@ -10,13 +10,14 @@
   }
   function create(Worker) {
     const source = key => '(' + modules.get(key) + ')';
-    if (modules.size !== 5) throw Error('Incomplete offline engine');
+    if (modules.size !== 6) throw Error('Incomplete offline engine');
     const blob = new Blob([
       "'use strict';\n", source('rules'), '();\n',
       'const table = ', source('search'), '();\n',
       'const resistance = ', source('resistance'), '(HexRules);\n',
       'const virtual = ', source('virtual'), '(HexRules);\n',
-      'const engine = ', source('ai'), '(HexRules, table, resistance, virtual);\n',
+      'const schedule = ', source('schedule'), '();\n',
+      'const engine = ', source('ai'), '(HexRules, table, resistance, virtual, schedule);\n',
       'const search = engine.createSearch();\n',
       'self.onmessage = ({ data: { id, cells, size, side, options } }) => {',
       'self.postMessage({ id, result: search(cells, size, side, options) }); };'

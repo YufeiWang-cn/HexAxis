@@ -22,7 +22,9 @@ function loadScripts(commit) {
         'Omit --compare to run the current version alone.', { cause: error });
     }
   }
-  for (const name of ['rules', 'search', 'resistance', 'virtual', 'ai']) {
+  const modules = ['rules', 'search', 'resistance', 'virtual'];
+  if (read('src/worker.js').includes("'schedule.js'")) modules.push('schedule');
+  for (const name of [...modules, 'ai']) {
     const filename = 'src/' + name + '.js';
     vm.runInContext(read(filename), context, { filename });
   }

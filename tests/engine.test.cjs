@@ -28,7 +28,7 @@ test('classic engine and worker scripts agree on the message format', async () =
       runInNewContext(readFileSync(require.resolve('../' + url), 'utf8'), {
         self: this.port, HexAI,
         importScripts(...sources) {
-          assert.deepEqual(sources, ['rules.js', 'search.js', 'resistance.js', 'virtual.js', 'ai.js']);
+          assert.deepEqual(sources, ['rules.js', 'search.js', 'resistance.js', 'virtual.js', 'schedule.js', 'ai.js']);
         }
       });
     }

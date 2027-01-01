@@ -13,7 +13,7 @@
   <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=en"><strong>Play&nbsp;in&nbsp;English&nbsp;↗</strong></a>&nbsp;·
   <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=en&amp;puzzle=1">Try&nbsp;a&nbsp;puzzle</a>&nbsp;·
   <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=en&amp;puzzle=1&amp;analysis=11">Explore&nbsp;a&nbsp;replay</a>&nbsp;·
-  <a href="https://github.com/YufeiWang-cn/HexAxis/archive/refs/tags/v2.9.1.zip">Download&nbsp;v2.9.1</a>&nbsp;·
+  <a href="https://github.com/YufeiWang-cn/HexAxis/archive/refs/tags/v2.9.2.zip">Download&nbsp;v2.9.2</a>&nbsp;·
   <a href="README.md">简&NoBreak;体&NoBreak;中&NoBreak;文&nbsp;README</a>
 </p>
 
@@ -91,7 +91,7 @@ Tap the magnifying glass at the top right of the board, then tap **E5**. A dashe
 - Select **Share position** in **Records** or use the share icon in the analysis panel, then select **Copy link**. Anyone with the link can reconstruct the board size, swap rule and moves up to the selected turn. Links and JSON omit notes and stars.
 - HTML reviews open offline and use the language selected when you click **Export HTML**. Choose whether to include notes and stars before exporting.
 - Your language preference stays on this device. JSON records and position links omit that preference and work in either language.
-- **Upgrading to v2.9.1** keeps v2.9.0 games, annotations and deep review snapshots. Export important reports before updating. If a new version changes the snapshot format, you can still open regular games and rerun deep scans as needed.
+- **Upgrading to v2.9.2** keeps games, annotations and deep review snapshots from v2.9.0 and v2.9.1. The downloadable game now includes the same illustrated help in both languages and the same review interface as the online game. Export important reports before updating. If a new version changes the snapshot format, you can still open regular games and rerun deep scans as needed.
 
 </details>
 
@@ -107,4 +107,4 @@ Tap the magnifying glass at the top right of the board, then tap **E5**. A dashe
 
 Unzip the download and open `index.html`. **Play, search and review run on your device.** No account or backend is required.
 
-[Architecture and development](docs/architecture.md#development) · [v2.9.0 benchmark results](docs/benchmarks.md#results) · [Automated checks](https://github.com/YufeiWang-cn/HexAxis/actions)
+[Architecture and development](docs/architecture.en.md) · [v2.9.2 benchmark results](docs/benchmarks.en.md) · [Automated checks](https://github.com/YufeiWang-cn/HexAxis/actions)

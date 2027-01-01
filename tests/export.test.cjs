@@ -28,6 +28,7 @@ test('classic browser and CommonJS exports produce the same offline printable re
   const options = { report: fixture(), size: 5, pieRule: true, lang: 'zh-CN', deep: true };
   const file = html(options);
   assert.equal(sandbox.HexExport.html(options), file);
+  assert.ok(file.includes('HexAxis v' + require('../package.json').version + '</b>'));
   assert.match(file, /^<!doctype html>\s*<html lang="zh-CN">/);
   assert.match(file, /<meta charset="utf-8">/);
   assert.match(file, /default-src 'none'/);

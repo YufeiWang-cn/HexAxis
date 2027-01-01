@@ -571,7 +571,7 @@ for (const [name, floor] of Object.entries(floors28)) {
   }
 }
 
-console.log('v2.9.0 middlegame', require('./middle29.cjs').measure(ai));
+console.log('v' + require('../package.json').version + ' middlegame', require('./middle29.cjs').measure(ai));
 require('./strength29.cjs').check(ai, v28);
 
 // Timed runs report actual proof coverage separately. Wall-clock pressure

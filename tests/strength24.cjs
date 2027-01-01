@@ -12,7 +12,7 @@ const { audit, extended, cacheBoard } = require('./corpus24.cjs');
 function scripts(commit) {
   const { execFileSync } = require('node:child_process');
   const vm = require('node:vm');
-  // Keep the five classic scripts in a private registry. Avoid a context
+  // Keep the classic scripts in a private registry. Avoid a context
   // proxy on every global read inside a multi-million-node comparison.
   const context = {};
   function read(file) {
@@ -26,7 +26,9 @@ function scripts(commit) {
         'Omit --compare to run the current version alone.', { cause: error });
     }
   }
-  for (const name of ['rules', 'search', 'resistance', 'virtual', 'ai']) {
+  const modules = ['rules', 'search', 'resistance', 'virtual'];
+  if (read('src/worker.js').includes("'schedule.js'")) modules.push('schedule');
+  for (const name of [...modules, 'ai']) {
     const filename = 'src/' + name + '.js';
     const load = vm.compileFunction(read(filename), ['globalThis', 'module'], { filename });
     load(context, undefined);

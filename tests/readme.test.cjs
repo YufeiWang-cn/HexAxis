@@ -5,6 +5,16 @@ const { readFileSync, existsSync } = require('node:fs');
 const { join } = require('node:path');
 
 const root = join(__dirname, '..');
+const { version } = require('../package.json');
+
+test('offline archive, page and package lock refer to the current release', () => {
+  const lock = require('../package-lock.json');
+  assert.equal(lock.version, version);
+  assert.equal(lock.packages[''].version, version);
+  const page = readFileSync(join(root, 'index.html'), 'utf8');
+  assert.ok(page.includes('<meta name="application-version" content="' + version + '">'));
+});
+
 const desktop = ['puzzle', 'night', 'analysis', 'compare', 'flow', 'review36'];
 const mobile = ['phone', 'detail'];
 
@@ -44,7 +54,14 @@ for (const [file, other, lang, suffix] of [
     for (const href of [home, puzzle, puzzle + '&analysis=11', other]) {
       assert.ok(links.includes(href), 'missing header link to ' + href);
     }
-    assert.ok(links.some(link => link.includes('/archive/refs/tags/') && link.endsWith('.zip')));
+    const archive = 'https://github.com/YufeiWang-cn/HexAxis/archive/refs/tags/v' + version + '.zip';
+    assert.deepEqual(links.filter(link => link.endsWith('.zip')), [archive]);
+    assert.ok(header.includes('href="' + archive + '"') && header.includes('&nbsp;v' + version + '</a>'));
+    for (const name of ['architecture', 'benchmarks']) {
+      const guide = 'docs/' + name + (lang === 'en' ? '.en' : '') + '.md';
+      assert.ok(doc.includes('](' + guide + ')'));
+      assert.ok(existsSync(join(root, guide)), guide);
+    }
     assert.ok(doc.includes('](' + puzzle + ')'), 'continue from the pictured position');
     assert.ok(doc.includes('](' + puzzle + '&analysis=23&report=1)'));
   });
