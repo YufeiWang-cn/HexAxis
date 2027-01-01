@@ -57,18 +57,19 @@ async function play(browser, base, en) {
     assert.equal(await el('#rulesTitle').textContent(), en ? 'Rules' : '玩法');
     await checkScreen();
     await click('.language-guide summary');
-    await page.waitForFunction(() => {
-      const images = document.querySelectorAll('.language-pair img');
-      return images.length === 2 && [...images].every(image =>
-        image.naturalWidth >= 1200 && image.naturalHeight >= 750 && image.closest('a').href === image.src);
-    });
-    for (const english of [!en, en]) {
-      await click('#helpDialog [data-language]');
+    for (const [step, english] of [en, !en, en].entries()) {
+      if (step) await click('#helpDialog [data-language]');
+      await language(english);
       assert.equal(await el('.language-guide').evaluate(section => section.open), true);
       assert.match(await el('.language-guide p').textContent(), english ? /browser remembers/ : /浏览器会记住/);
-      const descriptions = await el('.language-pair img').evaluateAll(images => images.map(image => image.alt));
-      assert.match(descriptions[0], english ? /Simplified Chinese.*move 26/ : /简体中文.*26 手/);
-      assert.match(descriptions[1], english ? /English.*move 26/ : /英文.*26 手/);
+      const preview = el('#helpDialog img');
+      assert.equal(await preview.count(), 1);
+      const file = english ? 'docs/puzzle-en.png' : 'docs/puzzle.png';
+      await preview.evaluate(image => image.decode());
+      assert.deepEqual(await preview.evaluate(image => [
+        image.currentSrc, image.closest('a').href, image.naturalWidth >= 1200, image.naturalHeight >= 750
+      ]), [new URL(file, base).href, new URL(file, base).href, true, true]);
+      assert.match(await preview.getAttribute('alt'), english ? /English.*move 26/ : /简体中文.*26 手/);
       await checkScreen();
     }
     await page.keyboard.press('Escape');

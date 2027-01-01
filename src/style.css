@@ -188,9 +188,7 @@ legend, .pie b { font-size: 14px; font-weight: 650 }
 .language-guide { margin-bottom: 14px; padding: 10px 12px; background: var(--soft); border-radius: 12px }
 .language-guide summary { cursor: pointer; font-size: 13px; font-weight: 600 }
 .language-guide p { margin: 8px 0 12px; font-size: 13px; line-height: 1.55 }
-.language-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px }
-.language-pair a { text-align: center; font-size: 12px; color: var(--ink); text-underline-offset: 3px }
-.language-pair img { display: block; width: 100%; aspect-ratio: 1440 / 901; border-radius: 6px; margin-bottom: 4px; cursor: zoom-in }
+#gamePreview, #gamePreview img { display: block; width: 100%; height: auto; border-radius: 6px; cursor: zoom-in }
 #toast { position: fixed; z-index: 10; bottom: 24px; left: 50%; transform: translateX(-50%); background: var(--active); color: var(--on); border-radius: 12px; font-size: 14px; padding: 12px 20px; max-width: 90vw; width: max-content; text-align: center; box-shadow: 0 4px 24px #14172020 }
 @media (max-height: 760px) and (min-width: 901px) {
   main { padding-block: 18px; min-height: 590px; height: calc(100svh - 69px) }

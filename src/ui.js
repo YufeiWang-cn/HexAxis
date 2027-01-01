@@ -190,12 +190,10 @@
     description: ['在浏览器里与 AI 或朋友下海克斯棋，随时切换简体中文和 English，回看关键手并保存离线复盘报告。',
       'Play Hex against the computer or a friend. Switch between English and Simplified Chinese, revisit key moves and save an offline report.'],
     language: ['English', '中文'],
-    simplified: ['简体中文', 'Simplified Chinese'],
-    languageGuide: ['简体中文 / English · 切换与预览', 'English / Simplified Chinese · Preview'],
+    languageGuide: ['切换语言与界面预览', 'Language and game preview'],
     languageHelp: ['点右上角的 English 切换到英文，对局和复盘会继续。允许本机存储时，浏览器会记住你的选择。点图可放大。',
-      'Use the top-right button to switch to Simplified Chinese without interrupting play or review. Your browser remembers your choice if local storage is enabled. Select an image to enlarge it.'],
-    previewZh: ['简体中文界面，9×9 棋盘第 26 手，轮到红方', 'Simplified Chinese interface, 9×9 board after move 26, Red to play'],
-    previewEn: ['英文界面，9×9 棋盘第 26 手，轮到红方', 'English interface, 9×9 board after move 26, Red to play'],
+      'Use the top-right button to switch to Simplified Chinese without interrupting play or review. Your browser remembers your choice if local storage is enabled. Select the image to enlarge it.'],
+    gamePreview: ['简体中文界面，9×9 棋盘第 26 手，轮到红方', 'English interface, 9×9 board after move 26, Red to play'],
     clock1: ['红方用时', 'Red elapsed time'], clock2: ['蓝方用时', 'Blue elapsed time'],
     seconds2: ['2 秒', '2 s'], seconds5: ['5 秒', '5 s'], seconds10: ['10 秒', '10 s'],
     millis350: ['350 毫秒', '350 ms'], millis800: ['800 毫秒', '800 ms'], millis2000: ['2,000 毫秒', '2,000 ms'],
@@ -300,7 +298,10 @@
       button.textContent = t('language');
     });
     id('lang').insertAdjacentHTML('afterbegin', icon('globe'));
-    document.querySelectorAll('[data-alt]').forEach(image => image.alt = t(image.dataset.alt));
+    const preview = id('gamePreview'), image = preview.querySelector('img');
+    preview.href = en ? 'docs/puzzle-en.png' : 'docs/puzzle.png';
+    image.alt = t('gamePreview');
+    image.src = preview.href;
     document.querySelectorAll('[data-t]').forEach(x => x.textContent = t(x.dataset.t));
     document.querySelectorAll('[data-label]').forEach(x => label(x, x.dataset.label));
     for (const name of ['help','files']) label(id(name), name === 'help' ? 'rules' : name);
