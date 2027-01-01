@@ -76,7 +76,12 @@ module.exports = async function records(browser, base) {
     const swap = encodeRecord(5, [12, 'swap', 7, 3], true);
     await click('#files');
     await read(swap);
+    // Both records have a fourth move. The previous 27-move shared board
+    // stays visible while File.text() is pending, until the importer closes.
+    await el('#filesDialog').waitFor({ state: 'hidden' });
     await el('#list [data-step="4"]').waitFor();
+    assert.equal(await el('#list [data-step]').count(), 4);
+    assert.equal(await el('#board .taken').count(), 3);
     assert.equal(await el('#mode').textContent(), '双人对弈');
     assert.match(await el('[data-step="2"]').textContent(), /交换颜色/);
     await click('#lang');
