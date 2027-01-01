@@ -1,0 +1,48 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync, existsSync } = require('node:fs');
+const { join } = require('node:path');
+
+const root = join(__dirname, '..');
+const desktop = ['puzzle', 'night', 'analysis', 'compare', 'flow', 'review36'];
+const mobile = ['phone', 'detail'];
+
+for (const [file, other, lang, suffix] of [
+  ['README.md', 'README.en.md', 'zh-CN', ''],
+  ['README.en.md', 'README.md', 'en', '-en']
+]) {
+  const doc = readFileSync(join(root, file), 'utf8').replaceAll('&amp;', '&');
+  test(file + ' keeps the localized play, puzzle, replay, download and report links', () => {
+    const home = 'https://yufeiwang-cn.github.io/HexAxis/?lang=' + lang;
+    const puzzle = home + '&puzzle=1';
+    const header = doc.split('## ')[0];
+    const links = Array.from(header.matchAll(/<a href="([^"]+)">(?!<img)/g), m => m[1]);
+    for (const href of [home, puzzle, puzzle + '&analysis=11', other]) {
+      assert.ok(links.includes(href), 'missing header link to ' + href);
+    }
+    assert.ok(links.some(link => link.includes('/archive/refs/tags/') && link.endsWith('.zip')));
+    assert.ok(doc.includes('](' + puzzle + ')'), 'continue from the pictured position');
+    assert.ok(doc.includes('](' + puzzle + '&analysis=23&report=1)'));
+  });
+
+  test(file + ' embeds each localized scene with a full-size link', () => {
+    const panel = doc.match(/<details>[\s\S]*?<\/details>/g)?.find(block => block.includes('docs/phone'));
+    assert.ok(panel, 'mobile instructions');
+    for (const [section, scenes] of [[doc.replace(panel, ''), desktop], [panel, mobile]]) {
+      const images = section.match(/<img [^>]*src="docs\/[^"]+\.png"[^>]*>/g) ?? [];
+      for (const scene of scenes) {
+        const path = 'docs/' + scene + suffix + '.png';
+        assert.ok(existsSync(join(root, path)), path);
+        const image = images.find(tag => tag.includes('src="' + path + '"'));
+        assert.ok(image && section.includes('<a href="' + path + '">' + image + '</a>'), path);
+      }
+      for (const image of images) {
+        assert.equal(image.includes('-en.png"'), lang === 'en', image);
+        const alt = image.match(/alt="([^"]+)"/)?.[1];
+        assert.ok(alt?.trim(), image);
+        assert.equal(/\p{Script=Han}/u.test(alt), lang === 'zh-CN', alt);
+      }
+    }
+  });
+}

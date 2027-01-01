@@ -5,18 +5,19 @@
 <p align="center"><strong>Play Hex in English or Simplified Chinese. Switch languages mid-game.</strong></p>
 <p align="center">
   <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=en"><strong>Play in English ↗</strong></a> ·
+  <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=en&amp;puzzle=1">Try a puzzle</a> ·
   <a href="https://yufeiwang-cn.github.io/HexAxis/?lang=en&amp;puzzle=1&amp;analysis=11">Explore a replay</a> ·
   <a href="https://github.com/YufeiWang-cn/HexAxis/archive/refs/tags/v2.9.1.zip">Download v2.9.1</a> ·
   <a href="README.md">简体中文 README</a>
 </p>
 
-**HexAxis** lets you play Hex against the computer or a friend in your browser. Revisit any move, compare two lines side by side and save the review for offline use.
+**HexAxis** runs in your browser. Play against the computer or share a device with a friend. Revisit any move, compare two lines side by side and save the review as an offline HTML file.
 
-Select **中文** or **English** in the top right to switch without interrupting play or review. Your browser remembers manual choices when local storage is enabled. The links above set the language for that visit only.
+Select **中文** or **English** in the top right to switch languages. You can also switch in the new game settings, records and review windows. The clocks keep running, and AI searches and deep scans continue uninterrupted. Your browser remembers manual choices when local storage is enabled. The links above set the language for that visit only.
 
 <a href="docs/puzzle-en.png"><img src="docs/puzzle-en.png" alt="HexAxis on a 9×9 board after Blue played E8 on move 26" width="100%"></a>
 
-[Play from this position](https://yufeiwang-cn.github.io/HexAxis/?lang=en&puzzle=1) · Red to move. Select any screenshot to enlarge it.
+[Play from this position](https://yufeiwang-cn.github.io/HexAxis/?lang=en&puzzle=1) · Blue just played E8. Red is next. Select any screenshot to enlarge it.
 
 The name **HexAxis** comes from the two axes of the board. The Chinese name **纵横** evokes the ancient alliance strategies known as 合纵连横 and the directions each player connects.
 
@@ -29,6 +30,8 @@ The name **HexAxis** comes from the two axes of the board. The Chinese name **�
 
 Start with 5 × 5 or 7 × 7 for a short game. The default is 11 × 11. You can also play on 9 × 9 and 13 × 13 boards and choose from three AI levels.
 
+Select the book icon at the top to open **Rules** at any point in a game.
+
 ## From play to review
 
 ### Follow the winning path
@@ -39,7 +42,7 @@ The board highlights the winning connection. Both colors keep their goal edges i
 
 ### Revisit a move
 
-Select a point on the evaluation chart to see the position and the engine’s suggested moves.
+Select **Analyze** above the board, then pick a point on the evaluation chart to see the position and the engine’s suggested moves. With the chart selected, use the left and right arrow keys to step through the game.
 
 <a href="docs/analysis-en.png"><img src="docs/analysis-en.png" alt="Candidate moves and the evaluation chart during review" width="100%"></a>
 
@@ -66,12 +69,19 @@ Start with a quick review and run a deeper scan when you want more detail. The r
 <details>
 <summary><strong>Mobile play, saving and sharing</strong></summary>
 
+In portrait view, both clocks and the move history appear below the board. In this example, Blue played E8 on move 26 and Red is next.
+
 <p align="center"><a href="docs/phone-en.png"><img src="docs/phone-en.png" alt="HexAxis in portrait orientation on a phone" width="390"></a></p>
 
-- On a phone, zoom in, select a cell and confirm your move. Recent games stay in your browser. You can also export or import JSON.
-- Anyone with a position link can reconstruct the board size, swap rule and moves up to the selected turn. Links and JSON omit notes and bookmarks.
-- HTML reviews open offline and use the language selected when you click Export. Choose whether to include notes before exporting.
-- **Upgrading to v2.9.1** keeps v2.9.0 games, annotations and deep reviews. Language preferences stay on your device. JSON records and position links work in either language.
+Tap the magnifying glass at the top right of the board, then tap **E5**. A dashed red circle marks your selection. Tap **Place E5** to play the move or **Cancel** to pick another cell.
+
+<p align="center"><a href="docs/detail-en.png"><img src="docs/detail-en.png" alt="Zoomed mobile board with E5 selected for Red and the Place E5 and Cancel buttons visible" width="390"></a></p>
+
+- Your browser keeps up to 20 recent games on this device. Select the folder icon at the top to open **Records** and import or export JSON. Replay an imported game or continue it in two-player mode.
+- Select **Share position** in **Records** or use the share icon in the analysis panel, then select **Copy link**. Anyone with the link can reconstruct the board size, swap rule and moves up to the selected turn. Links and JSON omit notes and stars.
+- HTML reviews open offline and use the language selected when you click **Export HTML**. Choose whether to include notes and stars before exporting.
+- Your language preference stays on this device. JSON records and position links omit that preference and work in either language.
+- **Upgrading to v2.9.1** keeps v2.9.0 games, annotations and deep review snapshots. Export important reports before updating. If a new version changes the snapshot format, you can still open regular games and rerun deep scans as needed.
 
 </details>
 
