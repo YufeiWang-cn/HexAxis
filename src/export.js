@@ -247,9 +247,12 @@ footer{padding-top:15px}
         (child.proven ? label(child.proven, child.proofType) : child.stop === 'limit' ? t('节点用尽', 'Node limit') :
           child.stop === 'time' ? t('时间用尽', 'Time limit') : t('待核实', 'Unverified')) +
         ' · ' + count(child.nodes) + t(' 节点', child.nodes === 1 ? ' node' : ' nodes') +
-        (child.replies ? t(' · 应手已证 ', ' · Replies proven ') + count(child.replies.solved) + '/' +
-          count(child.replies.checked) + (count(child.replies.required) ?
-            t(' · 必应 ', ' · Required replies ') + count(child.replies.required) : '') : ''));
+        (child.replies ? (count(child.replies.checked) ? t(' · 应手已证 ', ' · Replies proven ') +
+          count(child.replies.solved) + '/' + count(child.replies.checked) : '') +
+          (count(child.replies.required) ? t(' · 必应 ', ' · Required replies ') + count(child.replies.required) : '') +
+          (child.replies.entries?.length > child.replies.checked ? t(' · 未检查 ', ' · Unchecked ') +
+            count(child.replies.entries.length - child.replies.checked) : '') +
+          (child.replies.probes ? t(' · 应手节点上限 ', ' · Reply node limit ') + count(child.replies.limit) : '') : ''));
       if (Number.isFinite(row.rawPlayedScore) && row.proofs?.some(p => p.index === row.move)) {
         out.push(t('实战着原始估分 ', 'Original move estimate ') + coord(row.move) +
           ' · ' + (row.rawPlayedScore > 0 ? '+' : '') + number(row.rawPlayedScore));
@@ -436,7 +439,7 @@ footer{padding-top:15px}
   <header>
     <div><b class="brand"><svg aria-hidden="true" width="31" height="22" viewBox="0 0 31 22">
       <path d="M5 0H14L19 8L14 16H5L0 8Z" fill="#cf432e"/>
-      <path d="M17 6H26L31 14L26 22H17L12 14Z" fill="#285ecc"/></svg>HexAxis v2.8.0</b>
+      <path d="M17 6H26L31 14L26 22H17L12 14Z" fill="#285ecc"/></svg>HexAxis v2.9.0</b>
       <h1>${title}</h1></div>
     <p>${size} × ${size}　·　${rows.length} ${t('手', 'moves')}　·　${rules}<br>
       ${deep ? t('深度复盘', 'Deep review') : t('快速复盘', 'Quick review')}</p>

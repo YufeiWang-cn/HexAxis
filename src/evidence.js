@@ -30,24 +30,37 @@
     return !rules.winningPath(board, size, proven).length;
   }
 
+  // Mark the empty cells reachable from each goal through friendly stones.
+  // A cell touching both edges wins immediately. This avoids replaying a
+  // full path search for each possible second move of a three-ply tactic.
+  function edgeTouches(board, size, side) {
+    const graph = rules.neighbors(size), mask = new Uint8Array(board.length);
+    const stride = side === 1 ? 1 : size;
+    for (const edge of [1, 2]) {
+      const queue = [];
+      function visit(i) {
+        if (mask[i] & edge || board[i] === 3 - side) return;
+        mask[i] |= edge;
+        if (board[i] === side) queue.push(i);
+      }
+      const first = edge === 1 ? 0 : board.length - 1 - (size - 1) * stride;
+      for (let k = 0; k < size; k++) visit(first + k * stride);
+      for (let j = 0; j < queue.length; j++) for (const n of graph[queue[j]]) visit(n);
+    }
+    return mask;
+  }
+
   // A replayed line only certifies its own distance. A solved root also
   // claims optimality, even if a shorter tactic is absent from the shortlist.
   function tacticalConflict(board, side, winner, distance) {
     if (distance <= 1) return null;
     const size = Math.sqrt(board.length);
-    let threats = 0;
+    const ours = edgeTouches(board, size, side), theirs = edgeTouches(board, size, 3 - side);
+    let threats = 0, block = -1;
     for (let i = 0; i < board.length; i++) {
       if (board[i]) continue;
-      board[i] = side;
-      if (rules.winningPath(board, size, side).length) {
-        board[i] = 0;
-        return winner === side ? 'distance' : 'winner';
-      }
-      if (threats < 2) {
-        board[i] = 3 - side;
-        if (rules.winningPath(board, size, 3 - side).length) threats++;
-      }
-      board[i] = 0;
+      if (ours[i] === 3) return winner === side ? 'distance' : 'winner';
+      if (theirs[i] === 3) { threats++; block = i; }
     }
     // At an optimal node a single immediate threat can be blocked. A
     // two-ply loss there would certify a winner the line did not establish.
@@ -55,7 +68,21 @@
     if (distance === 2 && threats < 2) return 'winner';
     if (threats >= 2) {
       if (winner === side) return 'winner';
-      if (distance !== 2) return 'distance';
+      return distance !== 2 ? 'distance' : null;
+    }
+    // A winning pair spans the two edges. Its first cell must touch one
+    // edge and must also answer any existing immediate opponent threat.
+    if (distance > 3) for (let i = 0; i < board.length; i++) {
+      if (board[i] || !ours[i] || block >= 0 && i !== block) continue;
+      board[i] = side;
+      const after = edgeTouches(board, size, side);
+      board[i] = 0;
+      let wins = 0;
+      for (let j = 0; j < board.length; j++) {
+        if (j !== i && !board[j] && after[j] === 3 && ++wins === 2) {
+          return winner === side ? 'distance' : 'winner';
+        }
+      }
     }
     return null;
   }
@@ -323,6 +350,10 @@
       validWitness(line, cells, side) && validChild(line, cells, side);
   }
 
+  // A winning move proves existence. A single refuted move cannot establish
+  // a forced loss at its parent, even with an independently solved child.
+  const validRootScope = (root, side) => !root?.fromChild || root.proven === side;
+
   // Also guard direct callers of the book and timeline, which can accept
   // partial facts without the complete worker envelope. Child references
   // are handled separately so withdrawing one never erases a sibling.
@@ -330,6 +361,7 @@
     let distance = false;
     for (const r of [result, result?.raw]) {
       if (!r) continue;
+      if (!validRootScope(r, side)) return 'winner';
       if (r.allReplies && !validProof(r, cells, side)) return 'winner';
       for (const line of [r, r.played, ...(r.proofs || []), ...(r.candidates || [])]) {
         if (!line?.proven || line.fromChild || !line.pv) continue;
@@ -473,9 +505,10 @@
   // decision. Copy scalar data only, with no mutable links to a candidate.
   function adoption(r) {
     const line = c => c && [c.index, c.score, c.proven, c.proofType, !!c.reusedProof,
-      !!c.fromChild, c.pv];
+      !!c.fromChild, c.pv, c.carrier, c.pairs, c.virtualWitness, c.childSource, !!c.solved];
     return JSON.stringify([r.budgetMs, r.depth, !!r.reusedPosition, line(r), line(r.played),
-      Array.isArray(r.candidates) && r.candidates.map(line)]);
+      Array.isArray(r.candidates) && r.candidates.map(line), !!r.limited,
+      Array.isArray(r.proofs) && r.proofs.map(line)]);
   }
 
   function promote(prior, next, manual = false) {
@@ -494,7 +527,10 @@
         next: choice.index, nextBudgetMs: to?.budgetMs ?? 0, manual };
       if (manual && to?.reusedPosition === true) event.reusedPosition = true;
       if (Number.isFinite(prior.score) && Number.isFinite(choice.score)) {
-        if (manual && to) event.adoption = adoption(to);
+        if (manual && to) {
+          event.adoptionVersion = 1;
+          event.adoption = adoption(to);
+        }
         Object.assign(event, { nextDepth: to?.depth ?? 0, score: prior.score, nextScore: choice.score,
           winner: prior.proven || 0, nextWinner: choice.proven || 0 });
       }
@@ -551,8 +587,9 @@
     function childOf(base, index) {
       const id = base + '.' + index;
       const edge = dependencies.get(id);
-      // A collective proof cannot be exported as a single child record.
-      return edge?.source === base || edge?.replies ? undefined : positions.get(id);
+      // Only a reference back to the caller would be circular. An inherited
+      // win can refute the preceding move while carrying its full reply set.
+      return edge?.source === base ? undefined : positions.get(id);
     }
     function checkBoard(m, k, result) {
       if (!result?.proven && !result?.played?.proven && !result?.proofs?.length &&
@@ -578,12 +615,12 @@
       const oldest = map.keys().next().value;
       // Evict the support and all conclusions that need it together.
       // Unlike a conflict, this leaves independent searches admissible.
-      if (map === positions) withdraw(oldest);
+      if (map === positions) withdraw(oldest, 'capacity');
       else map.delete(oldest);
     }
     // A withdrawn source invalidates dependent roots, not every independent
     // choice at those positions. Purge branch copies before tombstones age out.
-    function withdraw(id) {
+    function withdraw(id, reason = 'conflict') {
       // Collect the entire closure before rebuilding a single branch. A
       // dependent root may be a refutation at its own parent, two plies up.
       const affected = new Set([id]);
@@ -596,7 +633,7 @@
         positions.delete(invalid);
         indexChild(invalid, false);
         dependencies.delete(invalid);
-        withdrawn.set(invalid, true);
+        withdrawn.set(invalid, reason);
         trim(withdrawn, 340);
       }
       for (const [k, result] of branches) {
@@ -681,13 +718,74 @@
       if (source !== parent && blocked.has(parent)) challenge(parent, { proofs: [...childLines(parent)] });
       return true;
     }
-    function collect(m, k, result) {
+    // Materialize the source at its own position before installing a
+    // dependent root. A complete reply set is rebuilt from its constituents
+    // on demand. A single representative PV is never its substitute.
+    function importChild(base, line, reload = false) {
+      const child = line.childSource, id = base + '.' + line.index;
+      if (blocked.has(id) || withdrawn.has(id) && !(reload && withdrawn.get(id) === 'capacity')) return false;
+      if (child.allReplies) {
+        const changed = importReplies(id, child, reload);
+        if (revoked(base, line)) return changed;
+        return storeRoot(base, publicRoot(certificate(line)), id, false, replyIds(id, child)) || changed;
+      }
+      const source = child.fromChild ? id + '.' + child.index : null;
+      const changed = source && importChild(id, child, reload);
+      // Offer stronger imports to the same comparator as independent
+      // measurements, even when a shorter search already owns this key.
+      return storeRoot(id, publicRoot(child), source, !source, replyIds(source, child.childSource)) || !!changed;
+    }
+
+    function importReplies(id, loss, reload) {
+      if (blocked.has(id)) return false;
+      // Refresh this set together. Otherwise filling the last missing
+      // slot can evict a sibling we already visited in this very pass.
+      if (reload) for (const key of replyIds(id, loss)) {
+        const old = positions.get(key);
+        if (old) {
+          positions.delete(key);
+          positions.set(key, old);
+        }
+      }
+      let changed = false;
+      for (const p of loss.proofs) {
+        if (p.fromChild) changed = importChild(id, p, reload) || changed;
+      }
+      const local = moves.get(id) || new Map();
+      const reason = evidenceConflict(loss, positions.get(id), { proofs: [...local.values()] }) ||
+        childConflict(id, loss);
+      if (reason) return isolate(id, reason, loss.proven, loss);
+      for (const p of loss.proofs) {
+        if (p.fromChild || !stronger(p, local.get(p.index))) continue;
+        local.set(p.index, certificate(p));
+        changed = true;
+      }
+      if (local.size) moves.set(id, local);
+      trim(moves, 340);
+      return changed;
+    }
+
+    function collect(m, k, result, reload = true) {
       if (!result || m.options.pieRule && k < 2) return false;
       const id = prefix(m, k);
       if (result.conflict) return isolate(id, result.conflictReason, result.agreedWinner, result);
+      let changed = false, imported;
+      // A single withdrawn line invalidates the combined outcome, not the
+      // other independent replies. Only a revalidated full import may
+      // repopulate capacity evictions. Reusing an old display never can.
+      if (!blocked.has(id) && (result.allReplies || result.fromChild && result.childSource?.allReplies)) {
+        const { cells, side } = rules.replay(m.options.size, m.moves.slice(0, k), m.options.pieRule);
+        if (validProof(result, cells, side)) {
+          if (result.allReplies) changed = importReplies(id, result, reload);
+          else {
+            imported = result.childSource;
+            changed = importChild(id, result);
+          }
+        }
+      }
       result = retract(id, result, m, k);
-      if (!result) return false;
-      if (blocked.has(id)) return challenge(id, result);
+      if (!result) return changed;
+      if (blocked.has(id)) return challenge(id, result) || changed;
       const reason = evidenceConflict(result, positions.get(id), { proofs: [...(moves.get(id)?.values() || [])] }) ||
         childConflict(id, result) || checkBoard(m, k, result);
       if (reason) return isolate(id, reason, result.proven || positions.get(id)?.proven, result);
@@ -695,8 +793,8 @@
       // Ingest an independent measurement as if delivered separately so
       // invalidating a single borrowed reply cannot erase its root or moves.
       const raw = result.raw;
-      let changed = !!(raw && !raw.raw && !raw.shared && !raw.adjusted &&
-        !raw.conflict && !raw.supplemented && collect(m, k, raw));
+      changed = !!(raw && !raw.raw && !raw.shared && !raw.adjusted &&
+        !raw.conflict && !raw.supplemented && collect(m, k, raw, false)) || changed;
       if (blocked.has(id)) return changed;
       if (result.proven && !result.shared && !result.fromChild && !result.allReplies && result.pv?.[0] === result.index &&
           Number.isFinite(result.score) && result.inferredFrom == null) {
@@ -708,17 +806,8 @@
         if (line?.fromChild) {
           // A validated import supports its specific child, never a new
           // independent fact at the parent. Keep the edge revocable.
-          const child = line.childSource, childId = id + '.' + line.index;
-          if (child?.allReplies) {
-            // Never flatten a collective source to the single PV of the
-            // losing child. The inferred win owns every supporting edge.
-            // inferredFrom is a step on this branch, not a property of the
-            // position. known() reconstructs it for the caller's own path.
-            const root = publicRoot(certificate(line));
-            changed = storeRoot(id, root, childId, false, replyIds(childId, child)) || changed;
-          } else if (child && !positions.has(childId) && !revoked(id, line)) {
-            const source = child.fromChild ? childId + '.' + child.index : null;
-            changed = storeRoot(childId, publicRoot(child), source) || changed;
+          if (!result.allReplies && line.childSource !== imported && !revoked(id, line)) {
+            changed = importChild(id, line) || changed;
           }
           continue;
         }
@@ -746,7 +835,7 @@
         if (!result.candidates?.length || !children.has(base) && !moves.has(base)) return false;
       }
       if (result.played && result.played.index !== m.moves[m.cursor]) return false;
-      const changed = collect(m, m.cursor, result);
+      const changed = collect(m, m.cursor, result, false);
       if (blocked.has(prefix(m, m.cursor))) return changed;
       result = retract(prefix(m, m.cursor), result, m, m.cursor);
       if (!result) return changed;
@@ -788,6 +877,10 @@
         // entry connecting it to its supporting children. Bind its consumer
         // to every imported reply, including responses outside the PV.
         const replies = replyIds(source, proof.childSource);
+        if (replies) {
+          if (!validChild(proof, point.cells, point.side)) continue;
+          changed = importReplies(source, proof.childSource, false) || changed;
+        }
         changed = storeRoot(prefix(m, k), proof, source, false, replies) || changed;
       }
       return changed;
@@ -1017,7 +1110,7 @@
   }
 
   const api = Object.freeze({ prefer, promote, measurement, adoption, rootChoice, createEvidence, validExact, certified,
-    validProof, boardConflict,
+    validProof, validRootScope, boardConflict,
     evidenceConflict, moveClaims, validChild, validWitness });
   if (typeof module === 'object') module.exports = api;
   else globalThis.HexEvidence = api;

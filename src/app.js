@@ -298,6 +298,7 @@
         if (analysis) {
           // The live ranking belongs to the board worker. A stronger batch
           // may lead on the board without becoming a new live measurement.
+          desk.recordSearch(match, result);
           const key = analysisKey(), live = HexEngine.prefer(cachedAnalysis(key), result);
           const describe = chosen => {
             const retained = HexEngine.measurement(chosen)?.candidates !== result.candidates;

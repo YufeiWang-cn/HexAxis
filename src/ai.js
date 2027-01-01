@@ -10,7 +10,7 @@
   const { WIN, Table, keyOf, MAX_EXACT, cachedChildren, solve, prove, proveFrontier, createChildProbe } = searchTools;
   // An outcome certificate is not a distance-to-win score.
   const PROVEN = 750000;
-  const MAX_REVIEW = 35;
+  const MAX_REVIEW = 36;
   const FAR = 255;
   const expired = {};
   const now = () => performance.now();
@@ -39,6 +39,17 @@
   function reviewLimits(ms) {
     const growth = Math.max(0, Math.min(1, (ms - 350) / (2000 - 350)));
     return { timeMs: 90 + Math.floor(90 * growth), cap: 32768 + 128 * Math.floor(256 * growth) };
+  }
+
+  // The frontier debits work in blocks of 128. Keep a small base slice
+  // and grow it gradually, even across adjacent review time presets.
+  function replyLimit(ms, remaining, cap) {
+    const base = remaining === 33 ? 768 : 1536;
+    // Reserve the first 100 ms for ranking and ordinary continuations.
+    // Allow two more clock blocks per additional whole millisecond,
+    // keeping one millisecond for dispatch and recovery.
+    const blocks = Math.max(0, Math.floor(ms - 100) - 1);
+    return Math.min(cap, 4096, base + 256 * blocks);
   }
 
   class SearchBudget {
@@ -528,7 +539,7 @@
       register({ index, proven, pv: [index, ...reply], proofType: score === undefined ? 'search' : 'exact', score,
         ...(cached ? { reusedProof: true } : {}) });
     }
-    // At 33–35 vacancies place the requested stone on a private board.
+    // At 33–36 vacancies place the requested stone on a private board.
     // The child has no requested move, so this never recurses to another
     // review. Both phases share one attempt and the parent's work ceiling.
     function reviewChild(phase) {
@@ -546,7 +557,7 @@
       // one aspiration window of neutral. Clear outliers need their own
       // refutation. These scores allocate time only, never decide outcomes.
       const ranked = result.candidates;
-      const close = remaining === MAX_REVIEW && phase === 'iteration' && !result.proven &&
+      const close = remaining >= 35 && phase === 'iteration' && !result.proven &&
         restriction && mustPlay.length <= maxChoices && ranked.length >= 2 &&
         ranked[0].score - ranked[1].score <= 32 &&
         ranked.some(c => c.index === played && Math.abs(c.score) <= 96);
@@ -802,10 +813,49 @@
         stop: verdict ? 'proved' : run.saturated ? 'capacity' : visits >= cap ? 'limit' : 'time' });
       if (!verdict && !run.saturated && !supplement &&
           (phase === 'stage' || phase === 'static' || index === played ||
-            phase === 'counter' && visits < cap)) paused.set(index, run);
+            phase === 'counter' && diagnostics.bitNodes < frontierCap)) paused.set(index, run);
       else paused.delete(index);
       if (verdict) retain(index, verdict.winner, verdict.pv);
       return verdict;
+    }
+
+    // Keep virtual ordering hints local to this root. An interrupted PVS
+    // can leave stones on its private board, so always use the input here.
+    let hints, tactical = -1;
+    function attacks(index) {
+      if (hints?.has(index)) return hints.get(index);
+      if (budget.deadline - now() < 12) return;
+      const after = Uint8Array.from(input);
+      after[index] = side;
+      const info = virtual.analyze(after, size, side);
+      (hints ??= new Map()).set(index, info);
+      return info;
+    }
+
+    function quietLeader() {
+      const info = attacks(fallback[0].index);
+      return info && !info.connection && !info.threats.length;
+    }
+
+    function displaced(leaders) {
+      return !restriction && leaders.length >= 2 &&
+        !leaders.slice(0, 2).some(c => c.index === fallback[0].index);
+    }
+
+    // With no complete second ranking, look for a move that threatens
+    // two distinct keys, or a counter to a newly promoted first-pass
+    // leader. Overlapping carriers do not establish a forced win.
+    function tacticalOrder(leaders) {
+      if (restriction || config !== settings.hard || frontierCap < 24576) return -1;
+      if (!extended && (!displaced(leaders) || !quietLeader())) return -1;
+      for (const { index } of extended ? leaders : leaders.slice(2)) {
+        if (proofs.has(index)) continue;
+        const info = attacks(index);
+        if (!info) break;
+        if (extended ? new Set(info.threats.map(t => t.key)).size > 1 :
+            info.threats.some(t => t.key === leaders[0].index || t.key === leaders[1].index)) return index;
+      }
+      return -1;
     }
 
     // No ordering heuristic can eliminate an unsearched defense. A
@@ -831,14 +881,20 @@
       const leaders = analysis ? result.candidates : previousLeaders;
       const narrow = restriction && mustPlay.length < 12;
       const staticReview = narrow && !result.depth && mustPlay.includes(played);
+      if (early && result.depth && tactical < 0) tactical = tacticalOrder(leaders);
+      // Check the block while time is still available. Keep the same
+      // ordering if its independent proof later runs out of time.
+      if (!analysis && block && displaced(leaders) && !proofs.has(reply) &&
+          attacks(reply)?.threats.some(t => t.key === result.index)) tactical = reply;
       // Protect the top two defenses on an incomplete ranking. Reserve a
       // longer slice if an actual defense or a prior leader needs testing.
-      const share = resumeAnchor ? .9 : staticReview || block ? .85 : extended ? .72 : .55;
+      const share = early && tactical >= 0 || resumeAnchor ? .9 : staticReview || block ? .85 : extended ? .72 : .55;
       const start = now(), until = start + (budget.deadline - start) * share;
       let queue;
       if (early) {
         queue = [anchor, result.index, leaders[1]?.index ?? -1, played,
           ...leaders.slice(2).map(c => c.index), ...mustPlay];
+        if (tactical >= 0) queue.unshift(tactical, played);
       } else if (staticReview) {
         queue = [anchor, fallback[1]?.index ?? -1, played, ...fallback.slice(2).map(c => c.index)];
       } else if (restriction && rising) {
@@ -859,11 +915,14 @@
       // Share a slow opening slice between up to three distinct leaders.
       // Preserve the memo for deeper passes only on this root. Small fixed
       // work budgets still go to the first candidate in priority order.
-      if (early && !resumeAnchor && frontierCap >= 24576) {
+      if (early && !resumeAnchor && tactical < 0 && frontierCap >= 24576) {
         for (const index of new Set(queue.slice(0, 3))) {
           if (index < 0 || proofs.has(index) || tried.has(index) || tried.size >= limit) continue;
-          const verdict = probe(index, until, 4096, 'stage');
+          const verdict = probe(index, until, narrow ? 1024 : 4096, 'stage');
           if (verdict?.winner === side) { won = true; break; }
+          // A quick refutation has already resolved the race between the
+          // first pair. Give the surviving defense an uninterrupted pass.
+          if (narrow && verdict) break;
         }
       }
       const split = early && restriction && !narrow && frontierCap >= 24576;
@@ -892,7 +951,10 @@
             continue;
           }
         }
-        if (!verdict) verdict = probe(index, until, 98304, priority ? 'counter' : 'candidate');
+        // A wide forced set already staged its counter. Bound this pass
+        // and resume on the same memo even when it hit the local work cap.
+        const allowance = split && priority ? 5120 : 98304;
+        if (!verdict) verdict = probe(index, until, allowance, priority ? 'counter' : 'candidate');
         // A counter can run out of local time just short of a verdict.
         // Reuse only its own memo once, still inside both global limits.
         if (!verdict && priority && paused.has(index)) {
@@ -919,6 +981,20 @@
       }
       for (const index of paused.keys()) if (index !== played) paused.delete(index);
       recover();
+      if (certificate || result.proven) return;
+      // When the initial leader was refuted, a proved reply to the
+      // played move may also be the surviving static runner-up.
+      if (split && proofs.get(anchor)?.proven === foe && promoted === fallback[1]?.index &&
+          proofs.get(played)?.pv[1] === promoted) tactical = promoted;
+      if (tactical >= 0 && tried.has(tactical) && !proofs.has(tactical)) {
+        const estimate = fallback.find(c => c.index === tactical);
+        if (!estimate || estimate.proven) return;
+        // This is a static recommendation, not a new depth or a score
+        // comparable with the measured ranking. Retain every real proof.
+        diagnostics.recovered = true;
+        diagnostics.tactical = tactical;
+        result = { ...estimate, depth: 0, candidates: [estimate] };
+      }
     }
 
     function recover() {
@@ -1094,11 +1170,11 @@
       const after = input.slice();
       after[index] = side;
       const attack = virtual.analyze(after, size, side);
-      if (now() >= budget.deadline) return;
+      if (now() >= budget.deadline) return false;
       const defense = virtual.analyze(after, size, foe);
       const threat = defense.threats[0] || (defense.connection?.length
         ? { key: defense.connection[0], carrier: defense.connection } : null);
-      if (attack.connection && threat) return;
+      if (attack.connection && threat) return true;
       if (attack.connection) {
         const key = { key: index, carrier: [index, ...attack.connection].sort((a, b) => a - b) };
         const line = analysis ? virtual.witness(input, size, side, key, () => now() < budget.deadline)
@@ -1115,9 +1191,10 @@
           diagnostics.replyMasks++;
         }
       }
+      return true;
     }
 
-    // A wide review reaches 33 or 34 cells after the actual move. A single
+    // A wide review reaches 33–35 cells after the actual move. A single
     // winning reply refutes it. Proving it wins requires an exhaustive set
     // of defenses, never just the top ranked replies.
     function verifyReplies() {
@@ -1128,37 +1205,57 @@
         ? [...new Set([...leaders.filter(i => forced.includes(i)), ...forced])]
         : leaders.slice(0, 2);
       const begin = now(), until = begin + (budget.deadline - begin) * .65;
-      const limit = Math.min(frontierCap, budget.ms > 100 ? 4096 : 768);
-      const trace = diagnostics.replies = { required: forced.length, checked: 0, solved: 0, probes: 0 };
-      for (const index of replies) {
-        if (now() >= until) break;
-        if (!proofs.has(index)) {
-          nodes++;
-          recheck(index, 9);
-        }
-        // Only a 33-cell child is one reply away from the bitboard frontier.
-        // Debit every visit to the same child's allowance, even on timeout.
+      const limit = replyLimit(budget.ms, remaining, frontierCap);
+      const entries = replies.map(index => ({ index, method: 'skipped', winner: 0 }));
+      const trace = diagnostics.replies = { required: forced.length, checked: 0, solved: 0, probes: 0,
+        limit, entries };
+      function probeReply(entry, share) {
         const cap = limit - diagnostics.bitNodes;
-        if (remaining === 33 && !proofs.has(index) && cap >= 128) {
-          const time = Math.min(until - now(), budget.ms * .18);
-          if (time >= 3) {
-            const next = Uint8Array.from(input);
-            next[index] = side;
-            const answer = chooseMove(next, size, foe, { level: options.level,
-              analysis: true, timeMs: time, frontierNodeLimit: cap });
-            trace.probes++;
-            nodes += answer.nodes;
-            diagnostics.bitNodes += answer.stats.bitNodes;
-            if (answer.proven) retain(index, answer.proven, answer.pv);
-          }
-        }
-        trace.checked++;
-        const proof = proofs.get(index);
-        if (!proof) continue;
+        if (cap < 128) return;
+        // A single outstanding defense can settle an otherwise complete
+        // set. Spend the tail only after another nested check succeeded.
+        const last = remaining > 33 && trace.probes && trace.solved + 1 === forced.length;
+        const deadline = last ? budget.deadline - (budget.deadline - begin) * .06 : until;
+        const time = Math.min(deadline - now(), budget.ms * share);
+        if (time < 3) return;
+        const next = Uint8Array.from(input);
+        next[entry.index] = side;
+        const answer = chooseMove(next, size, foe, { level: options.level,
+          analysis: true, timeMs: time, frontierNodeLimit: cap }, undefined, last ? 'last' : remaining > 33);
+        trace.probes++;
+        entry.method = 'probe';
+        nodes += answer.nodes;
+        diagnostics.bitNodes += answer.stats.bitNodes;
+        if (answer.proven) retain(entry.index, answer.proven, answer.pv);
+      }
+      function settle(entry) {
+        entry.winner = proofs.get(entry.index)?.proven || 0;
+        if (!entry.winner) return false;
         trace.solved++;
-        if (proof.proven === side) {
-          recover();
-          return;
+        if (entry.winner !== side) return false;
+        recover();
+        return true;
+      }
+      for (const entry of entries) {
+        if (now() >= until) break;
+        if (proofs.has(entry.index)) entry.method = 'known';
+        else {
+          const checked = recheck(entry.index, 9);
+          if (checked !== undefined) nodes++;
+          if (checked) entry.method = 'virtual';
+          if (remaining === 33 && !proofs.has(entry.index)) probeReply(entry, .18);
+        }
+        if (entry.method !== 'skipped') trace.checked++;
+        if (settle(entry)) return;
+      }
+      // Check cheap virtual refutations across the WHOLE set before
+      // spending time on a deeper line. Each child has one fewer empty
+      // cell. At 33 the next probe is handled by the bitboard search.
+      if (remaining > 33 && forced.length && trace.checked === entries.length) {
+        for (const entry of entries) {
+          if (entry.winner) continue;
+          probeReply(entry, .55);
+          if (settle(entry)) return;
         }
       }
       if (forced.length && forced.every(i => proofs.get(i)?.proven === foe)) {
@@ -1392,7 +1489,8 @@
         // must not suppress a later probe after the ranking changes.
         if (!certificate && enhanced && remaining === 27 && frontierCap > 0) {
           const spent = (now() - start) / budget.ms;
-          if (spent >= .003 && (restriction && mustPlay.length < 12 || spent >= .01)) probeChildren();
+          if (spent >= .003 && (restriction && mustPlay.length < 12 || spent >= .02 ||
+              spent >= .01 && !quietLeader())) probeChildren();
           else if (spent >= .003) {
             const verdict = probe(leader.index, start + budget.ms * .12, 4096, 'static');
             if (verdict?.winner === side) recover();
@@ -1545,7 +1643,7 @@
         // distant defense absent from both first-pass leaders. Give it
         // more time if the opening pass was affordable. Keep at least
         // 40% for probing when it fails to finish.
-        const open = extended && !restriction;
+        const open = !restriction && (extended || depth === 2 && !analysis && displaced(previousLeaders));
         iterationDeadline = continuation && !rankedProbes &&
             (depth === 2 || depth === 1 && budget.ms > settings.normal.min)
           ? start + budget.ms * (depth === 1 ? .45 : open ? .60 : .36) : null;
@@ -1601,6 +1699,15 @@
           if (nodes === 1) budget.set(config.min, 'forced');
           break;
         }
+        // This last defense often has a short virtual refutation. Only
+        // a verified connection can settle it after the first ranking.
+        if (depth === 1 && reviewReply === 'last' && !result.proven) {
+          for (const option of result.candidates) {
+            recheck(option.index, maxChoices);
+            if (proofs.get(option.index)?.proven === side) { recover(); break; }
+          }
+          if (certificate || result.proven) break;
+        }
         if (depth === 2 && reviewReply && !result.proven) {
           verifyReplies();
           if (certificate || result.proven) break;
@@ -1617,7 +1724,18 @@
         }
         // A slow first pass can consume the whole budget at depth two.
         // Probe the leader and runner-up while both are still available.
-        const early = extended && depth === 1 && now() - start >= budget.ms * (restriction ? .04 : .10);
+        let early = false;
+        if (depth === 1 && continuation && !rankedProbes) {
+          const elapsed = extended || analysis && displaced(candidates) ? now() - start : 0;
+          early = extended && elapsed >= budget.ms * (restriction ? .04 : .10);
+          // A full second pass on an open board can leave neither the root
+          // nor the recorded move enough time. Only switch early if the
+          // top five actually expose a forcing candidate.
+          if (!early && elapsed >= budget.ms * (extended ? .05 : 1 / 16)) {
+            tactical = tacticalOrder(analysis ? candidates : previousLeaders);
+            early = tactical >= 0;
+          }
+        }
         if (continuation && (early || depth === 2) && !rankedProbes) {
           probeChildren(early);
           if (certificate || result.proven) break;
@@ -1649,5 +1767,5 @@
     return value(i) > threshold;
   }
 
-  return Object.freeze({ chooseMove, createSearch, shouldSwap, budgetMs, maxBudgetMs, reviewLimits, MAX_REVIEW, evaluate, scoreMoves });
+  return Object.freeze({ chooseMove, createSearch, shouldSwap, budgetMs, maxBudgetMs, reviewLimits, replyLimit, MAX_REVIEW, evaluate, scoreMoves });
 });

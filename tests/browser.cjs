@@ -395,6 +395,28 @@ async function evidenceChecks(browser, base) {
       await page.click('#lang');
     }
 
+    // Independent 36-cell fixture. B5 is Blue's only win, C1 allows Red to win.
+    await fixture('7.0.A1.F2.D3.D4.B4.A5.C4.C5.A6.F6.A7.G6.C7.C1', .1, true);
+    await scan();
+    for (const en of [false, true]) {
+      if (en) await report();
+      await el('.audit-turns [data-turn="14"]').click();
+      await el('#evidence14').waitFor();
+      const detail = await el('#evidence14').textContent();
+      assert.match(detail, en ? /Played move checkC1.*36 → 35 open cells.*Red wins/ :
+        /实战着补查C1.*36 → 35 空格.*红方必胜/);
+      assert.match(detail, en ? /Winning to losing.*B5/ : /胜局转败.*B5/);
+      await sourceShot(en ? 'review36-en' : 'review36');
+      const saved = page.waitForEvent('download');
+      await page.click('#exportReport');
+      const html = await readFile(await (await saved).path(), 'utf8');
+      assert.match(html, en ? /Played move check C1.*36 → 35 open cells.*Red wins/ :
+        /实战着补查 C1.*36 → 35 空格.*红方必胜/);
+      assert.match(html, /HexAxis v2\.9\.0/);
+      await close();
+      await page.click('#lang');
+    }
+
     // The 35-cell position has a unique Red win. Check that the played
     // B3 is independently reviewed and survives bilingual report export.
     await fixture('7.0.A3.E1.E3.A2.C4.D2.E4.E2.D5.C3.A7.G3.E7.A4.B3', .1, true);
@@ -483,7 +505,7 @@ async function evidenceChecks(browser, base) {
       }
       await close();
     }
-    console.log('PASS bilingual 33/34/35 child proof navigation, export, exact-cache sources and scan evidence removal');
+    console.log('PASS bilingual 33/34/35/36 child proof navigation, export, exact-cache sources and scan evidence removal');
     console.log('PASS report and live rankings, variation tree, dual proofs, bilingual export and narrow screens');
     assert.deepEqual(errors, []);
     console.log('PASS shortest win, played-move audit, child evidence, source filters, scan-to-compare, hints and position reuse');
@@ -567,6 +589,13 @@ async function main() {
     await once(server, 'listening');
     const base = 'http://127.0.0.1:' + server.address().port + '/';
     browser = await chromium.launch({ channel: 'chrome', headless: true, chromiumSandbox: true });
+    if (capture || process.argv.includes('--smoke')) {
+      await require('./gallery.cjs')(browser, base, capture);
+      if (!capture) {
+        await require('./v29-browser.cjs')(browser, base);
+        return;
+      }
+    }
     const ctx = await browser.newContext({ locale: 'zh-CN', reducedMotion: 'reduce', viewport: desktop });
     const errors = [];
     ctx.on('weberror', err => { errors.push(err.error().message); console.error(err.error()); });
@@ -1398,6 +1427,7 @@ async function main() {
     await evidenceChecks(browser, base);
     await branchIsolation(browser, base);
     await require('./v28-browser.cjs')(browser, base, reportShot);
+    await require('./v29-browser.cjs')(browser, base);
     console.log('PASS storage errors, AI recovery, isolated demo and offline fallback');
   } finally {
     server.close();

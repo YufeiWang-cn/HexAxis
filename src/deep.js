@@ -21,6 +21,9 @@
       Object.entries(initial(results, k, budgetMs)).every(([key, value]) => plan[key] === value);
   }
 
+  const hasEvidence = r => r?.proven || r?.played?.proven || r?.proofs?.length ||
+    r?.candidates?.some(c => c?.proven);
+
   // A frozen plan describes why we checked a turn. Save the two actual
   // measurements separately from the human-readable revision event. This
   // lets us verify a discarded attempt even after a later manual review.
@@ -32,6 +35,10 @@
       // Bind the measured move and its source, independently of any
       // certificates added later by the ledger or a neighbouring board.
       reusedPosition: !!r.reusedPosition,
+      // Old receipts can describe a single bare root through winner,
+      // index and score. Every additional claim needs its own binding.
+      evidence: r.proofs?.length || r.candidates?.some(c => c?.proven &&
+        (c.index !== r.index || c.proven !== r.proven)) ? engine.adoption(r) : undefined,
       played: p && JSON.stringify([p.index, p.score, p.proven, p.proofType, p.pv,
         !!p.reusedProof, !!p.fromChild, p.carrier, p.pairs, p.virtualWitness]),
       support: r.virtualWitness ? 3 : r.pairs?.length ? 2 : r.carrier?.length ? 1 : 0 };
@@ -48,6 +55,14 @@
     const history = result?.history;
     const measured = engine.measurement(result);
     if (measured?.reusedPosition !== undefined && measured.reusedPosition !== true) return false;
+    if (measured?.limited !== undefined && (typeof measured.limited !== 'boolean' ||
+        measured.limited && measured.budgetMs > 650)) return false;
+    // Scans with no frozen first pass keep a detached receipt instead.
+    // Compare the worker measurement, never a later ledger overlay.
+    if (measured?.receipt !== undefined) {
+      try { if (measured.receipt !== engine.adoption(measured)) return false; }
+      catch { return false; }
+    }
     if (history == null) return !measured?.reusedPosition;
     if (!Array.isArray(history) || history.length > 8) return false;
     if (!history.length) return !measured?.reusedPosition;
@@ -63,6 +78,7 @@
       (winner === 0 || score !== 0 && winner === (score > 0 ? side : 3 - side));
     for (const h of history) {
       if (!h || typeof h.manual !== 'boolean' ||
+          h.adoptionVersion !== undefined && (h.adoptionVersion !== 1 || typeof h.adoption !== 'string') ||
           h.adoption !== undefined && (!h.manual || typeof h.adoption !== 'string') ||
           h.reusedPosition !== undefined && (!h.manual || h.reusedPosition !== true) ||
           !consistent(h.index, h.depth, h.budgetMs, h.score, h.winner) ||
@@ -77,7 +93,12 @@
     // Ledger-only updates may follow a manual search without replacing it.
     // The most recent adoption still owns the measurement and its origin.
     if (!!adopted?.reusedPosition !== !!measured.reusedPosition) return false;
-    if (adopted?.adoption !== undefined) {
+    if (adopted && adopted.adoption === undefined) {
+      // Old estimate-only logs have no receipt. They cannot substantiate
+      // an actual move, a proof, a reused position or a limited search.
+      if (hasEvidence(result) || hasEvidence(measured) || measured.played ||
+          measured.limited || measured.reusedPosition) return false;
+    } else if (adopted) {
       try { if (adopted.adoption !== engine.adoption(measured)) return false; }
       catch { return false; }
     }
@@ -106,7 +127,7 @@
           event.finalWinner, event.budgetMs)) return false;
     const { cells, side } = position;
     const remaining = cells.reduce((n, c) => n + Number(!c), 0);
-    const dimensions = ['solved', 'width', 'plies', 'support', 'played', 'reusedPosition'];
+    const dimensions = ['solved', 'width', 'plies', 'support', 'played', 'reusedPosition', 'evidence'];
     for (const entry of [first, attempt]) {
       if (!Number.isInteger(entry.index) || cells[entry.index] !== 0 ||
           !Number.isInteger(entry.depth) || entry.depth < 0 || entry.depth > cells.length ||
@@ -194,10 +215,11 @@
       const { side } = cache.at(k);
       const empty = size * size - k + Number(moves[1] === 'swap');
       const opportunity = !p.initialWinner && p.childWinner === 3 - side;
-      // Prioritize established shorter checks before the wider 35-cell
+      // Prioritize established shorter checks before the wider 35/36-cell
       // window, then earlier estimates outside the reachable frontier.
-      const reachable = empty <= 34 || results[k].stats?.bitNodes > 0 ? 2 : empty <= ai.MAX_REVIEW ? 1 : 0;
-      return 3 * Number(opportunity) + reachable;
+      const reachable = empty <= 34 || results[k].stats?.bitNodes > 0 ? 3 :
+        empty <= ai.MAX_REVIEW ? ai.MAX_REVIEW - empty + 1 : 0;
+      return 4 * Number(opportunity) + reachable;
     }
     const selected = order.map(k => plan(k, conflicts)).filter(p => p.reason)
       .map(p => ({ plan: p, benefit: benefit(p.step, p) }))
@@ -246,6 +268,9 @@
         results.some((r, k) => r?.recheck && !checked.includes(k))) return false;
     for (const k of order) {
       const r = results[k];
+      // Include the nonterminal tail and exclude only the swap window.
+      // Legacy paused scans without automatic checks may still have gaps.
+      if (!r && snapshot.status === 'complete') return false;
       if (r && !r.recheck && !matchesBudget(r, budgetMs)) return false;
       if (r && checks === null && auto && budgetMs < 2000 &&
           !independent(r, budgetMs, cache.at(k), data.moves[k])) return false;
@@ -379,7 +404,10 @@
                   kept
                 } };
                 checked.add(k);
-              } else results[k] = chosen;
+              } else {
+                results[k] = auto && budgetMs < 2000 ? chosen :
+                  { ...chosen, receipt: engine.adoption(chosen) };
+              }
               emit();
             }
           } finally {

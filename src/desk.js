@@ -47,7 +47,7 @@
     const note = step => notes.get(session.match, step);
     let cancelReport, cachedKey, cached, page, lastInsight, searchFailed, dirty;
     let scan, progress, source, quick, comparing, selection, reportJump;
-    const archive = HexArchive.create();
+    const archive = HexArchive.create({ onChange: () => syncCopies() });
     let complete = null, available = true, saved = false, conflict = false, revision = 0;
     const identity = match => JSON.stringify([match.options.size, match.options.pieRule, match.moves, match.times]);
     // The live worker is an independent source. Once a batch has joined the
@@ -59,6 +59,10 @@
     const known = (match, step) => book.known(match, step);
     const batches = new Map();
     const batchKey = game => [game.size, +game.pieRule, ...game.moves].join('.');
+    // A branch ranking belongs to its recorded move. Only an immutable
+    // proof signature and the measuring budget may cross that fork.
+    const sources = new Map();
+    const prefix = (m, k) => [m.options.size, +m.options.pieRule, ...m.moves.slice(0, k)].join('.');
     // Keep only the batch's own searches, rechecks and explicit adoptions.
     // Rebuilding on replacement or eviction retracts derived facts as well.
     function rebuild() {
@@ -70,7 +74,7 @@
     function attach(game, batch) {
       const key = batchKey(game), replacing = batches.delete(key);
       const match = { options: { size: game.size, pieRule: game.pieRule }, moves: game.moves };
-      batches.set(key, { match, results: batch.results });
+      batches.set(key, { game, match, results: batch.results });
       const overflow = batches.size > 8;
       if (overflow) batches.delete(batches.keys().next().value);
       if (replacing || overflow) return rebuild();
@@ -79,6 +83,50 @@
     }
     function detach(game) {
       if (batches.delete(batchKey(game))) rebuild();
+    }
+    // An open report may depend on several other tabs' completed scans.
+    // Drop every obsolete source before rebuilding the ledger or exporting.
+    async function syncCopies(reopen = false) {
+      if (!archive.outdated) return false;
+      const observed = new Set([...batches.values()].map(item => item.game));
+      if (reopen && source && !source.loading) observed.add(source);
+      if (!observed.size) return false;
+      let stale;
+      try { stale = await archive.outdated([...observed]); }
+      catch {
+        available = saved = false;
+        storageInfo();
+        return false;
+      }
+      let changed = false;
+      for (const game of stale) {
+        const key = batchKey(game);
+        if (batches.get(key)?.game === game) {
+          batches.delete(key);
+          changed = true;
+        }
+        if (game !== source) continue;
+        changed = true;
+        complete = null;
+        saved = false;
+        revision++;
+        if (progress && ['running', 'paused', 'failed'].includes(progress.status)) {
+          // A different tab cannot cancel the user's own in-flight work.
+          // Keep this queue local and prevent a stale commit on resume.
+          conflict = true;
+          storageInfo();
+        } else {
+          scan?.dispose();
+          cachedKey = quick = scan = progress = source = null;
+        }
+      }
+      if (!changed) return false;
+      cancelReport?.();
+      cancelReport = cached = null;
+      rebuild();
+      onClear?.();
+      if (dialog.open && page === 'report' && !document.hidden) report();
+      return true;
     }
     // A changed prefix can affect another branch's cached report. Exports
     // and the on-screen view must always refer to the same ledger state.
@@ -92,8 +140,23 @@
     function observe(match, points) {
       if (book.observe(match, points)) invalidate();
     }
+    // Keep the worker's own evidence even when its ranking loses to a
+    // previous search. The displayed, merged result cannot supply a budget.
+    function recordSearch(match, raw) {
+      if (!raw?.budgetMs || raw.conflict) return;
+      const claims = facts(raw, true);
+      if (!claims.length) return;
+      const key = prefix(match, match.cursor);
+      const known = sources.get(key) || new Map();
+      const item = { kind: raw.reusedPosition ? 'reusedPosition' : 'liveSource', budgetMs: raw.budgetMs };
+      for (const line of claims) known.set(line, item);
+      sources.delete(key);
+      sources.set(key, known);
+      if (sources.size > 170) sources.delete(sources.keys().next().value);
+    }
     function remember(result) {
       const { match } = session;
+      if (result?.reusedPosition) recordSearch(match, HexEngine.measurement(result));
       if (book !== liveBook) liveBook.remember(match, result);
       if (!book.remember(match, result)) return;
       invalidate();
@@ -127,7 +190,7 @@
     function facts(r, direct = false) {
       return [r, r?.played, ...(r?.candidates || []), ...(r?.proofs || [])]
         .filter(p => p?.proven && (!direct || !p.fromChild && !p.reusedProof))
-        .map(p => JSON.stringify([p.index, p.proven, p.pv]));
+        .map(p => JSON.stringify([p.index, p.proven, p.pv, p.proofType, p.carrier, p.pairs, p.virtualWitness]));
     }
     function markTemporary(result, base, analyses) {
       const { match } = session;
@@ -138,19 +201,21 @@
         const prior = new Set(facts(base.analyses[k]));
         const extra = new Set(facts(r).filter(key => !prior.has(key)));
         if (!extra.size) continue;
-        const add = (kind, record) => {
-          const raw = HexEngine.measurement(record);
-          if (!raw?.budgetMs || !facts(raw, true).some(key => extra.has(key))) return;
-          const item = { kind: raw.reusedPosition ? 'reusedPosition' : kind, budgetMs: raw.budgetMs };
+        const add = item => {
+          if (!item) return;
           const key = item.kind + item.budgetMs;
           if (!perStep.has(k)) perStep.set(k, new Map());
           perStep.get(k).set(key, item);
         };
-        add('liveSource', liveBook.known(match, k));
+        const live = sources.get(prefix(match, k));
+        for (const line of extra) add(live?.get(line));
         for (const { match: other, results } of batches.values()) {
           if (other.options.size === match.options.size && other.options.pieRule === match.options.pieRule &&
               results !== complete.results && results[k] && match.moves.slice(0, k).every((m, j) => m === other.moves[j])) {
-            add('branchSource', results[k]);
+            const raw = HexEngine.measurement(results[k]);
+            if (raw?.budgetMs && facts(raw, true).some(key => extra.has(key))) {
+              add({ kind: raw.reusedPosition ? 'reusedPosition' : 'branchSource', budgetMs: raw.budgetMs });
+            }
           }
         }
       }
@@ -320,7 +385,9 @@
       onClear?.();
       report();
     };
-    id('exportReport').onclick = () => {
+    id('exportReport').onclick = async () => {
+      const previous = cached;
+      if (await syncCopies() || cached !== previous || !dialog.open || page !== 'report') return;
       if (!cached || dirty || cachedKey !== identity(session.match)) return;
       const { size, pieRule } = source;
       const html = HexExport.html({ report: cached, size, pieRule, lang: document.documentElement.lang,
@@ -542,6 +609,10 @@
       }
       HexCompare.show(view, session.match, result, name, moves => { dialog.close(); tryMove(moves); });
     }
+    async function refreshReport(reopen = true) {
+      if (await syncCopies(reopen)) return;
+      if (dialog.open && page === 'report' && !document.hidden) report();
+    }
     function open(which) {
       stop();
       if (!dialog.open) {
@@ -565,7 +636,7 @@
         id(key + 'Tab').setAttribute('aria-pressed', String(page === key));
       }
       dialog.scrollTop = 0;
-      if (page === 'report') report();
+      if (page === 'report') refreshReport();
       else if (page === 'compare') compare();
       else tree();
     }
@@ -577,8 +648,11 @@
     window.addEventListener('pagehide', stop);
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) stop();
-      else if (dialog.open && page === 'report' && (!cached || dirty)) report();
-      else if (dialog.open && page !== 'report') requestAnalysis();
+      else if (dialog.open && page === 'report') refreshReport(false);
+      else {
+        syncCopies();
+        if (dialog.open) requestAnalysis();
+      }
     });
     for (const key of ['tree', 'report', 'compare']) {
       id(key + 'Tab').onclick = id(key + 'Open').onclick = () => open(key);
@@ -599,7 +673,8 @@
       id('recheck').disabled = id('manualBudget').disabled || !!done;
       id('recheck').textContent = t(pending && deepScan ? 'scanning' : done ? 'scanned' : 'deeper');
     }
-    return { update, dismiss, lookup, evidence, observe, resolve: (match, step, result) => book.resolve(match, step, result),
+    return { update, dismiss, lookup, evidence, observe, recordSearch,
+      resolve: (match, step, result) => book.resolve(match, step, result),
       move: (match, proposed, fresh) => book.move(match, proposed, lookup(match), fresh) };
   }
 

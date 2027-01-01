@@ -112,8 +112,12 @@
       child.remaining + ' ' + t('childWindow') + ' · ' +
       t(child.proven ? 'proven' + child.proven : child.stop ? 'child_' + child.stop : 'unverified') + ' · ' +
       child.nodes.toLocaleString() + ' ' + t(child.nodes === 1 ? 'oneNode' : 'nodes') +
-      (child.replies ? ' · ' + t('repliesProven') + ' ' + child.replies.solved + '/' + child.replies.checked +
-        (child.replies.required ? ' · ' + t('repliesRequired') + ' ' + child.replies.required : '') : ''));
+      (child.replies ? (child.replies.checked ? ' · ' + t('repliesProven') + ' ' +
+        child.replies.solved + '/' + child.replies.checked : '') +
+        (child.replies.required ? ' · ' + t('repliesRequired') + ' ' + child.replies.required : '') +
+        (child.replies.entries?.length > child.replies.checked ? ' · ' + t('repliesSkipped') + ' ' +
+          (child.replies.entries.length - child.replies.checked) : '') +
+        (child.replies.probes ? ' · ' + t('replyLimit') + ' ' + child.replies.limit : '') : ''));
     if (Number.isFinite(row.rawPlayedScore) && row.proofs.some(p => p.index === row.move)) {
       entry('rawPlayed', name(row.move) + ' · ' + (row.rawPlayedScore > 0 ? '+' : '') + row.rawPlayedScore);
     }

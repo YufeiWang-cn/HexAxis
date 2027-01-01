@@ -65,6 +65,7 @@
     // without the evidence module. Never accept certificates in that mode.
     if (!evidence) return !result.raw && !records.some(c => c?.proven || c?.proofType || c?.fromChild ||
       c?.childSource || c?.virtualWitness || c?.reusedProof);
+    if (!evidence.validRootScope(result, side)) return false;
     for (const line of records) {
       if (!line) continue;
       if (!evidence.validProof(line, cells, side)) return false;
@@ -123,7 +124,7 @@
           } else if (options.analysis && (result.raw || result.shared ||
               !validAnalysis(result, cells, side, options.played)) ||
               !options.analysis && (result.solved || result.proven) &&
-              (!evidence || !evidence.validProof(result, cells, side))) {
+              (!evidence || !evidence.validRootScope(result, side) || !evidence.validProof(result, cells, side))) {
             reject(new Error('Invalid search analysis'));
           } else {
             resolve({ ...result, ms: Math.round(performance.now() - start) });

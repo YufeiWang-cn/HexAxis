@@ -53,7 +53,7 @@ test('35 cells: Red must play F2, B3 loses and the child check reaches both repo
   }
 });
 
-test('35-cell review honors caps, isolates independent rechecks and stops at the 36-cell boundary', () => {
+test('35-cell review honors caps, isolates independent rechecks and stops at the 37-cell boundary', () => {
   const p = board(small35, 6450800, 15);
   for (const limits of [{ cap: 0 }, { cap: 127 }, { timeMs: 0 }]) {
     assert.equal(search(ai, p, true, limits).stats.childReview, undefined);
@@ -69,7 +69,7 @@ test('35-cell review honors caps, isolates independent rechecks and stops at the
     played: p.played, independentReview: true, timeMs: 0 });
   assert.equal(independent.stats.reusedProofs, 0);
   assert.ok(!independent.played?.proven);
-  const q = geometry(7).sample(6450800, 36);
+  const q = geometry(7).sample(6450800, 37);
   assert.ok(q);
   const before = q.cells.slice();
   const next = ai.chooseMove(q.cells, 7, q.side, { level: 'hard', analysis: true, timeMs: 100,

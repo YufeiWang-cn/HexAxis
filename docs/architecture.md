@@ -1,0 +1,70 @@
+# HexAxis 架构与开发指南
+
+[简体中文主页](../README.md) · [English overview](../README.en.md) · [Development](#development) · [基准与样本](benchmarks.md)
+
+## 一步棋如何进入报告
+
+```mermaid
+flowchart TD
+  A[棋盘与对局] -->|盘面、行棋方、指定着| B[搜索任务]
+  B --> C[候选与原始测量]
+  C --> D[证明校验与证据账本]
+  D --> E[复盘时间线与评分]
+  E --> F[界面与 HTML 报告]
+  C --> G[独立复查与手动采纳]
+  G --> H[本地归档与恢复校验]
+  H --> D
+```
+
+| 职责 | 代码入口 | 变更时应保持的约束 |
+|---|---|---|
+| 规则与对局 | [rules](../src/rules.js) · [match](../src/match.js) · [session](../src/session.js) | 回放前缀确定行棋方、交换权和终局。交换颜色不增加棋子数 |
+| 搜索与求证 | [ai](../src/ai.js) · [search](../src/search.js) · [virtual](../src/virtual.js) · [resistance](../src/resistance.js) | 排序、搜索分值与已证明结果分开。搜索结束后调用方的盘面不变 |
+| 工作者与回退 | [engine](../src/engine.js) · [worker](../src/worker.js) · [offline](../src/offline.js) | 新任务替换旧任务，丢弃迟到结果。主线程降级预算最多 650 ms |
+| 胜负证据 | [evidence](../src/evidence.js) | 一手胜可以证明存在胜着。一手败只反驳该手。要从子局推导整局必败，必须覆盖所有应对 |
+| 复盘与批次 | [deep](../src/deep.js) · [archive](../src/archive.js) · [desk](../src/desk.js) | 区分原始测量、手动采纳、分支借证。删除或替换来源时重建依赖。完成态不得缺少必要测量 |
+| 呈现 | [review](../src/review.js) · [report](../src/report.js) · [dashboard](../src/dashboard.js) · [export](../src/export.js) | 同一报告驱动页面和导出。无法核实的诊断不进入展示，合法的独立证明保留 |
+
+## 结果契约
+
+- `analyses[k]` 对应第 k 手之后、`moves[k]` 落子之前的盘面。尚未终局时可以在末手后另有一个测量点。
+- `index` 是首选，`played.index` 是实战着。两者各自的 `proven` 表示红胜（1）或蓝胜（2）。没有证明时保留未知。只有 `solved` 配合有效的 `exact` 才能声明最优距离。
+- `candidates` 是有限的展示列表。完整的 `proofs` 可以包含榜外落点。保留 `fromChild`、`childSource` 和 `allReplies` 依赖，以便撤销。不能只用一条代表性主变化替换完整应手集。
+- `stats.childReview` 是指定着的追加检查。子局仍在同一时间和节点预算内，只有完成必要防守全集或找到有效反驳才能据此证明结果。应手诊断逐项保留落点、方法和胜方，未检查的应手不计入分母。
+- 版本化复盘归档只存自身测量和采纳结果。临时补证按当前页面重新计算。测量摘要用于发现不一致，无法保证任意外部构造的数据都真实。JSON 棋局导入不会导入外部搜索证明。
+
+## 重构前的回归检查
+
+| 改动位置 | 优先复跑的检查 |
+|---|---|
+| 候选排序、探测和续搜 | [中盘调度](../tests/v29-middle.test.cjs)覆盖两种行棋方向、跨预算连续性和短时证明回退 |
+| 证据来源、精解、证明作用范围 | [证据账本](../tests/v29-evidence.test.cjs)交换入账顺序，撤销非主线子证，重载被容量淘汰的应手 |
+| 恢复、临时补证和跨页同步 | [快照校验](../tests/v29-restore.test.cjs)和[浏览器分支](../tests/v29-browser.cjs)同时检查屏幕与导出内容 |
+| 34–36 格预算、证明和诊断 | [逐着补查](../tests/v29-wide.test.cjs)和[分组基准](../tests/strength29.cjs)同时限制证明缺口和计算量 |
+| 脚本拆分或加载顺序 | [三入口对照](../tests/v29-contract.test.cjs)从空缓存、复用缓存和独立复查三种状态核对完整搜索结果 |
+
+## v3.0 重构顺序
+
+1. 用 [证明回归](../tests/v29-evidence.test.cjs) 和 [恢复回归](../tests/v29-restore.test.cjs) 固定上面的契约。先分离验证、依赖管理和选择策略，保持现有入口不变。
+2. 从复盘界面中提取独立的会话对象，集中处理任务取消、临时来源和跨页失效。用 [跨页测试](../tests/v29-browser.cjs) 约束导出行为。
+3. 单独提取候选排序、时间分配和应手调度。先按同一组确定性预算对照逐着结果，再做真实浏览器性能测量。保持静态页面、文件打开和后台 Worker 三种入口可用。
+
+## Development
+
+HexAxis is a static application. Unzip it and open `index.html`, or serve the project root over HTTP. The game has no runtime package dependencies. The commands below use Node.js 22 or newer. Browser checks use Playwright and an installed Google Chrome.
+
+```sh
+npm ci
+npm test
+npm run benchmark
+npm run test:smoke
+npm run test:browser
+npm run screenshots
+```
+
+- **Unit and integration tests** exercise rules, time management, proof validity, cache reuse, replay and storage. The benchmark checks decisions and certificates against independent synthetic labels.
+- **Browser smoke tests** open both HTTP and local file entry points, run analysis, compare alternatives, export HTML and exercise cross-tab invalidation. The longer browser suite adds the complete interface and storage scenarios. The screenshot command updates tracked documentation images using the built-in demo and generated positions.
+- **Data ownership** stays explicit. A worker supplies a measurement. The ledger merges supported evidence and tracks dependencies. A move can be refuted without proving its entire position lost. The report consumes verified outcomes and keeps estimates separate.
+- **Future module boundaries** should leave the public search and replay interfaces intact while extracting evidence validation, session state and scheduling. The [entry-point contract](../tests/v29-contract.test.cjs) checks the Node engine, HTTP worker and offline worker against one another for cold starts, cache reuse and independent rechecks.
+
+[Benchmark methodology](benchmarks.md#results) · [CI configuration](../.github/workflows/test.yml)

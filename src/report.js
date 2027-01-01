@@ -234,6 +234,33 @@
 
   // A diagnostic is never evidence. Only describe a child search attached
   // to this particular measurement, not an earlier cached visit.
+  // Counts alone cannot distinguish a skipped reply from a real search.
+  // Rebuild every displayed count from the distinct legal reply records.
+  // Unverifiable diagnostics do not invalidate independent move proofs.
+  function replyTrace(item, point, move) {
+    const { required, checked, solved, probes, limit, entries } = item.replies || {};
+    if (item.remaining < 33 || !Number.isInteger(required) || required < 0 || required > 9 ||
+        !Array.isArray(entries) || !entries.length || (required ? entries.length !== required : entries.length > 2) ||
+        limit !== ai.replyLimit(item.budgetMs, item.remaining, item.limit) || item.bitNodes > limit) return null;
+    const seen = new Set(), records = [];
+    let examined = 0, proven = 0, searched = 0;
+    for (const entry of entries) {
+      const { index, method, winner } = entry || {};
+      if (!Number.isInteger(index) || point.cells[index] !== 0 || index === move || seen.has(index) ||
+          !['skipped', 'known', 'virtual', 'probe'].includes(method) || ![0, 1, 2].includes(winner) ||
+          method === 'skipped' && winner || method === 'known' && !winner ||
+          winner === 3 - point.side && item.proven !== winner) return null;
+      seen.add(index);
+      records.push({ index, method, winner });
+      if (method !== 'skipped') examined++;
+      if (method === 'probe') searched++;
+      if (winner) proven++;
+    }
+    if (checked !== examined || solved !== proven || probes !== searched ||
+        !searched && item.bitNodes || required && proven === required && !item.proven) return null;
+    return { required, checked, solved, probes, limit, entries: records };
+  }
+
   function childTrace(raw, point, move) {
     const item = raw?.stats?.childReview;
     if (!item || !Number.isFinite(raw.budgetMs)) return null;
@@ -257,11 +284,8 @@
         limit <= 8192 && budgetMs > 50 || !proven && (stop === 'limit') !== (bitNodes === limit) ||
         (proven ? stop !== 'proved' : !['time', 'limit', 'incomplete'].includes(stop))) return null;
     if (item.replies !== undefined) {
-      const { required, checked, solved, probes } = item.replies || {};
-      if (remaining < 33 || ![required, checked, solved, probes].every(n => Number.isInteger(n) && n >= 0) ||
-          required > 9 || checked > (required || 2) || solved > checked || probes > checked ||
-          remaining !== 33 && probes) return null;
-      trace.replies = { required, checked, solved, probes };
+      trace.replies = replyTrace(item, point, move);
+      if (!trace.replies) return null;
     }
     return { ...trace, phase, limit, stop };
   }

@@ -6,7 +6,7 @@
 })(globalThis, (rules, engine, review, deep) => {
   'use strict';
   const limit = 8;
-  const version = '2.8.0';
+  const version = '2.9.0';
   const keyOf = data => [version, data.size, +data.pieRule, ...data.moves].join('.');
 
   // Only unfinished, independent first-pass searches can be salvaged.
@@ -133,9 +133,18 @@
     return { status, budgetMs, auto, tail, results, checks, checkPlan, checked, total, count, priorities, firstPass };
   }
 
-  function create({ openDatabase = () => indexedDB.open('HexAxis.reviews', 1) } = {}) {
+  function create({ openDatabase = () => indexedDB.open('HexAxis.reviews', 1), onChange } = {}) {
     const owner = globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36);
     const versions = new WeakMap();
+    // Send only a wake-up signal. Each tab rechecks its own revisions
+    // against IndexedDB, even when notifications are unavailable or delayed.
+    let updates;
+    if (onChange && globalThis.window?.BroadcastChannel) {
+      try {
+        updates = new BroadcastChannel('HexAxis.reviews.' + version);
+        updates.onmessage = onChange;
+      } catch { /* An offline tab can still check on entry and export. */ }
+    }
     // Keep rapid progress, pause and cancel events ordered. Advance the
     // local revision only after the transaction actually commits.
     let tail = Promise.resolve(), serial = 0;
@@ -180,13 +189,32 @@
           ...(recovered ? { recovered: true } : {}) };
       });
     }
+    // Check all branches supporting a report in one read-only transaction.
+    // A check never adopts a new revision or authorizes a stale write.
+    function outdated(games) {
+      return enqueue(async () => {
+        const observed = games.map(data => [data, versions.get(data)]).filter(([, v]) => v);
+        if (!observed.length) return [];
+        const stale = [];
+        await access('readonly', store => {
+          for (const [data, expected] of observed) {
+            const request = store.get(expected.key);
+            request.onsuccess = () => {
+              const record = request.result;
+              if (record?.owner !== expected.owner || record?.revision !== expected.revision) stale.push(data);
+            };
+          }
+        });
+        return stale;
+      });
+    }
     // Bind each loaded report to its observed revision. The check and the
     // mutation share one read/write transaction, including explicit clears.
     function change(data, action, snapshot) {
       return enqueue(async () => {
         const key = keyOf(data), expected = versions.get(data);
         if (expected?.key !== key) return false;
-        let next;
+        let next, evicted = false;
         await access('readwrite', store => {
           const current = store.get(key);
           current.onsuccess = () => {
@@ -205,12 +233,18 @@
             const age = store.index('age').getAllKeys();
             age.onsuccess = () => {
               const older = age.result.filter(k => typeof k === 'string' && k !== key && k.startsWith(version + '.'));
-              for (const old of older.slice(0, -limit + 1)) store.delete(old);
+              for (const old of older.slice(0, -limit + 1)) {
+                evicted = true;
+                store.delete(old);
+              }
             };
           };
         });
-        if (next) versions.set(data, next);
-        else versions.delete(data); // Never retry a stale snapshot against a new head.
+        if (next) {
+          versions.set(data, next);
+          if (evicted || action === 'clear' || action === 'complete') updates?.postMessage(null);
+          if (evicted) onChange?.();
+        } else versions.delete(data); // Never retry a stale snapshot against a new head.
         return !!next;
       });
     }
@@ -218,7 +252,7 @@
       if (!snapshot) throw new TypeError('Missing review snapshot');
       return change(data, snapshot.status === 'complete' ? 'complete' : 'pending', snapshot);
     }
-    return { read, write, cancel: data => change(data, 'cancel'), clear: data => change(data, 'clear') };
+    return { read, outdated, write, cancel: data => change(data, 'cancel'), clear: data => change(data, 'clear') };
   }
   return { create, validate, keyOf };
 });

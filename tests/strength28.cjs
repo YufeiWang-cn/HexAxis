@@ -42,6 +42,7 @@ function add(row, p, r) {
 
 function wide(engine, boards) {
   const total = tally(), sizes = {}, kinds = {}, misses = {}, incomplete = {};
+  const coverage = { winning: 0, winsProven: 0, lossesProven: 0, zeroWins: [], unpaired: {} };
   let unknown = 0;
   for (const p of boards) {
     if (!p.wins) {
@@ -60,16 +61,24 @@ function wide(engine, boards) {
     const kind = !p.wins.length ? 'lost' : p.wins.length === p.empty ? 'all' :
       p.wins.length === 1 ? 'unique' : 'mixed';
     const size = sizes[p.size] ??= tally(), group = kinds[kind] ??= tally();
+    const before = coverage.winsProven;
+    coverage.winning += p.wins.length;
     for (const [played, cell] of p.cells.entries()) {
       if (cell) continue;
       const request = { ...p, played };
       const r = search(engine, request, true, {});
       for (const row of [total, size, group]) add(row, request, r);
       if (!r.played?.proven) (misses[p.seed] ??= []).push(played);
-      if (!r.proven || !r.played?.proven) incomplete[p.seed] = (incomplete[p.seed] || 0) + 1;
+      else if (p.wins.includes(played)) coverage.winsProven++;
+      else coverage.lossesProven++;
+      if (!r.proven || !r.played?.proven) {
+        incomplete[p.seed] = (incomplete[p.seed] || 0) + 1;
+        (coverage.unpaired[p.seed] ??= []).push(played);
+      }
     }
+    if (p.wins.length && before === coverage.winsProven) coverage.zeroWins.push(p.seed);
   }
-  return { ...total, unknown, sizes, kinds, misses, incomplete };
+  return { ...total, unknown, sizes, kinds, misses, incomplete, coverage };
 }
 
 function races(engine) {

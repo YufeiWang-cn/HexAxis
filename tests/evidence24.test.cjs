@@ -37,7 +37,9 @@ function exact(m) {
 }
 
 for (const [label, sequence, k, direction] of [
-  ['shortest win', 'B5.C3.E4.D5.B3.D4.E2.C1.E1.B2.B4.E3.E5.C2.A5.A1', 15, 1],
+  // Both the five- and seven-ply lines must survive the local three-ply
+  // bound before comparing the independent alternatives.
+  ['shortest win', 'A2.D4.A5.B2.A1.C1.C5.C3.C4.E5.C2.E2.D5.B5.E4.D1', 15, 1],
   ['longest defense', 'E4.D2.B2.B4.C3.B5.E5.D4.A2.B3.C5.E1.E2.A1.A3.B1.C1', 16, -1]
 ]) {
   test('a solved root must be consistent with every exact choice for the ' + label, () => {

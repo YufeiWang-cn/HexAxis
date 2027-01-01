@@ -63,6 +63,7 @@
     branchSource: ['其他分支', 'Another branch'], tempSource: ['临时依据', 'Page-only evidence'],
     linkedSource: ['关联局面，预算未知', 'Related position, budget unknown'],
     repliesProven: ['应手已证', 'Replies proven'], repliesRequired: ['必应', 'Required replies'],
+    repliesSkipped: ['未检查', 'Unchecked'], replyLimit: ['应手节点上限', 'Reply node limit'],
     rawPlayed: ['实战着原始估分', 'Original move estimate'],
     refutedLeader: ['原首选已被反驳', 'Original pick refuted'],
     outsidePick: ['榜外备选', 'Outside shortlist'],

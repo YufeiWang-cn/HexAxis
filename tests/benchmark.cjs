@@ -553,7 +553,7 @@ const floors28 = {
     incomplete: {  } }
 };
 for (const [name, floor] of Object.entries(floors28)) {
-  const { sizes, kinds, misses, incomplete, ...row } = v28[name];
+  const { sizes, kinds, misses, incomplete, coverage, ...row } = v28[name];
   console.log('v2.8.0', name, JSON.stringify(row));
   const [calls, winnable, proven, both, unknown] = floor.expected;
   assert.deepEqual([row.calls, row.hits, row.winnable, row.unknown], [calls, winnable, winnable, unknown]);
@@ -570,6 +570,9 @@ for (const [name, floor] of Object.entries(floors28)) {
     for (const item of Object.values(split)) assert.equal(item.hits, item.winnable);
   }
 }
+
+console.log('v2.9.0 middlegame', require('./middle29.cjs').measure(ai));
+require('./strength29.cjs').check(ai, v28);
 
 // Timed runs report actual proof coverage separately. Wall-clock pressure
 // may leave a result unproved, but a claimed win must always be correct.

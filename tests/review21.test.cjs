@@ -88,14 +88,18 @@ test('imported dependent witnesses cannot justify each other after losing their 
   }
 });
 
+// B3 creates a threat at B4. The two continuations disagree about the
+// best defense while both pass the immediate and three-ply bounds.
+const disputed = [1, 2, 6, 3, 0, 4, 11];
+const slowRoot = () => exact(1, 1, [11, 16, 12, 5, 17, 21, 22]);
+const fastChild = () => exact(2, 1, [8, 16, 20, 21]);
+
 test('an exact root and an exact child disagreeing on the same move never cost accuracy', () => {
-  const moves = [1, 2, 6, 3, 11, 4, 7];
+  const moves = disputed;
   const analyses = [];
-  // Both lines end in a real A5/B5 double threat. They disagree on
-  // the optimal distance after C2 without an invalid two-ply suffix.
-  analyses[6] = exact(1, 1, [7, 8, 12, 9, 16, 20, 21]);
+  analyses[6] = slowRoot();
   analyses[6].played = analyses[6].candidates[0];
-  analyses[7] = exact(2, 1, [8, 16, 20, 21]);
+  analyses[7] = fastChild();
   const game = { moves, size: 5 }, result = complete(game, analyses), row = result.rows.at(-1);
   assert.equal(row.reason, 'unverified');
   assert.equal(row.conflict, true);
@@ -114,7 +118,7 @@ test('an exact root and an exact child disagreeing on the same move never cost a
   assert.deepEqual(result.proofScores.slice(-2), [null, null]);
   assert.deepEqual(result.searchScores.slice(-2), [null, null]);
   assert.doesNotMatch(html({ report: result, size: 5, lang: 'en', deep: true }), /Win delayed|Defense shortened/);
-  const consistent = exact(1, 1, [7, 8, 16, 20, 21]);
+  const consistent = exact(1, 1, [11, 8, 16, 20, 21]);
   consistent.played = consistent.candidates[0];
   const corrected = complete(game, analyses.with(6, consistent)).rows.at(-1);
   assert.equal(corrected.lossOfTempo, 0);
@@ -159,11 +163,11 @@ test('an exact claim needs a declared winner and a replayable line, even in a me
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 test('the frozen shortlist rechecks an incompatible exact distance before ordinary priorities', async () => {
-  const game = { size: 5, moves: [1, 2, 6, 3, 11, 4, 7], pieRule: false };
+  const game = { size: 5, moves: disputed, pieRule: false };
   const createEngine = () => ({ close() {}, async run(cells, size, side, o) {
-    const k = cells.filter(Boolean).length, index = cells.indexOf(0);
+    const k = cells.filter(Boolean).length, index = cells.lastIndexOf(0);
     const line = { index, score: 0, pv: [index] };
-    const result = k === 6 ? exact(1, 1, [7, 8, 12, 9, 16, 20, 21]) : k === 7 ? exact(2, 1, [8, 16, 20, 21]) :
+    const result = k === 6 ? slowRoot() : k === 7 ? fastChild() :
       { ...line, depth: 1, nodes: 1, candidates: [line] };
     return { ...result, ms: 1, budgetMs: o.timeMs };
   } });

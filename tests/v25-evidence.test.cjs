@@ -171,10 +171,10 @@ test('two opposing threats force a loss in two unless the mover can connect imme
 });
 
 test('winner disagreement supersedes a distance quarantine in all six arrival orders', () => {
-  const m = match(5, 'B5.C3.E4.D5.B3.D4.E2.C1.E1.B2.B4.E3.E5.C2.A5.A1', 15);
-  const a = solved(2, 2, [5, 13, 17]), b = solved(2, 2, [0, 1, 5, 13, 17]);
-  const line = { index: 5, score: -750000, proven: 1, pv: [5], proofType: 'search' };
-  const c = { ...estimate(5), ...line, candidates: [line] };
+  const m = match(5, 'A2.D4.A5.B2.A1.C1.C5.C3.C4.E5.C2.E2.D5.B5.E4.D1', 15);
+  const a = solved(2, 2, [11, 1, 8, 10, 15]), b = solved(2, 2, [3, 4, 8, 10, 15, 11, 16]);
+  const line = { index: 11, score: -750000, proven: 1, pv: [11], proofType: 'search' };
+  const c = { ...estimate(11), ...line, candidates: [line] };
   for (const item of [a, b, c]) assert.ok(valid(m, item));
   const distance = engine.prefer(a, b);
   assert.equal(distance.agreedWinner, 2);
@@ -183,7 +183,7 @@ test('winner disagreement supersedes a distance quarantine in all six arrival or
   for (const channel of ['resolve', 'move', 'observe']) {
     const ledger = engine.createEvidence(review.witness);
     ledger.collect(m, 15, distance);
-    if (channel === 'move') ledger.move(m, 0, undefined, c);
+    if (channel === 'move') ledger.move(m, 3, undefined, c);
     if (channel === 'resolve') ledger.resolve(m, 15, c);
     if (channel === 'observe') ledger.observe(m, review.timeline(undefined, false)(5, m.moves, 15, c));
     assert.deepEqual(ledger.conflictAt(m, 15), { conflict: true, conflictReason: 'winner' });
@@ -199,7 +199,7 @@ test('winner disagreement supersedes a distance quarantine in all six arrival or
       assert.equal(record.conflictReason, 'winner');
       assert.equal(record.agreedWinner ?? null, null);
     }
-    assert.equal(ledger.move(m, 0), 0);
+    assert.equal(ledger.move(m, 3), 3);
     assert.equal(ledger.known(m, 15), undefined);
   }
 });
